@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { getDb } from './db.js';
 import { globalVramArbiter } from './vram-arbiter.js';
+import { readCappedJson } from './fetch-policy.js';
+
+export const MAX_BATCH_JSONL_BYTES = 25 * 1024 * 1024;
+export const MAX_BATCH_ITEMS = 1000;
+export const MAX_BATCH_LINE_BYTES = 1024 * 1024;
 
 export interface BatchFileRecord {
   id: string;
@@ -56,6 +61,9 @@ export function parseBatchInputJsonl(contentJsonl: string): {
   const errors: Array<{ code: string; message: string; line: number }> = [];
   const seenCustomIds = new Set<string>();
 
+  if (Buffer.byteLength(contentJsonl || '', 'utf8') > MAX_BATCH_JSONL_BYTES) {
+    return { valid: false, items: [], errors: [{ code: 'batch_file_too_large', message: `Batch input exceeds ${MAX_BATCH_JSONL_BYTES} bytes.`, line: 1 }] };
+  }
   const lines = (contentJsonl || '').split('\n');
   let lineNum = 0;
 
@@ -63,6 +71,14 @@ export function parseBatchInputJsonl(contentJsonl: string): {
     lineNum += 1;
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
+    if (Buffer.byteLength(rawLine, 'utf8') > MAX_BATCH_LINE_BYTES) {
+      errors.push({ code: 'line_too_large', message: `Line ${lineNum} exceeds ${MAX_BATCH_LINE_BYTES} bytes.`, line: lineNum });
+      continue;
+    }
+    if (items.length >= MAX_BATCH_ITEMS) {
+      errors.push({ code: 'too_many_items', message: `Batch exceeds ${MAX_BATCH_ITEMS} items.`, line: lineNum });
+      break;
+    }
 
     let parsed: any;
     try {
@@ -135,6 +151,7 @@ export function createBatchFile(input: {
   const purpose = (input.purpose || 'batch').trim();
   const contentJsonl = input.contentJsonl || '';
   const bytes = Buffer.byteLength(contentJsonl, 'utf8');
+  if (bytes > MAX_BATCH_JSONL_BYTES) throw new Error(`Batch file exceeds ${MAX_BATCH_JSONL_BYTES} bytes`);
   const created_at = Math.floor(Date.now() / 1000);
 
   db.prepare(
@@ -359,15 +376,21 @@ export async function executeBatchJob(
   }
 
   const items = db
-    .prepare('SELECT * FROM batch_items WHERE batch_id = ? ORDER BY id ASC')
-    .all(batchId) as Array<Record<string, any>>;
+    .prepare("SELECT * FROM batch_items WHERE batch_id = ? AND status = 'pending' ORDER BY id ASC LIMIT ?")
+    .all(batchId, MAX_BATCH_ITEMS) as Array<Record<string, any>>;
 
   const outputLines: string[] = [];
   const errorLines: string[] = [];
-  let completedCount = 0;
-  let failedCount = 0;
+  let completedCount = job.request_counts.completed || 0;
+  let failedCount = job.request_counts.failed || 0;
 
   for (const item of items) {
+    // M17: atomic claim — a concurrent executor that loses the UPDATE
+    // skips the item instead of duplicating work/spend.
+    const claim = db.prepare(
+      "UPDATE batch_items SET status = 'in_progress' WHERE id = ? AND status = 'pending'"
+    ).run(item.id);
+    if (!claim || Number(claim.changes || 0) === 0) continue;
     // Check if cancelled mid-flight
     const refreshed = getBatchJob(batchId, userId);
     if (!refreshed || refreshed.status === 'cancelled') {
@@ -409,7 +432,7 @@ export async function executeBatchJob(
       const status = res.status;
       let resBody: any;
       try {
-        resBody = await res.json();
+        resBody = await readCappedJson(res);
       } catch {
         resBody = { error: { message: 'Non-JSON upstream response' } };
       }

@@ -7,7 +7,8 @@ import {
   type RecallResult,
   type RequestScope
 } from './types.js';
-import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
+import { readCappedJson } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 
 export const KNOWLEDGE_BLOCK_START = '<eluvix-knowledge>';
 export const KNOWLEDGE_BLOCK_END = '</eluvix-knowledge>';
@@ -57,7 +58,7 @@ export async function recallKnowledgeBase(
 
   try {
     if (backend === 'openviking-resources') {
-      const res = await fetchWithSafeRedirects(`${endpoint}/api/v1/search/find`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${endpoint}/api/v1/search/find`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -108,7 +109,7 @@ export async function recallKnowledgeBase(
     }
 
     if (backend === 'lightrag') {
-      const res = await fetchWithSafeRedirects(`${endpoint}/query`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${endpoint}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

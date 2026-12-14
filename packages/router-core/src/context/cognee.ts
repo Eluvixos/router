@@ -8,7 +8,9 @@ import {
   type RecallResult,
   type RequestScope
 } from './types.js';
-import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
+import { readCappedJson } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
+import { resolveUpstreamSecretSync } from '../secrets.js';
 
 export class CogneeContextProvider implements ContextProvider {
   public readonly id = 'cognee';
@@ -21,7 +23,7 @@ export class CogneeContextProvider implements ContextProvider {
     // Hunt-3 B-L5: refuse remote plaintext endpoints at construction,
     // mirroring mem0/openviking.
     assertProviderEndpointAllowed(this.endpoint, 'Cognee');
-    this.apiKey = config?.apiKey;
+    this.apiKey = resolveUpstreamSecretSync(config?.apiKey);
     // Hunt-3 B-M4: recall timeout, default 1500ms like mem0.
     this.timeoutMs = config?.recallTimeoutMs ?? 1500;
   }
@@ -36,7 +38,7 @@ export class CogneeContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/health`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/health`, {
         method: 'GET',
         signal: controller.signal
       });
@@ -67,7 +69,7 @@ export class CogneeContextProvider implements ContextProvider {
       signal.addEventListener('abort', () => controller.abort(), { once: true });
     }
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/api/v1/search`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/v1/search`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({
@@ -130,7 +132,7 @@ export class CogneeContextProvider implements ContextProvider {
     try {
       const userContent =
         typeof turn.user.content === 'string' ? turn.user.content : JSON.stringify(turn.user.content);
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/api/v1/add`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/v1/add`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({
@@ -158,7 +160,7 @@ export class CogneeContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      await fetchWithSafeRedirects(`${this.endpoint}/api/v1/cognify`, {
+      await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/v1/cognify`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({

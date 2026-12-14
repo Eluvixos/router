@@ -183,21 +183,27 @@ export function isBlockedSsrfHost(hostname: string, options?: SsrfGuardOptions):
     return false;
   }
 
-  // IPv6 link-local (fe80::/10 -> fe80..febf) and multicast (ff00::/8) — ALWAYS blocked
-  if (
-    host.startsWith('fe8') ||
-    host.startsWith('fe9') ||
-    host.startsWith('fea') ||
-    host.startsWith('feb') ||
-    host.startsWith('ff') ||
-    host === '::'
-  ) {
-    return true;
-  }
-
-  // IPv6 loopback (::1) and Unique Local Addresses (fc00::/7 -> fc00..fdff, excluding fd00:ec2:: above)
-  if (host === '::1' || host.startsWith('fc') || host.startsWith('fd')) {
-    return !allowLocal;
+  // L10: IPv6 prefix checks only for IPv6 literals (contains ':') — a DNS
+  // name like fe80.example.com / fc.example.com is not an IPv6 address.
+  if (host.includes(':')) {
+    // S11: 6to4 (2002::/16) and Teredo (2001:0000::/32) embed an IPv4
+    // address; block when the embedded address is itself blocked.
+    const embedded = host.match(/^(?:2002|2001:0{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/i);
+    if (embedded) {
+      const high = parseInt(embedded[1], 16);
+      const low = parseInt(embedded[2], 16);
+      const ipv4 = `${(high >>> 8) & 255}.${high & 255}.${(low >>> 8) & 255}.${low & 255}`;
+      if (isBlockedSsrfHost(ipv4, options)) return true;
+    }
+    const firstHextet = parseInt(host.split(':')[0] || '0', 16);
+    // fe80::/10 link-local, ff00::/8 multicast — ALWAYS blocked
+    if ((firstHextet >= 0xfe80 && firstHextet <= 0xfebf) || firstHextet >= 0xff00 || host === '::') {
+      return true;
+    }
+    // fc00::/7 ULA
+    if (host === '::1' || (firstHextet >= 0xfc00 && firstHextet <= 0xfdff)) {
+      return !allowLocal;
+    }
   }
 
   return false;
@@ -278,6 +284,19 @@ function isIpLiteralHostname(hostname: string): boolean {
  * requires pinning the validated address at connect time (e.g. an undici
  * Agent with a lookup hook); that is follow-up work, not done here.
  */
+const dnsValidationCache = new Map<string, { result: EndpointValidationResult; expiresAtMs: number }>();
+function allowLocalKey(options?: SsrfGuardOptions): string {
+  return options?.allowLoopbackAndLan ? 'lan' : 'public';
+}
+function cacheDnsResult(key: string, result: EndpointValidationResult): EndpointValidationResult {
+  if (dnsValidationCache.size >= 256) {
+    const oldest = dnsValidationCache.keys().next().value;
+    if (oldest !== undefined) dnsValidationCache.delete(oldest);
+  }
+  dnsValidationCache.set(key, { result, expiresAtMs: Date.now() + 10_000 });
+  return result;
+}
+
 export async function validateUpstreamHttpEndpoint(
   endpointUrl: string,
   options?: SsrfGuardOptions
@@ -307,9 +326,19 @@ export async function validateUpstreamHttpEndpoint(
     };
   }
 
+  const cacheKey = `${allowLocalKey(options)}:${host}`;
+  const cachedDns = dnsValidationCache.get(cacheKey);
+  if (cachedDns && cachedDns.expiresAtMs > Date.now()) {
+    return cachedDns.result;
+  }
   let records: Array<{ address: string }>;
   try {
-    records = await lookup(host, { all: true });
+    records = await Promise.race([
+      lookup(host, { all: true }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('DNS lookup timeout')), 3000)
+      ),
+    ]);
   } catch {
     return {
       ok: false,
@@ -327,17 +356,17 @@ export async function validateUpstreamHttpEndpoint(
 
   for (const record of records) {
     if (isBlockedSsrfHost(record.address, options)) {
-      return {
+      return cacheDnsResult(cacheKey, {
         ok: false,
         reason:
           `Blocked SSRF or cloud metadata target host: "${host}" ` +
           `resolves to blocked address ${record.address}`,
         normalizedHostname: host,
-      };
+      });
     }
   }
 
-  return lexical;
+  return cacheDnsResult(cacheKey, lexical);
 }
 
 /**

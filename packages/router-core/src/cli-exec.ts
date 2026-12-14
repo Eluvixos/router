@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getAppPaths } from './paths.js';
+import { buildChildEnv } from './harness/env.js';
 
 /**
  * Central resolution + validation for every CLI executable router-core
@@ -107,6 +108,14 @@ function findOnPath(name: string, env: NodeJS.ProcessEnv): string | null {
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
   const suffixes = process.platform === 'win32' && !/\.[^\\/]+$/.test(name) ? ['', '.exe'] : [''];
   for (const dir of dirs) {
+    if (!path.isAbsolute(dir)) continue;
+    try {
+      const dirStat = fs.statSync(dir);
+      if (!dirStat.isDirectory()) continue;
+      // Skip group/world-writable PATH dirs (another account could plant
+      // a same-named binary ahead of the real one).
+      if (process.platform !== 'win32' && (dirStat.mode & 0o022) !== 0) continue;
+    } catch { continue; }
     for (const suffix of suffixes) {
       const candidate = path.join(dir, name + suffix);
       try {
@@ -163,6 +172,18 @@ export function resolveCliExecutable(
     fs.accessSync(resolved, fs.constants.X_OK);
   } catch {
     throw new Error(`Execution denied: '${resolved}' is not executable.`);
+  }
+  // M23: re-check basename on the realpath (symlink agy -> /evil/payload
+  // must not pass on the link name alone). Versioned suffixes allowed.
+  const resolvedBase = path.basename(resolved).replace(/\.exe$/i, '');
+  const baseOk = options.allowedBasenames.some(
+    (allowed) => resolvedBase === allowed || new RegExp(`^${allowed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[-._][0-9]`).test(resolvedBase)
+  );
+  if (!baseOk) {
+    throw new Error(`Execution denied: '${resolved}' resolves to unauthorized binary '${resolvedBase}'.`);
+  }
+  if (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) {
+    throw new Error(`Execution denied: '${resolved}' is group/world-writable.`);
   }
 
   const deniedDirs = [
@@ -334,10 +355,13 @@ export async function inspectRamalamaCli(options?: {
     };
   }
 
+  const childEnv = buildChildEnv();
+  if (env.PATH) childEnv.PATH = env.PATH;
+  if (env.HOME) childEnv.HOME = env.HOME;
   const [versionOut, listOut, containersOut] = await Promise.all([
-    runExecFileSafe(binaryPath, ['--version'], timeoutMs, env),
-    runExecFileSafe(binaryPath, ['list', '--json'], timeoutMs, env),
-    runExecFileSafe(binaryPath, ['containers', '--json'], timeoutMs, env),
+    runExecFileSafe(binaryPath, ['--version'], timeoutMs, childEnv),
+    runExecFileSafe(binaryPath, ['list', '--json'], timeoutMs, childEnv),
+    runExecFileSafe(binaryPath, ['containers', '--json'], timeoutMs, childEnv),
   ]);
 
   const version = versionOut.trim().split(/\r?\n/)[0]?.trim() || undefined;

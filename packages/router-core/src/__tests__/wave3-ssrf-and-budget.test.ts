@@ -49,6 +49,12 @@ describe('Wave 3 — Track 6: Unified Browser-Safe SSRF & Cloud Metadata Guard',
     // Public endpoints permitted
     expect(isBlockedSsrfHost('api.openai.com')).toBe(false);
     expect(isBlockedSsrfHost('8.8.8.8')).toBe(false);
+    // L10: IPv6-looking DNS names are not IPv6 literals.
+    expect(isBlockedSsrfHost('fe80.example.com')).toBe(false);
+    expect(isBlockedSsrfHost('fc.example.com')).toBe(false);
+    // S11: 6to4/Teredo embedded metadata IPv4 is blocked.
+    expect(isBlockedSsrfHost('2002:a9fe:a9fe::')).toBe(true);
+    expect(isBlockedSsrfHost('2001:0000:a9fe:a9fe::')).toBe(true);
   });
 
   it('permits loopback & LAN AI servers in allowLoopbackAndLan: true mode while strictly blocking IMDS, 0.0.0.0, credentials, and bad schemes', async () => {

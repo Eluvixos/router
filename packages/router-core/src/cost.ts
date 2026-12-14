@@ -51,7 +51,29 @@ export function isCloudMetadataEndpoint(endpoint: string): boolean {
  * below, so the two cannot drift apart again.
  */
 function isLoopbackOrLanHostname(host: string): boolean {
-  return isPrivateLanOrTailscaleHost(host);
+  // H14: lexical suffixes (.local/.lan/.home/.ts.net) are hints, not proof
+  // of locality — a public DNS name can carry them. Only localhost and
+  // private/loopback/CGNAT/ULA IP literals classify as local here; the
+  // pinned-fetch layer separately verifies the resolved IP at connect time.
+  const h = (host || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (/\.(local|lan|home|ts\.net)$/.test(h)) return false;
+  return isPrivateLanOrTailscaleHost(h);
+}
+
+/**
+ * Trusted-remote (pinned/CA sovereign peer on a public address) is NOT
+ * local for egress purposes; callers that want to allow it must opt in
+ * explicitly rather than inheriting local-only eligibility.
+ */
+export function isTrustedRemoteUpstream(upstream: UpstreamConfig): boolean {
+  return Boolean(
+    upstream?.type === 'eluvix' &&
+      upstream.eluvixPeer?.sovereignLocal === true &&
+      (Boolean(normalizeSha256Fingerprint(upstream.eluvixPeer.tlsFingerprintSha256)) ||
+        Boolean(upstream.eluvixPeer.caCertPem?.trim())) &&
+      !isLocalUpstream(upstream)
+  );
 }
 
 /**
@@ -85,15 +107,9 @@ export function isLocalUpstream(upstream: UpstreamConfig): boolean {
     if (isLoopbackOrLanEndpoint(upstream.endpoint || '')) {
       return true;
     }
-    // An external hostname/IP is treated as sovereign operator-owned hardware only when
-    // explicitly pinned via SHA-256 certificate fingerprint or custom CA PEM.
-    if (
-      upstream.eluvixPeer?.sovereignLocal === true &&
-      (Boolean(normalizeSha256Fingerprint(upstream.eluvixPeer.tlsFingerprintSha256)) ||
-        Boolean(upstream.eluvixPeer.caCertPem?.trim()))
-    ) {
-      return true;
-    }
+    // H14: external + sovereignLocal + pin/CA is trusted-remote, not
+    // local (see isTrustedRemoteUpstream); it must not satisfy
+    // egressPolicy:'local-only'.
     return false;
   }
   if (upstream.type === 'harness' && upstream.harness?.providerIsLocal !== undefined) {
@@ -115,7 +131,8 @@ export function isLocalUpstream(upstream: UpstreamConfig): boolean {
   }
   const endpoint = (upstream.endpoint || '').trim().toLowerCase();
   if (
-    upstream.harness?.embedded === true ||
+    (upstream.harness?.embedded === true &&
+      (!/^https?:\/\//i.test(endpoint) || isLoopbackOrLanEndpoint(endpoint))) ||
     endpoint.startsWith('trueforge://') ||
     endpoint.startsWith('inprocess://') ||
     endpoint.startsWith('opencode://') ||

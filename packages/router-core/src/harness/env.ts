@@ -74,6 +74,17 @@ export const SENSITIVE_CREDENTIALS_DENYLIST: readonly string[] = [
  * ELUVIX_ORIGIN). Extras are applied first and the denylist is enforced
  * last, so a caller can never re-introduce a denied key through `extra`.
  */
+const CHILD_ENV_DENY_PATTERNS: readonly RegExp[] = [
+  /^ELUVIX_(?!ORIGIN$|HOPS$)/,
+  /^(AWS_|GOOGLE_|GCP_|AZURE_|OPENAI_|ANTHROPIC_|GEMINI_)/,
+  /(_API_KEY|_ACCESS_KEY|_PRIVATE_KEY|_CLIENT_SECRET)$/,
+  /^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*|PYTHONPATH|PYTHONHOME|BASH_ENV|ENV|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|RUBYOPT|PERL5OPT)$/,
+];
+const EXTRA_ENV_DENY = new Set([
+  'PATH', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH',
+  'PYTHONPATH', 'PYTHONHOME', 'BASH_ENV', 'GIT_SSH_COMMAND', 'GIT_ASKPASS',
+]);
+
 export function buildChildEnv(extra?: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -82,13 +93,24 @@ export function buildChildEnv(extra?: Record<string, string>): Record<string, st
     }
   }
   if (extra) {
-    Object.assign(env, extra);
+    for (const [key, value] of Object.entries(extra)) {
+      // S2/M24: extras may set HOME/TMPDIR (clean-home callers) but never
+      // loader/PATH/interpreter hijack variables.
+      if (EXTRA_ENV_DENY.has(key) || key.startsWith('DYLD_')) continue;
+      if ((key === 'HOME' || key === 'TMPDIR') && !value.startsWith('/')) continue;
+      env[key] = value;
+    }
   }
-  for (const key of CHILD_ENV_DENYLIST) {
-    delete env[key];
-  }
-  for (const key of SENSITIVE_CREDENTIALS_DENYLIST) {
-    delete env[key];
+  for (const key of Object.keys(env)) {
+    if (
+      CHILD_ENV_DENYLIST.includes(key) ||
+      SENSITIVE_CREDENTIALS_DENYLIST.includes(key) ||
+      CHILD_ENV_DENY_PATTERNS.some((re) => re.test(key))
+    ) {
+      // ELUVIX_ORIGIN/ELUVIX_HOPS set via extra survive via the pattern
+      // lookahead; every other ELUVIX_* (incl. ELUVIX_API_KEY) is stripped.
+      delete env[key];
+    }
   }
   return env;
 }

@@ -69,6 +69,8 @@ function readRawHeader(headers: HeaderInput, name: string): string | undefined {
 
 export function canonicalPaperclipSignaturePayload(fields: {
   ts: string;
+  bodySha256?: string | null;
+  model?: string | null;
   runId?: string | null;
   issueId?: string | null;
   agentId?: string | null;
@@ -89,6 +91,10 @@ export function canonicalPaperclipSignaturePayload(fields: {
     fields.budgetRemainingPct ?? '',
     fields.sensitivity ?? '',
     fields.hop ?? '0',
+    // L12: appended only when present so existing signers keep verifying;
+    // new signers bind body digest + model into the signature.
+    ...(fields.bodySha256 ? [`body:${fields.bodySha256}`] : []),
+    ...(fields.model ? [`model:${fields.model}`] : []),
   ].join('|');
 }
 
@@ -107,6 +113,8 @@ export function signPaperclipContextHeaders(
     budgetRemainingPct: headers['x-paperclip-budget-remaining-pct'],
     sensitivity: headers['x-paperclip-sensitivity'],
     hop: headers['x-paperclip-hop'] ?? '0',
+    bodySha256: headers['x-paperclip-body-sha256'],
+    model: headers['x-paperclip-model'],
   });
   const mac = crypto
     .createHmac('sha256', secret)
@@ -226,7 +234,10 @@ export function verifyPaperclipContextSignature(
   }
 
   const nowMs = opts.nowMs ?? Date.now();
-  const maxSkewMs = opts.maxSkewMs ?? PAPERCLIP_DEFAULT_MAX_SKEW_MS;
+  const rawSkew = opts.maxSkewMs ?? PAPERCLIP_DEFAULT_MAX_SKEW_MS;
+  const maxSkewMs = Number.isFinite(rawSkew) && rawSkew >= 0
+    ? Math.min(rawSkew, 300_000)
+    : PAPERCLIP_DEFAULT_MAX_SKEW_MS;
   if (Math.abs(nowMs - tsNum) > maxSkewMs) {
     return { status: 'expired', valid: false, reason: 'timestamp-out-of-window' };
   }
@@ -244,6 +255,8 @@ export function verifyPaperclipContextSignature(
     )?.trim(),
     sensitivity: readRawHeader(headers, 'x-paperclip-sensitivity')?.trim(),
     hop: readRawHeader(headers, 'x-paperclip-hop')?.trim() ?? '0',
+    bodySha256: readRawHeader(headers, 'x-paperclip-body-sha256')?.trim(),
+    model: readRawHeader(headers, 'x-paperclip-model')?.trim(),
   });
 
   const expectedHex = crypto

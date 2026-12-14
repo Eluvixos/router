@@ -55,6 +55,19 @@ describe('isLocalUpstream harness locality (bug hunt finding 1)', () => {
     expect(isLocalUpstream(harness({ endpoint: 'http://localhost:8790', harness: undefined }))).toBe(true);
   });
 
+  it('H14: suffix hostnames, external sovereign peers, and remote embedded harnesses are not local', () => {
+    expect(isLocalUpstream(harness({ endpoint: 'http://gpu-box.local:8790', harness: { kind: 'trueforge' } }))).toBe(false);
+    expect(isLocalUpstream(harness({ endpoint: 'http://gpu-box.ts.net:8790', harness: { kind: 'trueforge' } }))).toBe(false);
+    expect(isLocalUpstream({
+      id: 'peer', name: 'Peer', type: 'eluvix', endpoint: 'https://peer.example.com:8443', priority: 1, models: ['*'],
+      eluvixPeer: { sovereignLocal: true, tlsFingerprintSha256: 'a'.repeat(64) },
+    } as UpstreamConfig)).toBe(false);
+    expect(isLocalUpstream(harness({
+      endpoint: 'https://harness.example.com:8790',
+      harness: { kind: 'trueforge', embedded: true },
+    }))).toBe(false);
+  });
+
   it('leaves non-harness locality unchanged', () => {
     expect(
       isLocalUpstream({ id: 'o', name: 'Ollama', type: 'ollama', endpoint: 'http://localhost:11434', priority: 1, models: ['*'] })

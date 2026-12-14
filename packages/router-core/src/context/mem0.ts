@@ -7,7 +7,9 @@ import {
   type RecallResult,
   type RequestScope
 } from './types.js';
-import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
+import { readCappedJson } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
+import { resolveUpstreamSecretSync } from '../secrets.js';
 
 function extractText(msg: ChatMessage): string {
   if (typeof msg.content === 'string') return msg.content;
@@ -30,7 +32,7 @@ export class Mem0ContextProvider implements ContextProvider {
     this.endpoint = (config.endpoint || 'http://127.0.0.1:8888').trim().replace(/\/+$/, '');
     // H-9/M-18: refuse remote plaintext endpoints at construction.
     assertProviderEndpointAllowed(this.endpoint, 'Mem0');
-    this.apiKey = config.apiKey || process.env.MEM0_API_KEY;
+    this.apiKey = resolveUpstreamSecretSync(config.apiKey) || process.env.MEM0_API_KEY;
     this.timeoutMs = config.recallTimeoutMs ?? 1500;
   }
 
@@ -48,7 +50,7 @@ export class Mem0ContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/health`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/health`, {
         method: 'GET',
         headers: this.buildHeaders(),
         signal: controller.signal
@@ -84,7 +86,7 @@ export class Mem0ContextProvider implements ContextProvider {
     }
 
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/v1/memories/search/`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/v1/memories/search/`, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify({
@@ -187,7 +189,7 @@ export class Mem0ContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/v1/memories/`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/v1/memories/`, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify({

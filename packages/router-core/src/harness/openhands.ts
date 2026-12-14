@@ -2,7 +2,8 @@ import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
 import { setBounded } from '../bounded-map.js';
 import { buildHarnessPrompt } from './prompt.js';
-import { fetchWithSafeRedirects } from '../fetch-policy.js';
+import { readCappedJson, readCappedText } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 
 const openHandsSessionMap = new Map<string, string>();
@@ -63,7 +64,7 @@ export async function forwardOpenHandsHarness(
     let usedCached = Boolean(conversationId);
 
     const createConversation = async (): Promise<string> => {
-      const res = await fetchWithSafeRedirects(`${base}/api/conversations`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${base}/api/conversations`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -74,7 +75,7 @@ export async function forwardOpenHandsHarness(
       if (!res.ok) {
         throw new Error(`OpenHands failed to create conversation: HTTP ${res.status}`);
       }
-      const data: any = await res.json();
+      const data: any = await readCappedJson(res);
       const id = String(data.conversation_id || data.id || `oh-${Date.now()}`);
       if (reuseSession) {
         setBounded(openHandsSessionMap, sessionKey, id);
@@ -87,7 +88,7 @@ export async function forwardOpenHandsHarness(
       usedCached = false;
     }
 
-    let turnRes = await fetchWithSafeRedirects(`${base}/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+    let turnRes = await fetchWithPinnedDnsAndRedirects(`${base}/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -101,7 +102,7 @@ export async function forwardOpenHandsHarness(
     if (turnRes.status === 404 && usedCached) {
       openHandsSessionMap.delete(sessionKey);
       conversationId = await createConversation();
-      turnRes = await fetchWithSafeRedirects(`${base}/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+      turnRes = await fetchWithPinnedDnsAndRedirects(`${base}/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -115,7 +116,7 @@ export async function forwardOpenHandsHarness(
 
     clearTimeout(timer);
     if (!turnRes.ok) {
-      const errText = await turnRes.text().catch(() => '');
+      const errText = await readCappedText(turnRes, 65536).catch(() => '');
       return new Response(
         JSON.stringify({
           error: {
@@ -127,7 +128,7 @@ export async function forwardOpenHandsHarness(
       );
     }
 
-    const data: any = await turnRes.json();
+    const data: any = await readCappedJson(turnRes);
     const content = String(
       data?.response ||
         data?.content ||

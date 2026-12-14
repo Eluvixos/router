@@ -1,6 +1,7 @@
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
-import { fetchWithSafeRedirects } from '../fetch-policy.js';
+import { readCappedJson, readCappedText } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 
 export async function forwardMastraHarness(
@@ -46,7 +47,7 @@ export async function forwardMastraHarness(
   }
 
   try {
-    const res = await fetchWithSafeRedirects(url, {
+    const res = await fetchWithPinnedDnsAndRedirects(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -59,7 +60,7 @@ export async function forwardMastraHarness(
     clearTimeout(timer);
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
+      const errText = await readCappedText(res, 65536).catch(() => '');
       return new Response(
         JSON.stringify({
           error: {
@@ -87,7 +88,7 @@ export async function forwardMastraHarness(
       });
     }
 
-    const data: any = await res.json();
+    const data: any = await readCappedJson(res);
     const content = String(
       data?.text ||
         data?.response ||

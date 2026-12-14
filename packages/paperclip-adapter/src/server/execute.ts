@@ -28,7 +28,11 @@ import { fetchEluvixUsageForRun } from './usage.js';
 // OpenCode settings (the adapter re-adds the two OPENCODE_* keys it owns
 // after sanitising). The safe PATH/HOME/TMPDIR below come from the
 // operator's process env, never from config env.
-const DANGEROUS_CHILD_ENV_KEYS = ['PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS'];
+const DANGEROUS_CHILD_ENV_KEYS = [
+  'PATH', 'HOME', 'TMPDIR', 'SHELL', 'ZDOTDIR', 'ENV', 'BASH_ENV',
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS', 'NODE_PATH',
+  'PYTHONPATH', 'PYTHONHOME', 'GIT_SSH_COMMAND', 'GIT_SSH', 'SSH_ASKPASS',
+];
 function sanitizeConfigEnv(envMap: Record<string, string | undefined>): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(envMap)) {
@@ -283,10 +287,11 @@ export async function executeEluvixLocal(
       // config env, and the adapter-owned OPENCODE_* keys are set last.
       const safeEnvMap = sanitizeConfigEnv(envMap);
       const childEnv: Record<string, string | undefined> = {
+        ...safeEnvMap,
+        // Operator values last: config env can never override these (S2).
         PATH: process.env.PATH,
         HOME: process.env.HOME,
         TMPDIR: process.env.TMPDIR,
-        ...safeEnvMap,
         OPENCODE_DISABLE_PROJECT_CONFIG: '1',
         OPENCODE_CONFIG_CONTENT: opencodeConfigContent,
         PAPERCLIP_AGENT_ID: ctx.agent.id,

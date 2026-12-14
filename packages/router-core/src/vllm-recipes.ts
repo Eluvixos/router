@@ -7,6 +7,7 @@
  */
 
 import { fetchWithSafeRedirects } from './fetch-redirects.js';
+import { readCappedJson } from './fetch-policy.js';
 import {
   escapeShellArg,
   sanitizePositiveInt,
@@ -267,16 +268,21 @@ export function sanitizeDockerImageRef(
   if (!trimmed || trimmed.includes('..') || !DOCKER_IMAGE_RE.test(trimmed)) {
     return fallback;
   }
+  // L14: recipe data must not point at arbitrary registries.
+  const allowed = /^(vllm\/|rocm\/|nvcr\.io\/nvidia\/|quay\.io\/(ascend|vllm)\/|docker\.io\/(vllm|rocm)\/)/i;
+  if (!allowed.test(trimmed)) return fallback;
   return trimmed;
 }
 
 /**
  * Validates a POSIX environment variable identifier. Returns null if invalid.
  */
+const DANGEROUS_ENV_RE = /^(LD_.*|DYLD_.*|PATH|PYTHONPATH|PYTHONHOME|NODE_OPTIONS|NODE_PATH|BASH_ENV|ENV|GIT_SSH_COMMAND|RUBYOPT|PERL5OPT|HF_TOKEN|.*(_TOKEN|_SECRET|_PASSWORD|_API_KEY))$/;
 export function sanitizeEnvVarName(raw: string): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  return ENV_NAME_RE.test(trimmed) ? trimmed : null;
+  if (!ENV_NAME_RE.test(trimmed) || DANGEROUS_ENV_RE.test(trimmed)) return null;
+  return trimmed;
 }
 
 function sanitizeControlChars(raw: unknown): string {
@@ -541,7 +547,7 @@ async function fetchRecipeJson<T>(url: string, timeoutMs = 8000): Promise<T> {
   if (!res.ok) {
     throw new Error(`recipes.vllm.ai returned HTTP ${res.status} for ${url}`);
   }
-  return (await res.json()) as T;
+  return (await readCappedJson(res)) as T;
 }
 
 /**
@@ -909,7 +915,7 @@ export function extractVllmServeArgs(
   }
 ): string[] {
   const port = sanitizePositiveInt(options?.port, 8000, 1, 65535);
-  const host = sanitizeSafeIdentifier(options?.host || '0.0.0.0', '0.0.0.0');
+  const host = sanitizeSafeIdentifier(options?.host || '127.0.0.1', '127.0.0.1');
 
   let rawTokens: string[] = [];
   if (Array.isArray(recipe.argv) && recipe.argv.length > 0) {
@@ -939,6 +945,12 @@ export function extractVllmServeArgs(
       continue;
     }
     if (tok.startsWith('--host=') || tok.startsWith('--port=')) {
+      continue;
+    }
+    // L14: recipe-controlled args must not load arbitrary code/config.
+    if (/^--(trust-remote-code|api-key)(=|$)/.test(tok)) {
+      // model positional is body[0]; flag forms are dropped with value
+      if (!tok.includes('=')) i += 1;
       continue;
     }
     filtered.push(tok);
@@ -1030,7 +1042,7 @@ export function generateVllmRecipeLaunchScript(
   const offload = options?.offload;
   const serveArgs = extractVllmServeArgs(recipe, {
     port,
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     keepVllmServePrefix: true,
     offload,
   });

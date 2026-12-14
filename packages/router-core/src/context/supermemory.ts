@@ -8,7 +8,9 @@ import {
   type RecallResult,
   type RequestScope
 } from './types.js';
-import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
+import { readCappedJson } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
+import { resolveUpstreamSecretSync } from '../secrets.js';
 
 export class SupermemoryContextProvider implements ContextProvider {
   public readonly id = 'supermemory';
@@ -21,7 +23,7 @@ export class SupermemoryContextProvider implements ContextProvider {
     // Hunt-3 B-L5: refuse remote plaintext endpoints at construction,
     // mirroring mem0/openviking.
     assertProviderEndpointAllowed(this.endpoint, 'Supermemory');
-    this.apiKey = config?.apiKey;
+    this.apiKey = resolveUpstreamSecretSync(config?.apiKey);
     // Hunt-3 B-M4: recall timeout, default 1500ms like mem0.
     this.timeoutMs = config?.recallTimeoutMs ?? 1500;
   }
@@ -36,7 +38,7 @@ export class SupermemoryContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/health`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/health`, {
         method: 'GET',
         signal: controller.signal
       });
@@ -67,7 +69,7 @@ export class SupermemoryContextProvider implements ContextProvider {
       signal.addEventListener('abort', () => controller.abort(), { once: true });
     }
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/v3/search`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/v3/search`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({
@@ -136,7 +138,7 @@ export class SupermemoryContextProvider implements ContextProvider {
         typeof turn.user.content === 'string' ? turn.user.content : JSON.stringify(turn.user.content);
       const tags = [scope.userId || 'default'];
       if (scope.sessionId) tags.push(scope.sessionId);
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/v3/memories`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/v3/memories`, {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({

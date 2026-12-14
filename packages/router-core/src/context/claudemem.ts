@@ -7,7 +7,9 @@ import {
   type RecallResult,
   type RequestScope
 } from './types.js';
-import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
+import { readCappedJson } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
+import { resolveUpstreamSecretSync } from '../secrets.js';
 
 /**
  * claude-mem worker API version this provider was built and verified
@@ -90,7 +92,7 @@ export class ClaudeMemContextProvider implements ContextProvider {
     // CLAUDE_MEM_LOCAL_API_TOKEN is set on its side. Read it from the
     // provider config (apiKey) or the environment, like the mem0 provider.
     this.apiKey =
-      config.apiKey || process.env.CLAUDE_MEM_LOCAL_API_TOKEN || undefined;
+      resolveUpstreamSecretSync(config.apiKey) || process.env.CLAUDE_MEM_LOCAL_API_TOKEN || undefined;
     this.timeoutMs = config.recallTimeoutMs ?? 1500;
   }
 
@@ -118,7 +120,7 @@ export class ClaudeMemContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/api/health`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/health`, {
         method: 'GET',
         headers: this.buildHeaders(),
         signal: controller.signal
@@ -195,7 +197,7 @@ export class ClaudeMemContextProvider implements ContextProvider {
         format: 'json',
         limit: '8'
       });
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/api/search?${params}`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/search?${params}`, {
         method: 'GET',
         headers: this.buildHeaders(),
         signal: controller.signal

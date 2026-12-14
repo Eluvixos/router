@@ -4,7 +4,7 @@ import {
   validateUpstreamHttpEndpoint,
   validateUpstreamHttpEndpointLexical,
 } from './ssrf-guard.js';
-import { fetchWithSafeRedirects } from './fetch-redirects.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 
 export type AlertWebhookEventType =
   | 'budget.threshold'
@@ -46,9 +46,33 @@ export interface AlertWebhookPayload {
 /**
  * Computes the `X-Eluvix-Signature` HMAC-SHA256 header (`sha256=<hex>`) for a raw JSON body.
  */
-export function computeWebhookHmacSignature(rawBody: string, secret: string): string {
-  const hmac = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
+export function computeWebhookHmacSignature(
+  rawBody: string,
+  secret: string,
+  context?: { timestamp: string; event: string; deliveryId: string }
+): string {
+  // M19: bind timestamp/event/delivery so a captured signature cannot be
+  // replayed for a different event or at a later time.
+  const signed = context
+    ? `${context.timestamp}.${context.event}.${context.deliveryId}.${rawBody}`
+    : rawBody;
+  const hmac = crypto.createHmac('sha256', secret).update(signed, 'utf8').digest('hex');
   return `sha256=${hmac}`;
+}
+
+function escapeMentions(text: string): string {
+  return text
+    .replace(/@(everyone|here)\b/gi, '@\u200b$1')
+    .replace(/<!(channel|here|everyone)>/gi, '<!\u200b$1>')
+    .replace(/<@&/g, '<@\u200b&');
+}
+function maskWebhookUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    return `${u.origin}/***`;
+  } catch {
+    return '***';
+  }
 }
 
 /**
@@ -60,13 +84,13 @@ export function formatAlertWebhookBody(
 ): Record<string, any> {
   if (provider === 'slack') {
     return {
-      text: `*[Eluvix ${payload.severity.toUpperCase()}]* \`${payload.event}\` — ${payload.summary}`,
+      text: `*[Eluvix ${payload.severity.toUpperCase()}]* \`${payload.event}\` — ${escapeMentions(payload.summary)}`,
       blocks: [
         {
           type: 'section',
           text: {
             type: 'mrkdwn',
-            text: `*[Eluvix ${payload.severity.toUpperCase()}]* \`${payload.event}\`\n${payload.summary}`,
+            text: `*[Eluvix ${payload.severity.toUpperCase()}]* \`${payload.event}\`\n${escapeMentions(payload.summary)}`,
           },
         },
       ],
@@ -74,14 +98,15 @@ export function formatAlertWebhookBody(
   }
   if (provider === 'discord') {
     return {
-      content: `**[Eluvix ${payload.severity.toUpperCase()}]** \`${payload.event}\` — ${payload.summary}`,
+      content: `**[Eluvix ${payload.severity.toUpperCase()}]** \`${payload.event}\` — ${escapeMentions(payload.summary)}`,
+      allowed_mentions: { parse: [] },
     };
   }
   if (provider === 'ntfy') {
     return {
       topic: 'eluvix-alerts',
       title: `Eluvix Alert: ${payload.event}`,
-      message: payload.summary,
+      message: escapeMentions(payload.summary),
       priority: payload.severity === 'critical' ? 5 : payload.severity === 'warning' ? 4 : 3,
       tags: ['eluvix', payload.event],
     };
@@ -90,16 +115,16 @@ export function formatAlertWebhookBody(
 }
 
 function rowToWebhookRecord(row: Record<string, any>): AlertWebhookRecord {
-  let events: AlertWebhookEventType[] = ['*'];
+  let events: AlertWebhookEventType[] = [];
   try {
-    const parsed = JSON.parse(row.events_json || '["*"]');
-    if (Array.isArray(parsed) && parsed.length > 0) events = parsed;
-  } catch {}
+    const parsed = JSON.parse(row.events_json || '[]');
+    if (Array.isArray(parsed)) events = parsed;
+  } catch { events = []; }
   return {
     id: String(row.id),
     userId: String(row.user_id || 'default'),
     name: String(row.name),
-    url: String(row.url),
+    url: maskWebhookUrl(String(row.url)),
     provider: (row.provider || 'json') as AlertWebhookProvider,
     hasSecret: Boolean(row.secret && String(row.secret).length > 0),
     events,
@@ -123,8 +148,12 @@ export function registerAlertWebhook(input: {
   // Sync registration-time pre-filter (lexical only — this function is
   // sync). The DNS-aware check runs at dispatch time, immediately
   // before the fetch, where it matters.
+  const allowLocal = input.allowLoopbackAndLan === true;
+  if (!allowLocal && !/^https:\/\//i.test(input.url.trim())) {
+    throw new Error('Webhook URL must use https: (pass allowLoopbackAndLan for local http endpoints)');
+  }
   const ssrf = validateUpstreamHttpEndpointLexical(input.url, {
-    allowLoopbackAndLan: input.allowLoopbackAndLan ?? true,
+    allowLoopbackAndLan: allowLocal,
   });
   if (!ssrf.ok) {
     throw new Error(ssrf.reason || `Invalid or blocked webhook URL: ${input.url}`);
@@ -202,7 +231,8 @@ export async function dispatchAlertWebhooks(
   // Hunt-3 L-A2: X-Eluvix-Signature must not ride a cross-origin redirect.
   const fetchFn =
     options?.fetchImpl ||
-    ((input: string, init?: RequestInit) => fetchWithSafeRedirects(input, init));
+    ((input: string, init?: RequestInit) =>
+      fetchWithPinnedDnsAndRedirects(input, { ...(init || {}), allowLoopbackAndLan: options?.allowLoopbackAndLan === true }));
   let delivered = 0;
   let failed = 0;
 
@@ -216,17 +246,22 @@ export async function dispatchAlertWebhooks(
   };
 
   for (const row of rows) {
-    let subscribed: string[] = ['*'];
+    let subscribed: string[] = [];
     try {
-      subscribed = JSON.parse(row.events_json || '["*"]');
-    } catch {}
+      const parsed = JSON.parse(row.events_json || '[]');
+      if (Array.isArray(parsed)) subscribed = parsed;
+    } catch { subscribed = []; }
     if (!subscribed.includes('*') && !subscribed.includes(event.event)) {
       continue;
     }
 
     const url = String(row.url);
+    if (options?.allowLoopbackAndLan !== true && !/^https:\/\//i.test(url.trim())) {
+      failed += 1;
+      continue;
+    }
     const ssrf = await validateUpstreamHttpEndpoint(url, {
-      allowLoopbackAndLan: options?.allowLoopbackAndLan ?? true,
+      allowLoopbackAndLan: options?.allowLoopbackAndLan === true,
     });
     if (!ssrf.ok) {
       failed += 1;
@@ -240,9 +275,12 @@ export async function dispatchAlertWebhooks(
       'Content-Type': 'application/json',
       'X-Eluvix-Event': event.event,
       'X-Eluvix-Delivery': alertPayload.id,
+      'X-Eluvix-Timestamp': alertPayload.timestamp,
     };
     if (row.secret && String(row.secret).length > 0) {
-      headers['X-Eluvix-Signature'] = computeWebhookHmacSignature(rawBody, String(row.secret));
+      headers['X-Eluvix-Signature'] = computeWebhookHmacSignature(rawBody, String(row.secret), {
+        timestamp: alertPayload.timestamp, event: event.event, deliveryId: alertPayload.id,
+      });
     }
 
     let status = 0;
