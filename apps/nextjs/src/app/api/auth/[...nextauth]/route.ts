@@ -83,7 +83,11 @@ const handler = NextAuth({
             name: res.displayName || res.username || "Admin",
             email: res.email,
             username: res.username || "admin",
-            role: res.role || "admin",
+            // Audit L17: never default a missing role to admin.
+            role:
+              res.role === "admin" || res.role === "operator" || res.role === "readonly"
+                ? res.role
+                : "readonly",
             groups: res.groups || [],
             authSource: res.authSource || "local",
           } as any;
@@ -103,14 +107,23 @@ const handler = NextAuth({
     signIn: '/login',
   },
   session: {
-    strategy: "jwt"
+    strategy: "jwt",
+    // Audit L17: bound session lifetime (NextAuth's default is 30
+    // days). 12h max, refreshed at most hourly while active.
+    maxAge: 12 * 60 * 60,
+    updateAge: 60 * 60
   },
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
         token.userId = (user as any).id || (user as any).userId;
         token.username = (user as any).username;
-        token.role = (user as any).role || "admin";
+        token.role =
+          (user as any).role === "admin" ||
+          (user as any).role === "operator" ||
+          (user as any).role === "readonly"
+            ? (user as any).role
+            : "readonly";
         token.groups = (user as any).groups || [];
         token.authSource = (user as any).authSource || "local";
       }
@@ -121,7 +134,10 @@ const handler = NextAuth({
         (session.user as any).id = token.userId || token.sub;
         (session.user as any).userId = token.userId || token.sub;
         (session.user as any).username = token.username;
-        (session.user as any).role = token.role || "admin";
+        (session.user as any).role =
+          token.role === "admin" || token.role === "operator" || token.role === "readonly"
+            ? token.role
+            : "readonly";
         (session.user as any).groups = token.groups || [];
         (session.user as any).authSource = token.authSource || "local";
       }

@@ -1,24 +1,45 @@
 {{- /*
-NetworkPolicy (audit L-20). Default-deny for every pod the chart runs,
-with explicit allows for the chart's own traffic.
+NetworkPolicy (audit L-20, tightened audit M31). Default-deny for every
+pod the chart runs, with explicit per-component allows.
 
-- Default-deny: no ingress or egress unless an allow policy below
-  permits it. A compromised pod can no longer reach every ClusterIP
-  service (including unauthenticated Ollama) by default.
-- Allow internal: pods of this chart may talk to each other (dashboard
-  -> switchyard -> ollama, agent-router/agentgateway, init job -> ollama).
-- Allow ingress to the dashboard and switchyard from the ingress
-  controller: the controller runs in another namespace and this chart
-  carries no label for it, so this rule is an ipBlock on the two
-  ingress-served ports. Tighten it to the controller's namespace/pod
-  labels once they are known — follow-up, not a silent allow-all.
-  (Services are ClusterIP in production values, so this is reachable
-  only via the cluster network / ingress controller, not the internet.)
-- Allow DNS egress (port 53) so service discovery keeps working.
-- Allow Ollama egress to 443: `ollama pull` fetches model blobs from the
-  model registry. No other chart pod gets internet egress.
+M31 fixes over the previous allow-internal policy:
+- Ingress is per-component, not "any chart pod to any chart pod", and
+  the 0.0.0.0/0 ipBlock to nextjs/switchyard is gone. External ingress
+  (ingress controller / NodePort) only reaches nextjs+switchyard when
+  the operator lists peers in .Values.networkPolicy.ingressPeers
+  (namespace/pod selectors for the controller; values-local.yaml sets
+  an explicit ipBlock for the loopback k3d dev stack only). With no
+  peers configured there is NO external ingress rule — fail closed.
+- DNS egress goes only to the cluster DNS pods
+  (.Values.networkPolicy.dns: kube-system/kube-dns by default), not
+  0.0.0.0/0:53, so DNS cannot be used as an exfiltration tunnel to an
+  arbitrary resolver.
+- nextjs gets explicit external egress so the product works: public
+  HTTPS (cloud model providers) with private/link-local/CGNAT ranges
+  excepted, plus operator-listed .Values.networkPolicy.extraEgress
+  CIDRs/ports for LAN upstreams, peer GPU nodes, and LDAP. Without an
+  extraEgress entry, LAN/private endpoints are unreachable from the
+  dashboard pod by design.
+- Ollama's registry egress is likewise public-443-only (private
+  ranges excepted) instead of 0.0.0.0/0:443.
+
+Traffic matrix (intra-chart):
+  nextjs       -> switchyard, ollama, agent-router, agentgateway
+  switchyard   -> ollama
+  ollama-init  -> ollama
+  agent-router/agentgateway/ollama -> (no intra-chart egress)
+Ingress mirrors that matrix, plus ingressPeers -> nextjs/switchyard.
+Kubelet health probes are not governed by NetworkPolicy on most CNIs;
+if yours enforces them, add the node CIDR to ingressPeers.
 */ -}}
 {{- if .Values.networkPolicy.enabled }}
+{{- $dns := .Values.networkPolicy.dns | default dict }}
+{{- $dnsNamespace := $dns.namespace | default "kube-system" }}
+{{- $dnsPodLabels := $dns.podLabels | default dict }}
+{{- $ingressPeers := .Values.networkPolicy.ingressPeers | default list }}
+{{- $extraEgress := .Values.networkPolicy.extraEgress | default list }}
+{{- /* Public-internet ipBlock with non-public ranges excepted. */}}
+{{- $publicExcept := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "100.64.0.0/10" "127.0.0.0/8" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -27,86 +48,155 @@ metadata:
     {{- include "eluvix.labels" . | nindent 4 }}
 spec:
   podSelector:
-    {{- include "eluvix.selectorLabels" . | nindent 4 }}
+    matchLabels:
+      {{- include "eluvix.selectorLabels" . | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
+{{- range $component := list "nextjs" "switchyard" "ollama" "agent-router" "agentgateway" "ollama-init" }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "eluvix.fullname" . }}-allow-internal
+  name: {{ include "eluvix.fullname" $ }}-{{ $component }}
   labels:
-    {{- include "eluvix.labels" . | nindent 4 }}
+    {{- include "eluvix.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
 spec:
   podSelector:
-    {{- include "eluvix.selectorLabels" . | nindent 4 }}
+    matchLabels:
+      {{- include "eluvix.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
   policyTypes:
     - Ingress
     - Egress
   ingress:
-    # Traffic between pods of this chart.
+{{- if eq $component "nextjs" }}
+{{- range $ingressPeers }}
     - from:
-        - podSelector:
-            {{- include "eluvix.selectorLabels" . | nindent 12 }}
-    # Traffic from the ingress controller to the two ingress-served
-    # services. See the header comment: tighten to controller labels.
-    - from:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+        - {{- toYaml . | nindent 10 }}
       ports:
-        - port: {{ .Values.nextjs.service.port }}
+        - port: {{ $.Values.nextjs.port }}
           protocol: TCP
-        - port: {{ .Values.switchyard.service.port }}
-          protocol: TCP
-  egress:
-    # Traffic between pods of this chart.
-    - to:
+{{- end }}
+{{- else if eq $component "switchyard" }}
+    - from:
         - podSelector:
-            {{- include "eluvix.selectorLabels" . | nindent 12 }}
-    # DNS for service discovery.
+            matchLabels:
+              {{- include "eluvix.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: nextjs
+      ports:
+        - port: {{ $.Values.switchyard.port }}
+          protocol: TCP
+{{- range $ingressPeers }}
+    - from:
+        - {{- toYaml . | nindent 10 }}
+      ports:
+        - port: {{ $.Values.switchyard.port }}
+          protocol: TCP
+{{- end }}
+{{- else if eq $component "ollama" }}
+{{- range $from := list "nextjs" "switchyard" "ollama-init" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "eluvix.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: {{ $from }}
+      ports:
+        - port: {{ $.Values.ollama.port }}
+          protocol: TCP
+{{- end }}
+{{- else if eq $component "agent-router" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "eluvix.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: nextjs
+      ports:
+        - port: {{ $.Values.agentRouter.port }}
+          protocol: TCP
+{{- else if eq $component "agentgateway" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "eluvix.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: nextjs
+      ports:
+        - port: {{ $.Values.agentGateway.port }}
+          protocol: TCP
+{{- end }}
+  egress:
+    # Cluster DNS only (M31: no 0.0.0.0/0:53 tunnel).
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $dnsNamespace }}
+{{- if $dnsPodLabels }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $dnsPodLabels | nindent 14 }}
+{{- end }}
       ports:
         - port: 53
           protocol: UDP
         - port: 53
           protocol: TCP
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "eluvix.fullname" . }}-ollama-egress
-  labels:
-    {{- include "eluvix.labels" . | nindent 4 }}
-    app.kubernetes.io/component: ollama
-spec:
-  podSelector:
-    {{- include "eluvix.selectorLabels" . | nindent 4 }}
-    app.kubernetes.io/component: ollama
-  policyTypes:
-    - Egress
-  egress:
-    # Intra-chart traffic (same as the allow-internal policy).
+{{- if eq $component "nextjs" }}
+{{- range $to := list (dict "component" "switchyard" "port" $.Values.switchyard.port) (dict "component" "ollama" "port" $.Values.ollama.port) (dict "component" "agent-router" "port" $.Values.agentRouter.port) (dict "component" "agentgateway" "port" $.Values.agentGateway.port) }}
     - to:
         - podSelector:
-            {{- include "eluvix.selectorLabels" . | nindent 12 }}
-    # DNS for service discovery.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+            matchLabels:
+              {{- include "eluvix.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: {{ $to.component }}
       ports:
-        - port: 53
-          protocol: UDP
-        - port: 53
+        - port: {{ $to.port }}
           protocol: TCP
-    # Model registry for `ollama pull` (init job drives the pull via
-    # the Ollama API; the server fetches the blobs).
+{{- end }}
+    # Cloud model providers / public HTTPS. Private, link-local and
+    # CGNAT ranges are excepted so this cannot reach LAN services or
+    # cloud metadata; list LAN upstreams/peers/LDAP in extraEgress.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
+            except:
+{{- range $publicExcept }}
+              - {{ . }}
+{{- end }}
       ports:
         - port: 443
           protocol: TCP
+{{- range $extraEgress }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr }}
+      ports:
+{{- range .ports }}
+        - port: {{ . }}
+          protocol: TCP
+{{- end }}
+{{- end }}
+{{- else if or (eq $component "switchyard") (eq $component "ollama-init") }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "eluvix.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: ollama
+      ports:
+        - port: {{ $.Values.ollama.port }}
+          protocol: TCP
+{{- else if eq $component "ollama" }}
+    # Model registry for `ollama pull`: public HTTPS only, private
+    # ranges excepted (M31).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+{{- range $publicExcept }}
+              - {{ . }}
+{{- end }}
+      ports:
+        - port: 443
+          protocol: TCP
+{{- end }}
+{{- end }}
 {{- end }}

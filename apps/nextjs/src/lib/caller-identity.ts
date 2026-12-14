@@ -88,7 +88,15 @@ export async function resolveSessionIdentity(req: Request): Promise<{
     const rawUserId = (token.userId as string) || (token.sub as string);
     const userId = rawUserId && rawUserId !== '1' ? rawUserId : ADMIN_MEMORY_USER_ID;
     const username = (token.username as string) || (userId.startsWith('ldap:') ? userId.slice(5) : 'admin');
-    const role = ((token.role as string) || 'admin') as 'admin' | 'operator' | 'readonly';
+    // Audit L17: missing/unrecognized role claim is readonly, never
+    // admin. Real logins always carry a role; legacy tokens regain
+    // their role on re-login.
+    const rawRole = token.role as string;
+    const role = (
+      rawRole === 'admin' || rawRole === 'operator' || rawRole === 'readonly'
+        ? rawRole
+        : 'readonly'
+    ) as 'admin' | 'operator' | 'readonly';
     const groups = Array.isArray(token.groups) ? (token.groups as string[]) : [];
     const authSource = (token.authSource as 'ldap' | 'local') || 'local';
     return { userId, username, role, groups, authSource };

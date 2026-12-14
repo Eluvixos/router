@@ -19,6 +19,7 @@ spec:
         {{- include "eluvix.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: ollama-init
     spec:
+      automountServiceAccountToken: false
       restartPolicy: Never
       containers:
         - name: ollama-pull

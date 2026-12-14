@@ -179,6 +179,35 @@ ingress:
 # manage NetworkPolicies outside this chart.
 networkPolicy:
   enabled: true
+  # External ingress peers allowed to reach nextjs+switchyard (audit
+  # M31). Empty = no external ingress rule (fail closed). In
+  # production, list your ingress controller, e.g.:
+  #   ingressPeers:
+  #     - namespaceSelector:
+  #         matchLabels:
+  #           kubernetes.io/metadata.name: ingress-nginx
+  #       podSelector:
+  #         matchLabels:
+  #           app.kubernetes.io/component: controller
+  # values-local.yaml sets an ipBlock for the loopback k3d dev stack.
+  ingressPeers: []
+  # Cluster DNS the pods may query (audit M31: DNS egress is pinned to
+  # these pods, never 0.0.0.0/0:53). Adjust if your cluster's DNS
+  # lives elsewhere or carries different labels; empty podLabels
+  # matches every pod in the namespace.
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns
+  # Extra nextjs egress for LAN upstreams, peer GPU nodes, and LDAP
+  # (audit M31). Public HTTPS egress is built in with private ranges
+  # excepted, so private endpoints need an explicit entry, e.g.:
+  #   extraEgress:
+  #     - cidr: 192.168.1.50/32   # LAN Ollama / peer node
+  #       ports: [11434, 3588]
+  #     - cidr: 10.0.0.10/32      # LDAP
+  #       ports: [389, 636]
+  extraEgress: []
 
 # Dynamic Routing Configurations (Compiled by Visual Editor)
 routingConfig:

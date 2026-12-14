@@ -13,7 +13,11 @@ export const dynamic = 'force-dynamic';
  * Restricted to admin callers because it reads arbitrary host checkpoint paths.
  */
 export async function POST(req: Request) {
-  const caller = await resolveCallerIdentity(req);
+  // Audit M30: role alone is not enough — a chat-scoped named key whose
+  // entry carries role 'admin' must not read arbitrary host paths.
+  // Named keys need the admin:config scope; session/admin callers are
+  // unaffected (scope is only checked for elx_ keys).
+  const caller = await resolveCallerIdentity(req, { requiredScope: 'admin:config' });
   if (!caller.ok) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }

@@ -7,7 +7,10 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
-    const identity = await resolveCallerIdentity(req);
+    // Audit S12 (partial): named keys need admin:config to deploy;
+    // session admin/operator behaviour is unchanged pending an
+    // explicit decision on the operator role's host-control reach.
+    const identity = await resolveCallerIdentity(req, { requiredScope: 'admin:config' });
     // Defense in depth: the middleware already 401s unauthenticated API
     // callers and blocks forged elx_ tokens for this path, but this
     // handler must not deploy for a caller with no valid identity if the

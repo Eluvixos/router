@@ -20,6 +20,9 @@ spec:
         {{- include "eluvix.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: ollama
     spec:
+      # Audit L20: no pod in this chart calls the Kubernetes API, so
+      # do not mount the default service-account token.
+      automountServiceAccountToken: false
       containers:
         - name: ollama
           image: "{{ .Values.ollama.image.repository }}:{{ .Values.ollama.image.tag }}"

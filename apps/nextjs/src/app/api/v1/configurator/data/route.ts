@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { getOrCreateAuthConfig, getAppPaths, getCachedAntigravityModels } from '@eluvix/router-core';
 import { getRouter } from '@/lib/router';
+import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,8 +28,17 @@ function resolveHostname(): string {
   return raw;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    // Audit L16: in-handler auth. Host paths (auth file, CA cert,
+    // client config locations) and hostname are admin/operator-only
+    // disclosure; readonly callers still get the model list the
+    // configurator page renders, with paths/hostname withheld.
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+    const maySeeHostPaths = caller.role === 'admin' || caller.role === 'operator';
     const auth = getOrCreateAuthConfig();
     const hostname = resolveHostname();
     const httpsPort = parseInt(process.env.PORT || '3588', 10);
@@ -138,27 +148,27 @@ export async function GET() {
       success: true,
       data: {
         server: {
-          hostname,
+          hostname: maySeeHostPaths ? hostname : null,
           httpsPort,
           httpPort,
-          httpsBaseUrl,
-          httpBaseUrl,
-          rootCaPath
+          httpsBaseUrl: maySeeHostPaths ? httpsBaseUrl : null,
+          httpBaseUrl: maySeeHostPaths ? httpBaseUrl : null,
+          rootCaPath: maySeeHostPaths ? rootCaPath : null
         },
         auth: {
           // The admin password is never returned (audit L-1). The auth
           // file path stays so the page can tell the operator where the
           // credential lives; manual setup snippets use a placeholder.
-          authFile: auth.authFile
+          authFile: maySeeHostPaths ? auth.authFile : null
         },
         clients: {
           opencode: {
             installed: opencodeInstalled,
-            configPath: opencodeConfig
+            configPath: maySeeHostPaths ? opencodeConfig : null
           },
           continue: {
             installed: continueInstalled,
-            configPath: continueConfig
+            configPath: maySeeHostPaths ? continueConfig : null
           }
         },
         models: modelList,

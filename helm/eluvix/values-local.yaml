@@ -109,3 +109,13 @@ ingress:
         - path: /v1
           pathType: Prefix
           service: switchyard
+
+# Local k3d only (audit M31): NodePort/ingress traffic arrives from the
+# host/node, so the dev stack explicitly allows external ingress to
+# nextjs+switchyard. This ipBlock must never be copied into production
+# values — there, list the ingress controller's namespace/pod labels
+# in networkPolicy.ingressPeers instead (see values.yaml).
+networkPolicy:
+  ingressPeers:
+    - ipBlock:
+        cidr: 0.0.0.0/0

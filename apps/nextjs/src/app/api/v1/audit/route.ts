@@ -5,7 +5,10 @@ import { resolveCallerIdentity } from '@/lib/caller-identity';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  const caller = await resolveCallerIdentity(req);
+  // Audit M30: named keys need admin:config to read the audit log; a
+  // chat-scoped key must not reach it on role alone. Session (admin or
+  // readonly auditor) and admin-bearer callers are unaffected.
+  const caller = await resolveCallerIdentity(req, { requiredScope: 'admin:config' });
   if (!caller.ok) {
     return NextResponse.json(
       {

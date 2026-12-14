@@ -13,11 +13,37 @@ import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
 
+// Audit L22: every GET can trigger outbound catalog/metadata fetches
+// (and GPU probing), so cap per-caller rate in-process. 60/min is far
+// above UI browsing and far below fetch-amplification abuse.
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX = 60;
+const rateBuckets = new Map<string, number[]>();
+
+function rateLimited(userId: string): boolean {
+  const now = Date.now();
+  const hits = (rateBuckets.get(userId) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  hits.push(now);
+  rateBuckets.set(userId, hits);
+  if (rateBuckets.size > 1000) {
+    for (const [k, v] of rateBuckets) {
+      if (v.every((t) => now - t >= RATE_WINDOW_MS)) rateBuckets.delete(k);
+    }
+  }
+  return hits.length > RATE_MAX;
+}
+
 export async function GET(req: Request) {
   const caller = await resolveCallerIdentity(req);
   if (!caller.ok) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
+  if (rateLimited(caller.userId)) {
+    return NextResponse.json({ success: false, error: 'Too many requests' }, { status: 429 });
+  }
+  // Hardware details (GPU model/VRAM) are host disclosure: only
+  // admin/operator callers get them, whatever the query asks for.
+  const maySeeHardware = caller.role === 'admin' || caller.role === 'operator';
 
   try {
     const url = new URL(req.url);
@@ -34,7 +60,7 @@ export async function GET(req: Request) {
         );
       }
 
-      const includeHardware = url.searchParams.get('includeHardware') !== '0';
+      const includeHardware = maySeeHardware && url.searchParams.get('includeHardware') !== '0';
       let detectedGpu: GpuInfo | null = null;
       let recommendedHardware = null;
       if (includeHardware) {
@@ -74,6 +100,16 @@ export async function GET(req: Request) {
 
     if (includeTaxonomy) {
       taxonomy = await fetchVllmRecipeTaxonomy();
+      if (!maySeeHardware) {
+        return NextResponse.json({
+          success: true,
+          total: catalog.length,
+          filteredTotal: allMatches.length,
+          models,
+          providers,
+          taxonomy,
+        });
+      }
       try {
         detectedGpu = await detectGpuHardware();
       } catch {

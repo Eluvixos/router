@@ -1,12 +1,25 @@
 import { NextResponse } from 'next/server';
 import { discoverAntigravityModels } from '@eluvix/router-core';
+import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
+    // Audit L16: in-handler auth (middleware alone is not the gate),
+    // and refresh=true spawns the Antigravity CLI — admin/operator
+    // only. Readonly callers get the cached catalog.
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      return NextResponse.json(
+        { error: { message: 'Unauthorized' } },
+        { status: 401 }
+      );
+    }
     const { searchParams } = new URL(req.url);
-    const forceRefresh = searchParams.get('refresh') === 'true';
+    const forceRefresh =
+      searchParams.get('refresh') === 'true' &&
+      (caller.role === 'admin' || caller.role === 'operator');
     const cliPath = searchParams.get('cliPath') || 'agy';
 
     // Validate cliPath is safe
