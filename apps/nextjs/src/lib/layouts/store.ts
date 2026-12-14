@@ -2,6 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getAppPaths } from '@eluvix/router-core';
 import { Layout, LayoutMetadata, LayoutsState, KNOWN_NODE_TYPES, validateLayoutNodeData } from './types';
+import { redactZtAgentConfigForApi } from '@eluvix/router-core/ztagent-types';
+
+/**
+ * Strips ZTAgent secrets from ztAgentNode data before a layout is
+ * persisted or returned (audit M10): saved layouts are exportable
+ * files and must never carry sidecar/OPA keys or the containment
+ * webhook secret/URL, even if a crafted/legacy layout contains them.
+ */
+function stripZtAgentSecretsFromNodes(nodes: unknown): unknown {
+  if (!Array.isArray(nodes)) return nodes;
+  return nodes.map((node: any) => {
+    if (!node || node.type !== 'ztAgentNode' || !node.data || typeof node.data !== 'object') {
+      return node;
+    }
+    const redacted = redactZtAgentConfigForApi(node.data) as any;
+    return { ...node, data: { ...node.data, ...redacted } };
+  });
+}
 import { EXAMPLE_LAYOUTS } from './examples';
 
 const MAX_LAYOUT_SIZE_BYTES = 1024 * 1024; // 1MB limit
@@ -203,7 +221,9 @@ export function readLayout(rawSlug: string): Layout | null {
   const filePath = path.join(dir, `${slug}.json`);
   if (!fs.existsSync(filePath)) return null;
   try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Layout;
+    const layout = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Layout;
+    layout.nodes = stripZtAgentSecretsFromNodes(layout.nodes) as Layout['nodes'];
+    return layout;
   } catch (err) {
     console.error(`[LayoutStore] Failed to read layout "${slug}":`, err);
     throw new LayoutError(`Corrupted layout file for "${slug}"`, 'corrupted_layout', 500);
@@ -228,7 +248,9 @@ export function writeLayout(
     try { existing = JSON.parse(fs.readFileSync(filePath, 'utf-8')); } catch {}
   }
 
-  const nodes = Array.isArray(layoutData.nodes) ? layoutData.nodes : existing?.nodes || [];
+  const nodes = stripZtAgentSecretsFromNodes(
+    Array.isArray(layoutData.nodes) ? layoutData.nodes : existing?.nodes || []
+  ) as Layout['nodes'];
   const edges = Array.isArray(layoutData.edges) ? layoutData.edges : existing?.edges || [];
   validateGraph(nodes, edges);
 

@@ -391,9 +391,10 @@ export async function createMulticaRunner(
   childEnv.MULTICA_TOKEN = pat;
 
   const globalFlags: string[] = [];
-  if (cfg.serverUrl) globalFlags.push('--server-url', cfg.serverUrl);
-  if (cfg.workspaceId) globalFlags.push('--workspace-id', cfg.workspaceId);
-  if (cfg.profile) globalFlags.push('--profile', cfg.profile);
+  // S8: --flag=value form so a value beginning with -- cannot inject flags.
+  if (cfg.serverUrl) globalFlags.push(`--server-url=${cfg.serverUrl}`);
+  if (cfg.workspaceId) globalFlags.push(`--workspace-id=${cfg.workspaceId}`);
+  if (cfg.profile) globalFlags.push(`--profile=${cfg.profile}`);
 
   const run: MulticaCliRunner['run'] = (args, stdin, timeoutMs = 60000, signal) => {
     return new Promise<MulticaCliResult>((resolve, reject) => {
@@ -534,8 +535,8 @@ export async function multicaCreateIssue(
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<MulticaIssue> {
-  const args = ['issue', 'create', '--title', input.title, '--description-stdin', '--pr-auto-complete', 'off'];
-  if (input.project) args.push('--project', input.project);
+  const args = ['issue', 'create', `--title=${input.title}`, '--description-stdin', '--pr-auto-complete=off'];
+  if (input.project) args.push(`--project=${input.project}`);
   const out = await runJson(runner, args, input.description, timeoutMs, signal, 'issue create');
   const key = pickIssueKey(out);
   if (!key) {
@@ -567,7 +568,7 @@ export async function multicaAssignIssue(
   assertSafeMulticaIdentifier(issueKey, 'issue key');
   return runJson(
     runner,
-    ['issue', 'assign', issueKey, '--to', agentName],
+    ['issue', 'assign', issueKey, `--to=${agentName}`],
     undefined,
     timeoutMs,
     signal,
@@ -636,9 +637,9 @@ export async function multicaRunMessages(
 ): Promise<MulticaMessage[]> {
   assertSafeMulticaIdentifier(issueKey, 'issue key');
   assertSafeMulticaIdentifier(runId, 'run id');
-  const args = ['issue', 'run-messages', runId, '--issue', issueKey];
+  const args = ['issue', 'run-messages', runId, `--issue=${issueKey}`];
   if (typeof since === 'number' && Number.isFinite(since) && since > 0) {
-    args.push('--since', String(Math.floor(since)));
+    args.push(`--since=${String(Math.floor(since))}`);
   }
   const out = await runJson(
     runner,

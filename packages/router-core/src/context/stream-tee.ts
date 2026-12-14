@@ -9,6 +9,8 @@
  * If the consumer cancels (client disconnect), `onComplete` is NOT called
  * either.
  */
+const MAX_TEE_LINE_CHARS = 1024 * 1024;
+const MAX_TEE_ACCUMULATED_CHARS = 2 * 1024 * 1024;
 export function teeSseStreamForMemory(
   source: ReadableStream<Uint8Array>,
   onComplete: (assistantText: string) => void | Promise<void>
@@ -37,6 +39,9 @@ export function teeSseStreamForMemory(
 
   const processLines = (chunkStr: string) => {
     lineBuffer += chunkStr;
+    if (lineBuffer.length > MAX_TEE_LINE_CHARS && !lineBuffer.includes('\n')) {
+      lineBuffer = lineBuffer.slice(-MAX_TEE_LINE_CHARS);
+    }
     const lines = lineBuffer.split('\n');
     lineBuffer = lines.pop() ?? '';
     for (const rawLine of lines) {
@@ -51,10 +56,12 @@ export function teeSseStreamForMemory(
       try {
         const parsed = JSON.parse(payload);
         const delta = parsed?.choices?.[0]?.delta;
-        if (delta && typeof delta.content === 'string') {
-          accumulated += delta.content;
-        } else if (typeof parsed?.choices?.[0]?.message?.content === 'string') {
-          accumulated += parsed.choices[0].message.content;
+        if (accumulated.length < MAX_TEE_ACCUMULATED_CHARS) {
+          if (delta && typeof delta.content === 'string') {
+            accumulated = (accumulated + delta.content).slice(0, MAX_TEE_ACCUMULATED_CHARS);
+          } else if (typeof parsed?.choices?.[0]?.message?.content === 'string') {
+            accumulated = (accumulated + parsed.choices[0].message.content).slice(0, MAX_TEE_ACCUMULATED_CHARS);
+          }
         }
       } catch {
         // Ignore non-JSON SSE comments or partial frames
@@ -144,7 +151,7 @@ export function transformSseStreamWithUsageCost(
     costUsd: number;
     hasTextContent: boolean;
   }) => {
-    if (notifiedUsage || cancelled) return;
+    if (notifiedUsage) return;
     notifiedUsage = true;
     try {
       options.onUsage?.(u);
@@ -167,7 +174,7 @@ export function transformSseStreamWithUsageCost(
       if (!sawUsage) {
         const pt = Math.max(0, Math.round(options.fallbackPromptTokens || 0));
         const ct = Math.max(1, Math.ceil(assistantChars / 4));
-        const cost = Number(options.computeCostUsd(pt, ct).toFixed(6));
+        const cost = Math.max(0, Number(options.computeCostUsd(pt, ct).toFixed(6)) || 0);
         const syntheticFrame = {
           id: lastId || `chatcmpl-eluvix-${Date.now()}`,
           object: 'chat.completion.chunk',
@@ -217,21 +224,22 @@ export function transformSseStreamWithUsageCost(
         if (parsed.usage && typeof parsed.usage === 'object') {
           const rawPt = Number(parsed.usage.prompt_tokens);
           const rawCt = Number(parsed.usage.completion_tokens);
-          const pt = Number.isFinite(rawPt) && rawPt >= 0 ? rawPt : Math.max(0, Math.round(options.fallbackPromptTokens || 0));
+          const estCt = Math.max(1, Math.ceil(assistantChars / 4));
+          const pt = Number.isFinite(rawPt) && rawPt >= 0
+            ? Math.min(rawPt, Math.max(0, Math.round(options.fallbackPromptTokens || 0)) * 4 + 1024)
+            : Math.max(0, Math.round(options.fallbackPromptTokens || 0));
           const ct =
             Number.isFinite(rawCt) && rawCt >= 0
-              ? rawCt
-              : Math.max(1, Math.ceil(assistantChars / 4));
+              ? Math.min(rawCt, estCt * 4 + 1024)
+              : estCt;
           parsed.usage.prompt_tokens = pt;
           parsed.usage.completion_tokens = ct;
           if (!Number.isFinite(Number(parsed.usage.total_tokens))) {
             parsed.usage.total_tokens = pt + ct;
           }
-          const existingCost = Number(parsed.usage.cost);
-          const cost =
-            parsed.usage.cost !== undefined && parsed.usage.cost !== null && Number.isFinite(existingCost)
-              ? existingCost
-              : Number(options.computeCostUsd(pt, ct).toFixed(6));
+          // H18: never trust upstream-reported cost (zero/negative
+          // bypassed budgets); always recompute locally and clamp >= 0.
+          const cost = Math.max(0, Number(options.computeCostUsd(pt, ct).toFixed(6)) || 0);
           parsed.usage.cost = cost;
           sawUsage = true;
           reportedUsage = { promptTokens: pt, completionTokens: ct, costUsd: cost, hasTextContent };
@@ -268,6 +276,13 @@ export function transformSseStreamWithUsageCost(
           }
           if (value) {
             lineBuffer += decoder.decode(value, { stream: true });
+            if (lineBuffer.length > MAX_TEE_LINE_CHARS && !lineBuffer.includes('\n')) {
+              // Oversize single SSE line: forward verbatim, stop buffering.
+              const chunk = encoder.encode(lineBuffer);
+              lineBuffer = '';
+              controller.enqueue(chunk);
+              return;
+            }
             const lines = lineBuffer.split('\n');
             lineBuffer = lines.pop() ?? '';
             if (lines.length > 0) {
@@ -287,6 +302,18 @@ export function transformSseStreamWithUsageCost(
     },
     cancel(reason) {
       cancelled = true;
+      // H18: record estimated usage on disconnect so cancelling cannot
+      // erase spend already incurred upstream.
+      if (!notifiedUsage) {
+        const pt = Math.max(0, Math.round(options.fallbackPromptTokens || 0));
+        const ct = Math.max(1, Math.ceil(assistantChars / 4));
+        emitOnUsageOnce({
+          promptTokens: pt,
+          completionTokens: ct,
+          costUsd: Math.max(0, Number(options.computeCostUsd(pt, ct).toFixed(6)) || 0),
+          hasTextContent,
+        });
+      }
       return reader.cancel(reason).catch(() => {});
     },
   });

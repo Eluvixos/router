@@ -1,6 +1,12 @@
-import { Eluvix, RouterConfig, getAppPaths, isSecretReference } from '@eluvix/router-core';
+import {
+  Eluvix,
+  RouterConfig,
+  getAppPaths,
+  isSecretReference,
+  redactZtAgentConfigForApi,
+} from '@eluvix/router-core';
 import { ANTIGRAVITY_CLI_BINARIES, getDeniedCliDirs } from '@eluvix/router-core/cli-exec';
-import { normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
+import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
 import { DEFAULT_CONFIG } from './default-config';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -160,7 +166,22 @@ export function sanitizeLoadedConfig(raw: unknown): LoadedConfigSanitization {
   }
 
   const upstreams: any[] = [];
-  source.upstreams.forEach((upstream: any, index: number) => {
+  source.upstreams.forEach((rawUpstream: any, index: number) => {
+    let upstream = rawUpstream;
+    // Audit C1 migration: legacy configs compiled with
+    // allowSelfSignedLan:true and no pin/CA are repaired to false
+    // (system-CA verification) instead of dropping the peer upstream.
+    const peer = upstream?.eluvixPeer;
+    if (
+      peer && typeof peer === 'object' && peer.allowSelfSignedLan === true &&
+      !normalizeSha256Fingerprint(peer.tlsFingerprintSha256) &&
+      !(typeof peer.caCertPem === 'string' && peer.caCertPem.trim())
+    ) {
+      upstream = { ...upstream, eluvixPeer: { ...peer, allowSelfSignedLan: false } };
+      warnings.push(
+        `Repaired upstream "${upstream.id}": allowSelfSignedLan without a TLS pin/CA is no longer trusted; set to false (probe and pin the peer certificate to use self-signed TLS)`
+      );
+    }
     const problem = upstreamProblem(upstream);
     if (problem) {
       const label = upstream && typeof upstream === 'object' && typeof upstream.id === 'string' ? ` "${upstream.id}"` : ` at index ${index}`;
@@ -452,14 +473,30 @@ function upstreamProblem(upstream: any): string | null {
       }
     }
   }
+  if (upstream.type === 'eluvix' || upstream.eluvixPeer !== undefined) {
+    // Audit H6: peer endpoints must be https (http only to loopback).
+    const endpointProblem = eluvixPeerEndpointProblem(upstream.endpoint);
+    if (endpointProblem) return endpointProblem;
+  }
   if (upstream.eluvixPeer !== undefined) {
     const peer = upstream.eluvixPeer;
     if (!peer || typeof peer !== 'object' || Array.isArray(peer)) {
       return '"eluvixPeer" must be an object';
     }
+    // Audit L3: reject unknown fields instead of silently carrying them.
+    const allowedPeerFields = new Set([
+      'authMode', 'tlsFingerprintSha256', 'caCertPem', 'allowSelfSignedLan',
+      'sovereignLocal', 'excludeVirtualAliases', 'remoteInstanceLabel', 'forwardModalities',
+    ]);
+    for (const key of Object.keys(peer)) {
+      if (!allowedPeerFields.has(key)) return `unknown eluvixPeer field "${key}"`;
+    }
+    if (peer.authMode === 'admin-password') {
+      return 'eluvixPeer.authMode "admin-password" was removed; use a scoped elx_ API key (authMode "api-key")';
+    }
     if (
       peer.authMode !== undefined &&
-      !['api-key', 'admin-password', 'desktop-token'].includes(peer.authMode)
+      !['api-key', 'desktop-token'].includes(peer.authMode)
     ) {
       return `invalid eluvixPeer.authMode "${String(peer.authMode)}"`;
     }
@@ -469,6 +506,49 @@ function upstreamProblem(upstream: any): string | null {
       !normalizeSha256Fingerprint(peer.tlsFingerprintSha256)
     ) {
       return `invalid eluvixPeer.tlsFingerprintSha256 "${peer.tlsFingerprintSha256}" (expected 64-hex SHA-256 fingerprint)`;
+    }
+    if (peer.tlsFingerprintSha256 !== undefined && typeof peer.tlsFingerprintSha256 !== 'string') {
+      return '"eluvixPeer.tlsFingerprintSha256" must be a string';
+    }
+    if (peer.caCertPem !== undefined) {
+      if (
+        typeof peer.caCertPem !== 'string' ||
+        peer.caCertPem.length > 16384 ||
+        (peer.caCertPem.trim() &&
+          (!peer.caCertPem.includes('BEGIN CERTIFICATE') || peer.caCertPem.includes('PRIVATE KEY')))
+      ) {
+        return '"eluvixPeer.caCertPem" must be a PEM certificate (max 16 KiB, no private key)';
+      }
+    }
+    for (const flag of ['allowSelfSignedLan', 'sovereignLocal', 'excludeVirtualAliases'] as const) {
+      if (peer[flag] !== undefined && typeof peer[flag] !== 'boolean') {
+        return `"eluvixPeer.${flag}" must be a boolean`;
+      }
+    }
+    if (
+      peer.remoteInstanceLabel !== undefined &&
+      (typeof peer.remoteInstanceLabel !== 'string' || peer.remoteInstanceLabel.length > 128)
+    ) {
+      return '"eluvixPeer.remoteInstanceLabel" must be a string of at most 128 characters';
+    }
+    if (peer.forwardModalities !== undefined) {
+      const fm = peer.forwardModalities;
+      if (!fm || typeof fm !== 'object' || Array.isArray(fm)) {
+        return '"eluvixPeer.forwardModalities" must be an object';
+      }
+      for (const [key, value] of Object.entries(fm)) {
+        if (!['chat', 'embeddings', 'audio', 'images', 'rerank'].includes(key) || typeof value !== 'boolean') {
+          return `invalid eluvixPeer.forwardModalities entry "${key}"`;
+        }
+      }
+    }
+    // Audit C1: self-signed LAN trust requires a pin or CA.
+    if (
+      peer.allowSelfSignedLan === true &&
+      !normalizeSha256Fingerprint(peer.tlsFingerprintSha256) &&
+      !(typeof peer.caCertPem === 'string' && peer.caCertPem.trim())
+    ) {
+      return '"eluvixPeer.allowSelfSignedLan" requires tlsFingerprintSha256 or caCertPem (arbitrary LAN certificates are never trusted)';
     }
   }
   return null;
@@ -543,6 +623,13 @@ export function redactConfigForApi(config: RouterConfig): any {
       };
     }
   }
+  // ZTAgent section carries sidecar/OPA credentials and the containment
+  // webhook secret/URL (audits H8/S6): same redaction as the dedicated
+  // /api/v1/ztagent route, so GET /api/v1/config cannot leak them to
+  // operator/readonly sessions.
+  if (clone.ztAgent && typeof clone.ztAgent === 'object') {
+    clone.ztAgent = redactZtAgentConfigForApi(clone.ztAgent);
+  }
   return clone;
 }
 
@@ -555,6 +642,39 @@ export function redactConfigForApi(config: RouterConfig): any {
  * a new key, or edit config.json directly to remove it.
  */
 function preserveStoredApiKeys(newConfig: RouterConfig): void {
+  // ZTAgent secrets (audits H8/M10/S6): redactConfigForApi and the
+  // layout compiler strip sidecar/OPA keys and the containment webhook
+  // secret/URL, so a round-tripped config must inherit the stored
+  // values instead of silently dropping them. Runs before the
+  // upstreams early-return below so it applies to partial configs too.
+  const incomingZt = (newConfig as any).ztAgent;
+  const storedZt = (activeConfig as any).ztAgent;
+  if (incomingZt && typeof incomingZt === 'object' && storedZt && typeof storedZt === 'object') {
+    const preserveField = (incoming: any, stored: any, field: string) => {
+      if (!incoming || typeof incoming !== 'object') return;
+      if (typeof incoming[field] !== 'string' || incoming[field].length === 0) {
+        if (stored && typeof stored[field] === 'string' && stored[field]) {
+          incoming[field] = stored[field];
+        } else if (field in incoming) {
+          delete incoming[field];
+        }
+      }
+    };
+    if (incomingZt.sidecar && typeof incomingZt.sidecar === 'object') {
+      preserveField(incomingZt.sidecar, storedZt.sidecar, 'apiKey');
+      delete incomingZt.sidecar.apiKeyConfigured;
+    }
+    if (incomingZt.opa && typeof incomingZt.opa === 'object') {
+      preserveField(incomingZt.opa, storedZt.opa, 'apiKey');
+      delete incomingZt.opa.apiKeyConfigured;
+    }
+    if (incomingZt.containment && typeof incomingZt.containment === 'object') {
+      preserveField(incomingZt.containment, storedZt.containment, 'webhookUrl');
+      preserveField(incomingZt.containment, storedZt.containment, 'webhookSecret');
+      delete incomingZt.containment.webhookConfigured;
+      delete incomingZt.containment.webhookSecretConfigured;
+    }
+  }
   if (!Array.isArray((newConfig as any).upstreams) || !Array.isArray((activeConfig as any).upstreams)) {
     return;
   }

@@ -4,6 +4,19 @@ export interface RequestScope {
   userId: string;
   sessionId?: string;
   agentId?: string;
+  /**
+   * Credential-derived role (admin/operator/readonly/agent/client),
+   * set only by server-side auth code from the proved credential —
+   * never from request body/metadata (audit H12). Used as the ZTAgent
+   * OPA input role; absent means least-privilege 'client'.
+   */
+  role?: string;
+  /**
+   * Credential-scoped containment subject (e.g. API-key id) when it
+   * differs from the memory userId, so ZTAgent containment keys to the
+   * credential rather than a shared user bucket (audit H12).
+   */
+  credentialId?: string;
   companyId?: string;
   issueId?: string;
   origin: 'client' | 'harness' | 'playground';
@@ -97,6 +110,16 @@ export function assertProviderEndpointAllowed(endpoint: string, providerName: st
   } catch {
     throw new Error(`${providerName} memory provider endpoint is not a valid URL: ${endpoint}`);
   }
+  if (url.username || url.password) {
+    throw new Error(`${providerName} memory provider endpoint must not embed credentials`);
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === '169.254.169.254' || host === '100.100.100.200' || host === 'fd00:ec2::254' ||
+    host.startsWith('169.254.') || host.endsWith('.internal') || host === 'metadata.google.internal'
+  ) {
+    throw new Error(`${providerName} memory provider endpoint is a blocked metadata/internal target`);
+  }
   if (url.protocol === 'https:') return;
   if (url.protocol === 'http:' && isLoopbackHostname(url.hostname)) return;
   throw new Error(
@@ -185,11 +208,14 @@ export function filterOwnedRecallItems<T extends Record<string, any>>(
       return true;
     }
     unattributed++;
-    return true;
+    // S9: ownerless items are dropped for any named user — keeping them
+    // leaked other users' memories when the provider omitted owner fields.
+    // The shared 'default' partition keeps legacy behavior.
+    return requestingUser === 'default';
   });
   if (foreignDropped > 0 || unattributed > 0) {
     console.log(
-      `[${providerName}] recall ownership filter: dropped ${foreignDropped} foreign-owned, kept ${unattributed} unattributed (no owner field) of ${items.length} returned`
+      `[${providerName}] recall ownership filter: dropped ${foreignDropped} foreign-owned, ${unattributed} unattributed (no owner field; dropped unless requesting user is 'default') of ${items.length} returned`
     );
   }
   return kept;

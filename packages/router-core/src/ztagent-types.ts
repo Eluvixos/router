@@ -5,6 +5,15 @@
  * client components (Visual Node Routing Editor) and tests can import it safely.
  */
 
+/**
+ * Enforcement modes (audit M9 — these were previously indistinguishable):
+ * - `observe`: audit only. Never blocks, never records anomalies toward
+ *   containment, never contains.
+ * - `inline`: blocks the offending request, records anomalies, but never
+ *   auto-contains the identity.
+ * - `enforced`: blocks and auto-contains (bounded TTL) on critical
+ *   signatures or when the 24h anomaly threshold is reached.
+ */
 export type ZtAgentMode = 'observe' | 'inline' | 'enforced';
 
 export interface ZtAgentOpaConfig {
@@ -12,7 +21,16 @@ export interface ZtAgentOpaConfig {
   /** OPA Data API decision endpoint (e.g. `http://127.0.0.1:8181/v1/data/ztagent/allow`). */
   url?: string;
   timeoutMs?: number;
+  /**
+   * Deny when OPA is unreachable / errors / returns a non-2xx. Defaults to
+   * TRUE whenever OPA is enabled (audit H9): enabling OPA in the editor
+   * must not silently install a fail-open policy check. An operator may
+   * explicitly set `false` to accept fail-open behaviour. An undefined /
+   * unrecognized OPA decision is always a deny, regardless of this flag.
+   */
   failClosed?: boolean;
+  /** Optional bearer credential for OPA (literal or SecretRef, e.g. `env:OPA_TOKEN`). */
+  apiKey?: string;
 }
 
 export interface ZtAgentSidecarConfig {
@@ -21,6 +39,12 @@ export interface ZtAgentSidecarConfig {
   endpoint?: string;
   apiKey?: string;
   timeoutMs?: number;
+  /**
+   * Best-effort containment sync to the sidecar on contain/unblock
+   * (audit H11). The sidecar is NOT a policy decision point in the gate:
+   * no documented sidecar decision API exists in this repo, so local
+   * containment is authoritative and sync failure never weakens it.
+   */
   syncContainment?: boolean;
 }
 
@@ -32,8 +56,14 @@ export interface ZtAgentContainmentConfig {
   autoContainOnCritical: boolean;
   /** Optional SOAR / Auth0 / AxonWall webhook invoked after local containment is persisted. */
   webhookUrl?: string;
-  /** Optional HMAC-SHA256 secret sent via `x-eluvix-signature`. */
+  /** Optional HMAC-SHA256 secret sent via `x-eluvix-signature` (literal or SecretRef). */
   webhookSecret?: string;
+  /**
+   * Auto-containment lifetime in hours (audit H9). Bounded 1–168,
+   * default 24: automatic containment is never permanent, so a false
+   * positive (e.g. quoting a destructive command) self-expires.
+   */
+  ttlHours?: number;
 }
 
 export interface ZtAgentConfig {
@@ -90,12 +120,13 @@ export const DEFAULT_ZTAGENT_CONFIG: ZtAgentConfig = {
     enabled: true,
     maxBlocksPer24h: 3,
     autoContainOnCritical: true,
+    ttlHours: 24,
   },
   opa: {
     enabled: false,
     url: 'http://127.0.0.1:8181/v1/data/ztagent/allow',
     timeoutMs: 1500,
-    failClosed: false,
+    failClosed: true,
   },
   sidecar: {
     enabled: false,
@@ -144,6 +175,12 @@ export function normalizeZtAgentConfig(raw: unknown): ZtAgentConfig {
       ...(typeof rawContainment.webhookSecret === 'string' && rawContainment.webhookSecret.trim()
         ? { webhookSecret: rawContainment.webhookSecret.trim() }
         : {}),
+      ttlHours: (() => {
+        const ttlRaw = Number(rawContainment.ttlHours);
+        return Number.isFinite(ttlRaw) && ttlRaw >= 1 && ttlRaw <= 168
+          ? Math.floor(ttlRaw)
+          : DEFAULT_ZTAGENT_CONFIG.containment.ttlHours;
+      })(),
     },
     opa: {
       enabled: rawOpa.enabled === true,
@@ -155,7 +192,12 @@ export function normalizeZtAgentConfig(raw: unknown): ZtAgentConfig {
         Number.isFinite(opaTimeoutRaw) && opaTimeoutRaw >= 100 && opaTimeoutRaw <= 30000
           ? Math.floor(opaTimeoutRaw)
           : DEFAULT_ZTAGENT_CONFIG.opa!.timeoutMs,
-      failClosed: rawOpa.failClosed === true,
+      // Fail-closed by default when OPA is enabled (audit H9); only an
+      // explicit `false` opts into fail-open.
+      failClosed: rawOpa.failClosed !== false,
+      ...(typeof rawOpa.apiKey === 'string' && rawOpa.apiKey.trim()
+        ? { apiKey: rawOpa.apiKey.trim() }
+        : {}),
     },
     sidecar: {
       enabled: rawSidecar.enabled === true,
@@ -175,6 +217,47 @@ export function normalizeZtAgentConfig(raw: unknown): ZtAgentConfig {
       syncContainment: rawSidecar.syncContainment !== false,
     },
   };
+}
+
+/**
+ * API/layout-facing shape of the ZTAgent config (audits H8/M10, suspected
+ * S6 confirmed): every credential leaves the process only as a boolean
+ * "configured" flag. The webhook URL is stripped too — SOAR webhook URLs
+ * routinely embed a bearer token in the path/query. SecretRef values
+ * (`env:…`, `bao:…`) are also stripped: the reference name itself is
+ * operator infrastructure detail non-admins do not need. Server-side
+ * save paths restore stored secrets when a redacted shape round-trips
+ * (see preserveStoredApiKeys in apps/nextjs/src/lib/router.ts).
+ */
+export function redactZtAgentConfigForApi(
+  config: ZtAgentConfig | null | undefined
+): Record<string, unknown> | null {
+  if (!config || typeof config !== 'object') return null;
+  const clone = JSON.parse(JSON.stringify(config)) as Record<string, any>;
+  if (clone.containment && typeof clone.containment === 'object') {
+    const { webhookUrl, webhookSecret, ...rest } = clone.containment;
+    clone.containment = {
+      ...rest,
+      webhookConfigured: typeof webhookUrl === 'string' && webhookUrl.length > 0,
+      webhookSecretConfigured:
+        typeof webhookSecret === 'string' && webhookSecret.length > 0,
+    };
+  }
+  if (clone.opa && typeof clone.opa === 'object') {
+    const { apiKey, ...rest } = clone.opa;
+    clone.opa = {
+      ...rest,
+      apiKeyConfigured: typeof apiKey === 'string' && apiKey.length > 0,
+    };
+  }
+  if (clone.sidecar && typeof clone.sidecar === 'object') {
+    const { apiKey, ...rest } = clone.sidecar;
+    clone.sidecar = {
+      ...rest,
+      apiKeyConfigured: typeof apiKey === 'string' && apiKey.length > 0,
+    };
+  }
+  return clone;
 }
 
 const DESTRUCTIVE_ACTION_RULES: Array<{
@@ -222,20 +305,67 @@ const DESTRUCTIVE_ACTION_RULES: Array<{
 ];
 
 /**
+ * Normalizes text before signature matching (audit M8) so trivial
+ * obfuscations do not evade the scan: Unicode compatibility forms,
+ * zero-width characters, `\uXXXX` / `\xXX` escapes, percent-encoding
+ * (bounded iterations), shell `$IFS` separators, backslash-escaped
+ * letters (`r\m`), and quoted command words (`"rm" -rf /`). Long
+ * base64-looking tokens are decoded (bounded count/size) and appended
+ * for scanning. This is a lexical signature scan, not a shell parser —
+ * it raises the evasion bar, it does not prove a command is safe.
+ */
+function normalizeForSignatureScan(text: string): string {
+  let out = text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  out = out
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+  for (let i = 0; i < 2; i++) {
+    try {
+      const decoded = decodeURIComponent(out);
+      if (decoded === out) break;
+      out = decoded;
+    } catch {
+      break;
+    }
+  }
+  out = out
+    .replace(/\$\{IFS\}|\$IFS\b/g, ' ')
+    .replace(/\\([A-Za-z])/g, '$1')
+    .replace(/(^|\s)["']([A-Za-z][A-Za-z0-9_-]*)["'](?=\s)/g, '$1$2');
+  const b64Tokens = out.match(/[A-Za-z0-9+/=_-]{24,}/g) || [];
+  const decodedParts: string[] = [];
+  for (const token of b64Tokens.slice(0, 16)) {
+    if (token.length > 4096) continue;
+    try {
+      const normalized = token.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      if (typeof atob !== 'function') continue;
+      const decoded = atob(padded);
+      // Only scan decodings that look like printable command text.
+      if (/^[\x09\x0A\x0D\x20-\x7E]+$/.test(decoded) && /\s/.test(decoded)) {
+        decodedParts.push(decoded);
+      }
+    } catch {}
+  }
+  return decodedParts.length > 0 ? `${out}\n${decodedParts.join('\n')}` : out;
+}
+
+/**
  * Scans prompt text or tool-call arguments for destructive-command / exfiltration
  * signatures modeled after ZTAgent Core's SignatureScanner.
  */
 export function scanDestructiveActionSignatures(text: string): ZtAgentDestructiveMatch[] {
   if (!text || typeof text !== 'string') return [];
+  const normalized = normalizeForSignatureScan(text.slice(0, 262144));
   const matches: ZtAgentDestructiveMatch[] = [];
   for (const rule of DESTRUCTIVE_ACTION_RULES) {
-    const m = rule.regex.exec(text);
-    if (m) {
+    if (rule.regex.test(normalized)) {
       matches.push({
         ruleId: rule.ruleId,
         label: rule.label,
         severity: rule.severity,
-        excerpt: m[0].slice(0, 80),
+        // Never echo the matched text back to callers/logs (audit L7).
+        excerpt: '[matched]',
       });
     }
   }

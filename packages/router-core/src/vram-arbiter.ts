@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { RouterConfig, UpstreamConfig } from './index.js';
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
+import { readCappedJson } from './fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -96,12 +98,28 @@ function normalizeLocalBaseUrl(endpoint: string): string {
 // other's leases. In production the env var is unset and every process
 // on the box shares os.tmpdir()/eluvix-vram-leases — which is the point.
 function getVramLeaseDir(): string {
-  return process.env.ELUVIX_VRAM_LEASE_DIR || path.join(os.tmpdir(), 'eluvix-vram-leases');
+  if (process.env.ELUVIX_VRAM_LEASE_DIR) return process.env.ELUVIX_VRAM_LEASE_DIR;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'shared';
+  return path.join(os.tmpdir(), `eluvix-vram-leases-${uid}`);
+}
+function ensureLeaseDir(): string | null {
+  const dir = getVramLeaseDir();
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory() || st.isSymbolicLink()) return null;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return null;
+    try { fs.chmodSync(dir, 0o700); } catch {}
+    return dir;
+  } catch { return null; }
 }
 
-function readLeaseMeta(file: string): { pid?: number; kind?: string } | null {
+function readLeaseMeta(file: string): { pid?: number; kind?: string; acquiredAt?: number } | null {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as { pid?: number; kind?: string };
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.isSymbolicLink() || st.size > 4096) return null;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return null;
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as { pid?: number; kind?: string; acquiredAt?: number };
   } catch {
     return null;
   }
@@ -172,13 +190,14 @@ export class CooperativeVramArbiter {
    */
   private acquireCrossProcessLease(kind: VramWorkloadKind, upstreamId: string): string | null {
     try {
-      fs.mkdirSync(getVramLeaseDir(), { recursive: true });
+      const dir = ensureLeaseDir();
+      if (!dir) return null;
       const name = `${kind}-${process.pid}-${crypto.randomBytes(6).toString('hex')}.lease`;
-      const file = path.join(getVramLeaseDir(), name);
+      const file = path.join(dir, name);
       fs.writeFileSync(
         file,
         JSON.stringify({ pid: process.pid, kind, upstreamId, acquiredAt: Date.now() }),
-        { flag: 'wx' }
+        { flag: 'wx', mode: 0o600 }
       );
       this.crossProcessLeases.add(file);
       return file;
@@ -215,7 +234,8 @@ export class CooperativeVramArbiter {
       const file = path.join(getVramLeaseDir(), entry);
       const meta = readLeaseMeta(file);
       if (!meta || typeof meta.pid !== 'number') continue;
-      if (!isPidAlive(meta.pid)) {
+      const staleAge = typeof meta.acquiredAt === 'number' && Date.now() - meta.acquiredAt > 6 * 60 * 60_000;
+      if (staleAge || !isPidAlive(meta.pid)) {
         try {
           fs.unlinkSync(file);
         } catch {
@@ -257,7 +277,7 @@ export class CooperativeVramArbiter {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetchWithPinnedDnsAndRedirects(url, { ...init, signal: controller.signal, allowLoopbackAndLan: true });
     } finally {
       clearTimeout(timer);
     }
@@ -315,7 +335,7 @@ export class CooperativeVramArbiter {
                   timeoutMs
                 );
                 if (!psRes.ok) continue;
-                const psJson: any = await psRes.json().catch(() => null);
+                const psJson: any = await readCappedJson(psRes).catch(() => null);
                 const loadedModels: Array<{ name?: string; model?: string }> = Array.isArray(
                   psJson?.models
                 )

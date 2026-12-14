@@ -174,6 +174,8 @@ export function hashApiKey(rawKey: string): string {
 
 interface KeysFileCacheEntry {
   mtimeMs: number;
+  size: number;
+  ino: number;
   keys: NamedApiKey[];
 }
 
@@ -183,6 +185,7 @@ const keyRpmWindows = new Map<string, number[]>();
 export function clearApiKeysCache(): void {
   keysFileCache.clear();
   keyRpmWindows.clear();
+  spendReservations.clear();
 }
 
 function getKeysFilePath(appName = 'eluvix'): string {
@@ -199,7 +202,7 @@ function writeKeysFileAtomic(keysFile: string, keys: NamedApiKey[]): void {
   fs.renameSync(tmpFile, keysFile);
   try {
     const stat = fs.statSync(keysFile);
-    keysFileCache.set(keysFile, { mtimeMs: stat.mtimeMs, keys: keys.map((k) => ({ ...k })) });
+    keysFileCache.set(keysFile, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, keys: keys.map((k) => ({ ...k })) });
   } catch {
     keysFileCache.delete(keysFile);
   }
@@ -228,12 +231,14 @@ export function listNamedApiKeys(appName = 'eluvix'): NamedApiKey[] {
   try {
     const stat = fs.statSync(keysFile);
     const cached = keysFileCache.get(keysFile);
-    if (cached && cached.mtimeMs === stat.mtimeMs) {
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.ino === stat.ino) {
       return cached.keys.map((k) => ({ ...k }));
     }
 
     const parsed = JSON.parse(fs.readFileSync(keysFile, 'utf8'));
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) {
+      throw new Error(`[Eluvix Auth] keys.json at ${keysFile} is corrupt (not an array) — refusing to treat it as empty.`);
+    }
 
     let migratedCount = 0;
     const normalized: NamedApiKey[] = parsed.map((entry: any) => {
@@ -253,18 +258,37 @@ export function listNamedApiKeys(appName = 'eluvix'): NamedApiKey[] {
           key: `${prefix}...`,
         };
       }
-      return entry as NamedApiKey;
+      const normalizedEntry = { ...(entry as NamedApiKey) };
+      // M12: non-finite / non-positive caps are dropped only when absent;
+      // a present-but-invalid cap fails closed in resolveBearerToken.
+      if (normalizedEntry.maxDailySpendUsd != null &&
+          !(typeof normalizedEntry.maxDailySpendUsd === 'number' && Number.isFinite(normalizedEntry.maxDailySpendUsd) && normalizedEntry.maxDailySpendUsd > 0)) {
+        normalizedEntry.maxDailySpendUsd = Number.NaN;
+      }
+      if (normalizedEntry.rpm != null &&
+          !(typeof normalizedEntry.rpm === 'number' && Number.isFinite(normalizedEntry.rpm) && normalizedEntry.rpm > 0)) {
+        normalizedEntry.rpm = Number.NaN;
+      }
+      return normalizedEntry;
     });
 
     if (migratedCount > 0) {
       writeKeysFileAtomic(keysFile, normalized);
     } else {
-      keysFileCache.set(keysFile, { mtimeMs: stat.mtimeMs, keys: normalized });
+      keysFileCache.set(keysFile, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, keys: normalized });
     }
 
     return normalized.map((k) => ({ ...k }));
-  } catch {
-    return [];
+  } catch (err) {
+    // M12: a corrupt keys.json must never read as "no keys" — a later
+    // create would overwrite every existing key. Fail closed and leave
+    // the file untouched for operator repair.
+    if (err instanceof SyntaxError || (err instanceof Error && err.message.includes('keys.json'))) {
+      throw new Error(
+        `[Eluvix Auth] keys.json at ${keysFile} is corrupt — refusing to load or overwrite it. Repair or delete the file.`
+      );
+    }
+    throw err;
   }
 }
 
@@ -296,6 +320,12 @@ export function createNamedApiKey(
   // L5: reject an unparseable expiry at creation. The old code stored
   // whatever string was passed and `resolveBearerToken` skipped
   // unparseable values, so a key with a bad `expiresAt` never expired.
+  if (input.maxDailySpendUsd != null && !(Number.isFinite(input.maxDailySpendUsd) && input.maxDailySpendUsd > 0)) {
+    throw new Error('Cannot create API key: maxDailySpendUsd must be a finite positive number');
+  }
+  if (input.rpm != null && !(Number.isFinite(input.rpm) && input.rpm > 0)) {
+    throw new Error('Cannot create API key: rpm must be a finite positive number');
+  }
   if (input.expiresAt && !Number.isFinite(Date.parse(input.expiresAt))) {
     throw new Error(
       `Cannot create API key: expiresAt "${input.expiresAt}" is not a parseable date`
@@ -385,6 +415,27 @@ export function revokeNamedApiKey(id: string, appName = 'eluvix', actorId = 'def
   }
 
   return true;
+}
+
+// H18: in-process spend reservations so concurrent requests cannot all
+// pass a check-before-spend cap. Reservations expire after 10 minutes;
+// actual spend lands in request_logs and then counts via rolling spend.
+const spendReservations = new Map<string, Array<{ amountUsd: number; expiresAtMs: number }>>();
+function reservedSpendUsd(keyId: string, nowMs: number): number {
+  const list = (spendReservations.get(keyId) || []).filter((r) => r.expiresAtMs > nowMs);
+  spendReservations.set(keyId, list);
+  return list.reduce((sum, r) => sum + r.amountUsd, 0);
+}
+export function reserveApiKeySpend(keyId: string, amountUsd: number, nowMs = Date.now()): () => void {
+  if (!keyId || !(amountUsd > 0) || !Number.isFinite(amountUsd)) return () => {};
+  const entry = { amountUsd, expiresAtMs: nowMs + 10 * 60_000 };
+  const list = spendReservations.get(keyId) || [];
+  list.push(entry);
+  spendReservations.set(keyId, list);
+  return () => {
+    const cur = spendReservations.get(keyId) || [];
+    spendReservations.set(keyId, cur.filter((r) => r !== entry));
+  };
 }
 
 function checkKeySlidingWindowRpm(keyId: string, rpmLimit: number, nowMs: number): boolean {
@@ -484,7 +535,7 @@ export function resolveBearerToken(
       // 1. Check expiration
       if (entry.expiresAt) {
         const expMs = Date.parse(entry.expiresAt);
-        if (Number.isFinite(expMs) && nowMs >= expMs) {
+        if (!Number.isFinite(expMs) || nowMs >= expMs) {
           return {
             valid: false,
             reason: 'expired',
@@ -501,10 +552,8 @@ export function resolveBearerToken(
       // 2. Check required scope
       if (
         options?.requiredScope &&
-        Array.isArray(entry.scopes) &&
-        entry.scopes.length > 0 &&
-        !entry.scopes.includes('*') &&
-        !entry.scopes.includes(options.requiredScope)
+        !(Array.isArray(entry.scopes) &&
+          (entry.scopes.includes('*') || entry.scopes.includes(options.requiredScope)))
       ) {
         return {
           valid: false,
@@ -527,11 +576,19 @@ export function resolveBearerToken(
       // request_logs carry user_id, not key id, so the cap is enforced
       // against the key owner's spend — keys sharing a userId share the
       // budget, which fails closed rather than letting either key overspend.
-      if (typeof entry.maxDailySpendUsd === 'number' && entry.maxDailySpendUsd > 0) {
-        const currentDailySpendUsd =
-          typeof options?.currentDailySpendUsd === 'number'
-            ? options.currentDailySpendUsd
-            : getRollingSpendUsd(24, entry.userId || 'default');
+      if (entry.maxDailySpendUsd != null) {
+        let currentDailySpendUsd: number;
+        if (!(typeof entry.maxDailySpendUsd === 'number' && Number.isFinite(entry.maxDailySpendUsd) && entry.maxDailySpendUsd > 0)) {
+          currentDailySpendUsd = Number.POSITIVE_INFINITY;
+        } else if (typeof options?.currentDailySpendUsd === 'number') {
+          currentDailySpendUsd = options.currentDailySpendUsd;
+        } else {
+          try {
+            currentDailySpendUsd = getRollingSpendUsd(24, entry.userId || 'default') + reservedSpendUsd(entry.id, nowMs);
+          } catch {
+            currentDailySpendUsd = Number.POSITIVE_INFINITY;
+          }
+        }
         if (currentDailySpendUsd >= entry.maxDailySpendUsd) {
           return {
             valid: false,
@@ -547,6 +604,14 @@ export function resolveBearerToken(
       }
 
       // 4. Check per-key sliding-window RPM rate limit
+      if (options?.enforceRateLimit !== false && entry.rpm != null &&
+          !(typeof entry.rpm === 'number' && Number.isFinite(entry.rpm) && entry.rpm > 0)) {
+        return {
+          valid: false, reason: 'rate-limited', userId: entry.userId || 'default',
+          role: entry.role || 'operator', origin: entry.origin || 'client',
+          keyId: entry.id, keyLabel: entry.label,
+        };
+      }
       if (
         options?.enforceRateLimit !== false &&
         typeof entry.rpm === 'number' &&

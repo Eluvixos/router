@@ -22,6 +22,15 @@ export async function POST(req: Request) {
         { status: 401 }
       );
     }
+    // Audit M29: votes mutate bandit posteriors and persist DPO pairs;
+    // readonly callers must not cast them (middleware lists the prefix
+    // too — this is defense in depth for direct handler reachability).
+    if (identity.role === 'readonly') {
+      return NextResponse.json(
+        { error: { message: 'Forbidden: read-only users cannot vote', type: 'insufficient_role' } },
+        { status: 403 }
+      );
+    }
 
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== 'object') {

@@ -9,7 +9,7 @@ import {
 } from './deep-guard.js';
 import { buildHarnessPrompt, messageText } from './prompt.js';
 import type { HarnessApprovalPolicy, HarnessConfig } from './types.js';
-import { fetchWithSafeRedirects } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 
 interface ClineSession {
@@ -291,7 +291,7 @@ export async function forwardClineHarness(
     : undefined;
 
   try {
-    const res = await fetchWithSafeRedirects(`${baseUrl}/v1/chat/completions`, {
+    const res = await fetchWithPinnedDnsAndRedirects(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

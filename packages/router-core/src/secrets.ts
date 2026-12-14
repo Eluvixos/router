@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { getAppPaths } from './paths.js';
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
 import { fetchWithSafeRedirects } from './fetch-redirects.js';
+import { readCappedJson } from './fetch-policy.js';
 
 export type SecretReferenceScheme = 'env' | 'file' | 'bao' | 'vault' | 'keychain' | 'literal';
 
@@ -18,6 +19,26 @@ const DEFAULT_SECRET_CACHE_TTL_MS = 60_000;
 export function clearSecretReferenceCache(): void {
   secretCache.clear();
 }
+
+const MAX_SECRET_CACHE_ENTRIES = 256;
+const MAX_SECRET_FILE_BYTES = 64 * 1024;
+function cacheSecret(key: string, value: string, expiresAtMs: number): void {
+  if (value.length > MAX_SECRET_FILE_BYTES) return;
+  secretCache.delete(key);
+  while (secretCache.size >= MAX_SECRET_CACHE_ENTRIES) {
+    const oldest = secretCache.keys().next().value;
+    if (oldest === undefined) break;
+    secretCache.delete(oldest);
+  }
+  secretCache.set(key, { value, expiresAtMs });
+}
+// Env refs must never exfiltrate the router's own credentials to an
+// upstream: deny admin/session/vault/cloud-credential variables.
+// Deliberately NOT all ELUVIX_*/PAPERCLIP_*_SECRET: operators name their
+// own upstream/HMAC secrets that way (e.g. env:PAPERCLIP_ELUVIX_HMAC_SECRET
+// is the documented Paperclip HMAC reference), and denying the whole
+// namespace broke legitimate SecretRefs (paperclip-e2e).
+const ENV_SECRET_DENY = /^(ADMIN_PASSWORD|LEGACY_ADMIN_PASSWORD|NEXTAUTH_SECRET|AWS_.*|GOOGLE_APPLICATION_CREDENTIALS|GCP_.*|AZURE_.*|BAO_.*|VAULT_.*|ELUVIX_ADMIN.*|.*_ADMIN_PASSWORD)$/;
 
 /**
  * Classifies whether a credential string is a Secret Reference URI (`env:`, `file:`,
@@ -108,7 +129,7 @@ export function resolveUpstreamSecretSync(
 
   if (parsed.scheme === 'env') {
     const varName = parsed.target;
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(varName)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(varName) || ENV_SECRET_DENY.test(varName)) {
       return undefined;
     }
     const envVal = process.env[varName];
@@ -129,10 +150,18 @@ export function resolveUpstreamSecretSync(
       return undefined;
     }
     try {
-      if (!fs.existsSync(candidatePath)) return undefined;
-      const val = fs.readFileSync(candidatePath, 'utf8').trim();
+      // Resolve symlinks and re-check containment on the real path, and
+      // cap the read: a symlinked secret file must not escape configDir.
+      const realBase = fs.realpathSync(resolvedBase);
+      const realPath = fs.realpathSync(candidatePath);
+      if (!realPath.startsWith(realBase + path.sep) && realPath !== realBase) {
+        return undefined;
+      }
+      const stat = fs.statSync(realPath);
+      if (!stat.isFile() || stat.size > MAX_SECRET_FILE_BYTES) return undefined;
+      const val = fs.readFileSync(realPath, 'utf8').trim();
       if (val) {
-        secretCache.set(cacheKey, { value: val, expiresAtMs: nowMs + ttlMs });
+        cacheSecret(cacheKey, val, nowMs + ttlMs);
       }
       return val || undefined;
     } catch {
@@ -165,7 +194,7 @@ export function resolveUpstreamSecretSync(
         ).trim();
       }
       if (secretVal) {
-        secretCache.set(cacheKey, { value: secretVal, expiresAtMs: nowMs + ttlMs });
+        cacheSecret(cacheKey, secretVal, nowMs + ttlMs);
         return secretVal;
       }
     } catch {
@@ -226,6 +255,15 @@ export async function resolveUpstreamSecret(
   }
 
   const cleanPath = parsed.target.replace(/^\/+/, '').replace(/^v1\//, '');
+  // Segment-wise validation: no dot segments, query/fragment smuggling,
+  // or encoded separators in the Vault path or field name.
+  if (
+    !cleanPath ||
+    cleanPath.split('/').some((seg) => !/^[A-Za-z0-9._-]+$/.test(seg) || seg === '.' || seg === '..') ||
+    (parsed.field && !/^[A-Za-z0-9._-]+$/.test(parsed.field))
+  ) {
+    return undefined;
+  }
   const fullUrl = `${baseAddr}/v1/${cleanPath}`;
   const ssrf = await validateUpstreamHttpEndpoint(fullUrl, { allowLoopbackAndLan: true });
   if (!ssrf.ok) {
@@ -246,7 +284,7 @@ export async function resolveUpstreamSecret(
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return undefined;
-    const json = (await res.json()) as Record<string, any>;
+    const json = (await readCappedJson(res, 1024 * 1024)) as Record<string, any>;
     // Support both KV v2 (`data.data[field]`) and KV v1 (`data[field]`)
     const fieldName = parsed.field || 'api_key';
     const val =
@@ -255,7 +293,7 @@ export async function resolveUpstreamSecret(
       undefined;
     if (typeof val === 'string' && val.trim()) {
       const trimmed = val.trim();
-      secretCache.set(cacheKey, { value: trimmed, expiresAtMs: nowMs + ttlMs });
+      cacheSecret(cacheKey, trimmed, nowMs + ttlMs);
       return trimmed;
     }
   } catch {

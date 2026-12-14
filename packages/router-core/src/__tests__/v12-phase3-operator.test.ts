@@ -415,10 +415,11 @@ vllm:gpu_cache_usage_perc{model_name="qwen3-32b"} 0.94
     let attempts = 0;
     let receivedSig = '';
     let receivedBody = '';
+    let receivedHeaders: any = {};
 
     const mockFetch = vi.fn(async (_url: any, init: any) => {
       attempts += 1;
-      receivedSig = init.headers['X-Eluvix-Signature'] || '';
+      receivedHeaders = init.headers || {}; receivedSig = receivedHeaders['X-Eluvix-Signature'] || '';
       receivedBody = String(init.body || '');
       if (attempts === 1) {
         // Simulate transient 503 on first attempt to verify retry
@@ -440,6 +441,11 @@ vllm:gpu_cache_usage_perc{model_name="qwen3-32b"} 0.94
     expect(dispatchRes.delivered).toBe(1);
     expect(dispatchRes.failed).toBe(0);
     expect(attempts).toBe(2);
-    expect(receivedSig).toBe(computeWebhookHmacSignature(receivedBody, 'whsec_test_signing_key'));
+    // M19: signature binds timestamp/event/delivery, not just the body.
+    expect(receivedSig).toBe(computeWebhookHmacSignature(receivedBody, 'whsec_test_signing_key', {
+      timestamp: receivedHeaders['X-Eluvix-Timestamp'],
+      event: receivedHeaders['X-Eluvix-Event'],
+      deliveryId: receivedHeaders['X-Eluvix-Delivery'],
+    }));
   });
 });

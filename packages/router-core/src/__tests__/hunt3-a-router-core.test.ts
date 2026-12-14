@@ -682,9 +682,9 @@ describe('L-A8: eval expectBlockedByGuard must count only actual guard blocks', 
         cases: [
           {
             id: 'loop',
-            name: 'Recursive agent request with hop >= 2',
+            name: 'Recursive agent request with hop >= 3',
             prompt: 'Nested agent sub-call',
-            paperclip: { hop: 2 },
+            paperclip: { hop: 3 },
             assertions: { expectBlockedByGuard: true },
           },
         ],

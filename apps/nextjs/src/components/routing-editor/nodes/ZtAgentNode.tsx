@@ -11,7 +11,12 @@ export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
   const [maxBlocksPer24h, setMaxBlocksPer24h] = useState<number>(
     Number(data?.containment?.maxBlocksPer24h ?? DEFAULT_ZTAGENT_CONFIG.containment.maxBlocksPer24h)
   );
+  const [enabled, setEnabled] = useState<boolean>(data?.enabled === true);
   const [opaEnabled, setOpaEnabled] = useState<boolean>(Boolean(data?.opa?.enabled));
+  const [opaUrl, setOpaUrl] = useState<string>(
+    String(data?.opa?.url || DEFAULT_ZTAGENT_CONFIG.opa?.url || '')
+  );
+  const [opaFailClosed, setOpaFailClosed] = useState<boolean>(data?.opa?.failClosed !== false);
   const [sidecarEnabled, setSidecarEnabled] = useState<boolean>(Boolean(data?.sidecar?.enabled));
   const [sidecarEndpoint, setSidecarEndpoint] = useState<string>(
     String(data?.sidecar?.endpoint || DEFAULT_ZTAGENT_CONFIG.sidecar?.endpoint || 'http://127.0.0.1:8090')
@@ -26,7 +31,10 @@ export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
       if (data.containment?.maxBlocksPer24h !== undefined) {
         setMaxBlocksPer24h(Number(data.containment.maxBlocksPer24h));
       }
+      if (data.enabled !== undefined) setEnabled(data.enabled === true);
       if (data.opa?.enabled !== undefined) setOpaEnabled(Boolean(data.opa.enabled));
+      if (data.opa?.url !== undefined) setOpaUrl(String(data.opa.url));
+      if (data.opa?.failClosed !== undefined) setOpaFailClosed(data.opa.failClosed !== false);
       if (data.sidecar?.enabled !== undefined) setSidecarEnabled(Boolean(data.sidecar.enabled));
       if (data.sidecar?.endpoint !== undefined) setSidecarEndpoint(String(data.sidecar.endpoint));
     }
@@ -95,8 +103,8 @@ export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
                 syncData({ mode: val });
               }}
             >
-              <option value="enforced">🛑 Enforced (Contain + 403)</option>
-              <option value="inline">⚠️ Inline (Block + Contain)</option>
+              <option value="enforced">🛑 Enforced (Block + Contain)</option>
+              <option value="inline">⚠️ Inline (Block Only)</option>
               <option value="observe">👁️ Observe (Audit Only)</option>
             </select>
           </div>
@@ -126,6 +134,21 @@ export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
           <button
             type="button"
             className={`nodrag px-2 py-0.5 rounded-sm border transition ${
+              enabled
+                ? 'border-rose-500/70 bg-rose-950/50 text-rose-200'
+                : 'border-gray-700 bg-gray-950 text-gray-400'
+            }`}
+            onClick={() => {
+              const next = !enabled;
+              setEnabled(next);
+              syncData({ enabled: next });
+            }}
+          >
+            {enabled ? '✓ Gate Enabled' : '○ Gate Disabled'}
+          </button>
+          <button
+            type="button"
+            className={`nodrag px-2 py-0.5 rounded-sm border transition ${
               signatureScan
                 ? 'border-rose-500/70 bg-rose-950/50 text-rose-200'
                 : 'border-gray-700 bg-gray-950 text-gray-400'
@@ -152,6 +175,8 @@ export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
                 opa: {
                   ...(dataRef.current?.opa || DEFAULT_ZTAGENT_CONFIG.opa),
                   enabled: next,
+                  url: opaUrl,
+                  failClosed: opaFailClosed,
                 },
               });
             }}
@@ -180,6 +205,56 @@ export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
             {sidecarEnabled ? '✓ Sidecar' : '○ Sidecar'}
           </button>
         </div>
+
+        {opaEnabled && (
+          <div className="space-y-1.5">
+            <div>
+              <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                OPA Decision URL
+              </label>
+              <input
+                type="text"
+                className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-amber-500 rounded-sm px-2 py-1 text-[10px] font-mono text-amber-300 outline-hidden"
+                value={opaUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setOpaUrl(val);
+                  syncData({
+                    opa: {
+                      ...(dataRef.current?.opa || DEFAULT_ZTAGENT_CONFIG.opa),
+                      enabled: true,
+                      url: val,
+                      failClosed: opaFailClosed,
+                    },
+                  });
+                }}
+                placeholder="http://127.0.0.1:8181/v1/data/ztagent/allow"
+              />
+            </div>
+            <button
+              type="button"
+              className={`nodrag px-2 py-0.5 rounded-sm border transition text-[10px] ${
+                opaFailClosed
+                  ? 'border-amber-500/70 bg-amber-950/50 text-amber-200'
+                  : 'border-gray-700 bg-gray-950 text-gray-400'
+              }`}
+              onClick={() => {
+                const next = !opaFailClosed;
+                setOpaFailClosed(next);
+                syncData({
+                  opa: {
+                    ...(dataRef.current?.opa || DEFAULT_ZTAGENT_CONFIG.opa),
+                    enabled: true,
+                    url: opaUrl,
+                    failClosed: next,
+                  },
+                });
+              }}
+            >
+              {opaFailClosed ? '✓ OPA Fail-Closed' : '○ OPA Fail-Open'}
+            </button>
+          </div>
+        )}
 
         {sidecarEnabled && (
           <div>

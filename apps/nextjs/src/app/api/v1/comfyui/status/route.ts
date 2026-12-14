@@ -21,6 +21,10 @@ function isMetadataHost(hostname: string): boolean {
   return (
     host === '169.254.169.254' ||
     host.startsWith('169.254.') ||
+    host === '100.100.100.200' ||
+    host === 'fd00:ec2::254' ||
+    host === '0.0.0.0' ||
+    host === '::' ||
     host === 'metadata.google.internal' ||
     host === 'metadata' ||
     host === 'instance-data'
@@ -58,10 +62,29 @@ export async function GET(req: Request) {
     return NextResponse.json({ online: false, error: 'Invalid request URL' }, { status: 400 });
   }
 
-  const endpoint = (reqUrl.searchParams.get('endpoint') || 'http://127.0.0.1:8188').trim();
+  const requestedEndpoint = reqUrl.searchParams.get('endpoint');
+  const endpoint = (requestedEndpoint || 'http://127.0.0.1:8188').trim();
+  // Audit M28: an arbitrary ?endpoint= turns this GET into an internal
+  // SSRF probe (DNS is checked, then re-resolved by the fetch — a
+  // rebinding TOCTOU the metadata blocklist cannot fully close).
+  // Readonly callers may only probe the default loopback ComfyUI;
+  // probing a caller-chosen endpoint requires admin/operator.
+  const isDefaultEndpoint = endpoint.replace(/\/+$/, '') === 'http://127.0.0.1:8188';
+  if (!isDefaultEndpoint && caller.role === 'readonly') {
+    return NextResponse.json(
+      { online: false, error: 'Forbidden: read-only users cannot probe arbitrary ComfyUI endpoints' },
+      { status: 403 }
+    );
+  }
   let parsed: URL;
   try {
     parsed = new URL(endpoint);
+    if (parsed.username || parsed.password) {
+      return NextResponse.json(
+        { online: false, error: 'ComfyUI endpoint must not contain credentials' },
+        { status: 400 }
+      );
+    }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return NextResponse.json(
         { online: false, error: 'Only http and https ComfyUI endpoints are supported' },

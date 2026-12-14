@@ -24,9 +24,11 @@ import {
 import {
   buildEluvixPeerAuthHeaders,
   checkEluvixPeerChainLoop,
+  eluvixPeerEndpointProblem,
   normalizeEluvixPeerEndpoint,
 } from '../eluvix-peer.js';
 import * as dbModule from '../db.js';
+import { readCappedBytes, readCappedJson, readCappedText } from '../fetch-policy.js';
 import type { RouterDeps } from '../routing/strategies.js';
 
 function dispatchUpstreamFetch(
@@ -35,15 +37,21 @@ function dispatchUpstreamFetch(
   init: RequestInit,
   deps?: RouterDeps
 ): Promise<Response> {
+  // Audit H6: peer credential/prompts never over plain HTTP non-loopback.
+  if (upstream.type === 'eluvix') {
+    const problem = eluvixPeerEndpointProblem(upstream.endpoint);
+    if (problem) return Promise.reject(new Error(problem));
+    if ((upstream.eluvixPeer?.authMode as string) === 'admin-password') {
+      return Promise.reject(new Error("authMode 'admin-password' was removed; use a scoped elx_ key"));
+    }
+  }
   if (deps?.fetch) {
     return deps.fetch(url, init);
   }
   return fetchWithPinnedDnsAndRedirects(url, {
     ...init,
     allowLoopbackAndLan: true,
-    ...(upstream.type === 'eluvix' && upstream.eluvixPeer
-      ? { tlsOptions: upstream.eluvixPeer }
-      : {}),
+    ...(upstream.type === 'eluvix' ? { tlsOptions: upstream.eluvixPeer || {} } : {}),
   });
 }
 
@@ -75,11 +83,11 @@ export async function executeEmbeddingsForward(
   const getRollingSpendFn = deps?.db?.getRollingSpendUsd || dbModule.getRollingSpendUsd;
 
   const hops = options?.hops ?? 0;
-  if (hops >= 2) {
+  if (hops >= 3) {
     return new Response(
       JSON.stringify({
         error: {
-          message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+          message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
           type: 'loop_detected',
           code: 'max_hops_exceeded',
         },
@@ -189,7 +197,7 @@ export async function executeEmbeddingsForward(
     Number.isFinite(switchyardConfig.maxDailySpendUsd) &&
     switchyardConfig.maxDailySpendUsd > 0
   ) {
-    const rolling24h = getRollingSpendFn(24);
+    let rolling24h: number; try { rolling24h = getRollingSpendFn(24); } catch { rolling24h = Number.POSITIVE_INFINITY; }
     if (rolling24h >= switchyardConfig.maxDailySpendUsd) {
       const action = switchyardConfig.budgetExhaustedAction || 'prefer-local';
       if (action === 'reject') {
@@ -219,6 +227,13 @@ export async function executeEmbeddingsForward(
       }
       if (zeroCost.length > 0) {
         candidates = zeroCost;
+      } else if (!Number.isFinite(rolling24h)) {
+        // H18: spend unknown (DB error) + prefer-local + no zero-cost
+        // candidate must fail closed, not retain the paid pool.
+        return new Response(
+          JSON.stringify({ error: { message: 'Daily spend could not be verified and no $0.00 local embedding upstream is available.', type: 'budget_exceeded', code: 'daily_spend_cap_exceeded' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } }
+        );
       }
     }
   }
@@ -298,19 +313,17 @@ export async function executeEmbeddingsForward(
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (upstream.apiKey) {
-        const resolvedKey =
-          (await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: secretFetch })) || upstream.apiKey;
-        if (upstream.type === 'eluvix') {
-          Object.assign(
-            headers,
-            buildEluvixPeerAuthHeaders(resolvedKey, upstream.eluvixPeer?.authMode)
-          );
-        } else {
-          headers['Authorization'] = `Bearer ${resolvedKey}`;
+        const resolvedKey = await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: secretFetch });
+        if (resolvedKey) {
+          if (upstream.type === 'eluvix') {
+            Object.assign(headers, buildEluvixPeerAuthHeaders(resolvedKey, upstream.eluvixPeer?.authMode));
+          } else {
+            headers['Authorization'] = `Bearer ${resolvedKey}`;
+          }
         }
       }
       if (upstream.type === 'eluvix') {
-        headers['x-eluvix-hops'] = String(Math.max(1, hops));
+        headers['x-eluvix-hops'] = String(hops + 1) /* audit M2: hops must increment */;
         headers['x-eluvix-peer-chain'] = peerLoopCheck.nextHeader;
       }
 
@@ -360,7 +373,7 @@ export async function executeEmbeddingsForward(
         continue;
       }
 
-      const payload = (await res.json()) as Record<string, any>;
+      const payload = (await readCappedJson(res)) as Record<string, any>;
       const rawVectors: number[][] = Array.isArray(payload.data)
         ? payload.data.map((d: any) => d.embedding)
         : Array.isArray(payload.embeddings)
@@ -391,7 +404,7 @@ export async function executeEmbeddingsForward(
       });
 
       const duration_ms = Date.now() - startTime;
-      const promptTokens = Number(payload?.usage?.prompt_tokens ?? estTokens);
+      const rawPt = Number(payload?.usage?.prompt_tokens); const promptTokens = Number.isFinite(rawPt) && rawPt >= 0 ? Math.min(rawPt, estTokens * 4 + 1024) : estTokens;
       const costUsd = estimateUpstreamRequestCostUsd(upstream, promptTokens, 0);
 
       logRequestFn({
@@ -496,11 +509,11 @@ export async function executeAudioTranscriptionForward(
   const logRequestFn = deps?.db?.logRequest || dbModule.logRequest;
 
   const hops = options?.hops ?? 0;
-  if (hops >= 2) {
+  if (hops >= 3) {
     return new Response(
       JSON.stringify({
         error: {
-          message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+          message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
           type: 'loop_detected',
           code: 'max_hops_exceeded',
         },
@@ -672,7 +685,7 @@ export async function executeAudioTranscriptionForward(
       }
     }
     if (upstream.type === 'eluvix') {
-      headers['x-eluvix-hops'] = String(Math.max(1, hops));
+      headers['x-eluvix-hops'] = String(hops + 1) /* audit M2: hops must increment */;
       headers['x-eluvix-peer-chain'] = peerLoopCheck.nextHeader;
     }
 
@@ -723,7 +736,7 @@ export async function executeAudioTranscriptionForward(
       const duration_ms = Date.now() - startTime;
 
       if (responseFormat === 'text' || responseFormat === 'srt' || responseFormat === 'vtt') {
-        const rawText = await res.text();
+        const rawText = await readCappedText(res);
         const finalText = scrubString(rawText);
         const completionTokens = Math.max(1, Math.ceil(finalText.length / 4));
         const costUsd = estimateUpstreamRequestCostUsd(upstream, 64, completionTokens);
@@ -749,7 +762,7 @@ export async function executeAudioTranscriptionForward(
         });
       }
 
-      const jsonPayload = (await res.json()) as Record<string, any>;
+      const jsonPayload = (await readCappedJson(res)) as Record<string, any>;
       if (typeof jsonPayload.text === 'string') {
         jsonPayload.text = scrubString(jsonPayload.text);
       }
@@ -824,11 +837,11 @@ export async function executeAudioSpeechForward(
   const logRequestFn = deps?.db?.logRequest || dbModule.logRequest;
 
   const hops = options?.hops ?? 0;
-  if (hops >= 2) {
+  if (hops >= 3) {
     return new Response(
       JSON.stringify({
         error: {
-          message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+          message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
           type: 'loop_detected',
           code: 'max_hops_exceeded',
         },
@@ -1038,7 +1051,7 @@ export async function executeAudioSpeechForward(
       }
     }
     if (upstream.type === 'eluvix') {
-      headers['x-eluvix-hops'] = String(Math.max(1, hops));
+      headers['x-eluvix-hops'] = String(hops + 1) /* audit M2: hops must increment */;
       headers['x-eluvix-peer-chain'] = peerLoopCheck.nextHeader;
     }
 
@@ -1074,7 +1087,7 @@ export async function executeAudioSpeechForward(
         continue;
       }
 
-      const audioBytes = await res.arrayBuffer();
+      const audioBytes = await readCappedBytes(res, 50 * 1024 * 1024);
       const duration_ms = Date.now() - startTime;
       const costUsd = estimateUpstreamRequestCostUsd(upstream, estPromptTokens, 0);
 
@@ -1091,7 +1104,7 @@ export async function executeAudioSpeechForward(
       });
 
       const mimeType = res.headers.get('content-type') || inferAudioMimeType(format);
-      return new Response(audioBytes, {
+      return new Response(audioBytes as unknown as BodyInit, {
         status: 200,
         headers: {
           'Content-Type': mimeType,

@@ -81,11 +81,17 @@ export async function POST(req: Request) {
     // replace the live config so deleting optional nodes (memory, paperclip,
     // privacy, fallbackChains, etc.) actually removes them — while still
     // preserving egressPolicy when omitted so a local-only deployment never
-    // fails open accidentally.
+    // fails open accidentally. ztAgent is preserved the same way (audit
+    // M10): applying a layout that has no ZTAgent node must not silently
+    // disarm the zero-trust gate; disabling it requires an explicit
+    // ztAgent section in the applied config.
     const nextConfig = isAuthoritative
       ? {
           ...(current.egressPolicy !== undefined && body.egressPolicy === undefined
             ? { egressPolicy: current.egressPolicy }
+            : {}),
+          ...(current.ztAgent !== undefined && body.ztAgent === undefined
+            ? { ztAgent: current.ztAgent }
             : {}),
           ...body
         }

@@ -29,7 +29,7 @@ import { forwardOpenHandsHarness } from './openhands.js';
 import { forwardPlandexHarness } from './plandex.js';
 import { forwardSweAgentHarness } from './swe-agent.js';
 import { forwardTrueForgeHarness } from './trueforge.js';
-import { fetchWithSafeRedirects } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 import type { HarnessKind } from './types.js';
 
@@ -145,7 +145,7 @@ export async function forwardHarnessRequest(
   }
 
   try {
-    const res = await fetchWithSafeRedirects(url, {
+    const res = await fetchWithPinnedDnsAndRedirects(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(request),

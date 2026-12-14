@@ -1,7 +1,8 @@
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
 import { buildHarnessPrompt } from './prompt.js';
-import { fetchWithSafeRedirects } from '../fetch-policy.js';
+import { readCappedJson, readCappedText } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 
 export async function forwardLettaHarness(
@@ -48,7 +49,7 @@ export async function forwardLettaHarness(
   const promptText = buildHarnessPrompt(request.messages, { includeHistory: true });
 
   try {
-    const res = await fetchWithSafeRedirects(url, {
+    const res = await fetchWithPinnedDnsAndRedirects(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -60,7 +61,7 @@ export async function forwardLettaHarness(
     clearTimeout(timer);
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
+      const errText = await readCappedText(res, 65536).catch(() => '');
       return new Response(
         JSON.stringify({
           error: {
@@ -72,7 +73,7 @@ export async function forwardLettaHarness(
       );
     }
 
-    const data: any = await res.json();
+    const data: any = await readCappedJson(res);
     const rawMessages: any[] = Array.isArray(data?.messages) ? data.messages : [];
     const surfaceTools = (upstream.harness?.approvalPolicy || upstream.harness?.approvals) === 'surface';
 

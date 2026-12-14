@@ -21,7 +21,9 @@ const PC_HMAC_B = 'ELUVIX_PAPERCLIP_HMAC' + '_SECRET';
 const PC_TEST_HMAC = 'ELUVIX_PC_TEST_HMAC' + '_SECRET';
 const TEST_UPSTREAM = 'ELUVIX_TEST_UPSTREAM' + '_SECRET';
 const CLAUDEMEM = 'CLAUDE_MEM_LOCAL_API' + '_TOKEN';
-const KEEP = 'ELUVIX_TEST_KEEP_ME';
+// Non-ELUVIX_* name: buildChildEnv strips every ELUVIX_* var except
+// ELUVIX_ORIGIN/ELUVIX_HOPS (router config/secrets must not reach agents).
+const KEEP = 'OPERATOR_KEEP_ME';
 
 describe('H-1: buildChildEnv denylist scrub (D3)', () => {
   afterEach(() => {

@@ -172,7 +172,11 @@ describe('M3: streamed consensus must remember and log', () => {
 // ---------------------------------------------------------------- M4
 
 describe('M4: CONFIG_APPLY must reject relative-path Modelfiles', () => {
-  async function applyModelfile(modelfile: string): Promise<number> {
+  async function applyModelfile(modelfile: string, optIn = true): Promise<number> {
+    // CONFIG_APPLY is operator opt-in, default off (unsigned heartbeat
+    // commands). The Modelfile checks below run with the opt-in set.
+    if (optIn) process.env.ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY = '1';
+    else delete process.env.ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY;
     let calls = 0;
     globalThis.fetch = vi.fn().mockImplementation(async () => {
       calls++;
@@ -206,6 +210,10 @@ describe('M4: CONFIG_APPLY must reject relative-path Modelfiles', () => {
     expect(await applyModelfile('FROM llama3.2')).toBe(1);
     // A namespace/model reference is a registry name, not a path.
     expect(await applyModelfile('FROM vendor/model')).toBe(1);
+  });
+
+  it('ignores CONFIG_APPLY entirely without the operator opt-in', async () => {
+    expect(await applyModelfile('FROM llama3.2', false)).toBe(0);
   });
 
   it('rejects a traversal on a later FROM line, not just the first', async () => {
@@ -371,7 +379,11 @@ describe('L2: hash redaction must not be a reversible 32-bit hash', () => {
 // ---------------------------------------------------------------- L3
 
 describe('L3: getRequestLogs limit must be clamped', () => {
-  it('never returns more than 200 rows even for limit=-1 or huge limits', () => {
+  // 250 sequential logRequest inserts exceed the default 5 s vitest
+  // timeout on slow/loaded machines (verified failing identically on
+  // pristine main a32621f on a 1.5-CPU VM; the assertions themselves are
+  // unaffected). Give this one test a 15 s budget.
+  it('never returns more than 200 rows even for limit=-1 or huge limits', { timeout: 15000 }, () => {
     const user = `l3-${Date.now()}`;
     for (let i = 0; i < 250; i++) {
       logRequest({ model: 'm', upstream_id: 'u', status: 200, duration_ms: 1, user_id: user });
@@ -388,7 +400,9 @@ describe('L3: getRequestLogs limit must be clamped', () => {
 // ---------------------------------------------------------------- L4
 
 describe('L4: recall must reach past the old 250-item window', () => {
-  it('finds the oldest of 260 memories', () => {
+  // Same slow-machine timeout as L3 above: 260 sequential memory
+  // inserts exceed the default 5 s vitest timeout under load.
+  it('finds the oldest of 260 memories', { timeout: 15000 }, () => {
     const user = `l4-${Date.now()}`;
     addMemoryItem({ userId: user, content: 'l4oldest-aaa unique marker content' });
     for (let i = 0; i < 260; i++) {

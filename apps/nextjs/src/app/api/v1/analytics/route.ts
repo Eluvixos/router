@@ -7,8 +7,13 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   try {
     const caller = await resolveCallerIdentity(req);
-    const isAdmin = caller.ok && caller.role === 'admin';
-    const logs = getRequestLogs(100, isAdmin ? undefined : (caller.ok ? caller.userId : 'anonymous')); // Get last 100 requests
+    // Audit L16: never serve request logs to an unresolved identity —
+    // previously !caller.ok fell through as userId 'anonymous'.
+    if (!caller.ok) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+    const isAdmin = caller.role === 'admin';
+    const logs = getRequestLogs(100, isAdmin ? undefined : caller.userId); // Get last 100 requests
     
     // Calculate basic analytics
     const totalRequests = logs.length;

@@ -15,3 +15,56 @@ dist
 !.env.example
 *.pem
 *.key
+# Mirror the credential block in .gitignore (audit M32). Patterns without
+# a slash only match at the context root in .dockerignore, so nested
+# copies need explicit **/ forms — a credential file in a subdirectory
+# was still sent to the daemon and baked into the builder stage by
+# `COPY . .` in apps/nextjs/Dockerfile.
+**/.env*
+!**/.env.example
+**/*.pem
+**/*.key
+auth.json
+**/auth.json
+keys.json
+**/keys.json
+*.db
+**/*.db
+*.db-wal
+**/*.db-wal
+*.db-shm
+**/*.db-shm
+*.sqlite
+**/*.sqlite
+*.sqlite3
+**/*.sqlite3
+*.p12
+**/*.p12
+*.pfx
+**/*.pfx
+id_rsa*
+**/id_rsa*
+id_ed25519*
+**/id_ed25519*
+credentials*
+**/credentials*
+.npmrc
+**/.npmrc
+.envrc
+**/.envrc
+docker-compose.override.yml
+**/docker-compose.override.yml
+docker/runtime-config/*
+!docker/runtime-config/.gitkeep
+data/
+release/
+out/
+.DS_Store
+**/.DS_Store
+*.tsbuildinfo
+**/*.tsbuildinfo
+*.tmp*
+**/*.tmp*
+# NOTE: apps/nextjs/.eluvix-config.json is deliberately NOT excluded —
+# it is a tracked, secret-free shipped default the desktop app reads
+# (see .gitignore). Keep real secrets out of it.

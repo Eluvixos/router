@@ -104,10 +104,8 @@ function toOtlpAttribute(
     }
     return { key, value: { doubleValue: rawVal } };
   }
-  const strVal =
-    key === 'gen_ai.prompt' || key === 'gen_ai.completion' || key.endsWith('.input') || key.endsWith('.output')
-      ? scrubTraceString(String(rawVal), shouldScrub)
-      : String(rawVal);
+  // M25: scrub every string attribute, not just prompt/completion keys.
+  const strVal = scrubTraceString(String(rawVal), shouldScrub).slice(0, 2048);
   return { key, value: { stringValue: strVal } };
 }
 
@@ -152,7 +150,7 @@ export function buildOtlpTracePayload(
       if (v === undefined || v === null) continue;
       if (
         !config.captureInputs &&
-        (k === 'gen_ai.prompt' || k === 'gen_ai.completion')
+        /(prompt|completion|\.input$|\.output$|input$|output$)/i.test(k)
       ) {
         continue;
       }
@@ -163,14 +161,14 @@ export function buildOtlpTracePayload(
       traceId,
       spanId,
       ...(parentSpanId ? { parentSpanId } : {}),
-      name: span.name,
+      name: scrubTraceString(String(span.name || ''), shouldScrub).slice(0, 256),
       kind: mapSpanKind(span.kind),
       startTimeUnixNano: msToUnixNanoString(span.startTimeMs),
       endTimeUnixNano: msToUnixNanoString(Math.max(span.startTimeMs, span.endTimeMs)),
       attributes: attrs,
       status: {
         code: span.status === 'ERROR' ? 2 : 1,
-        ...(span.errorMessage ? { message: span.errorMessage } : {}),
+        ...(span.errorMessage ? { message: scrubTraceString(String(span.errorMessage), shouldScrub).slice(0, 512) } : {}),
       },
     };
   };
@@ -227,10 +225,20 @@ export function resolveOtlpEndpointAndHeaders(
     ...(config.headers || {}),
   };
 
-  if (config.langfusePublicKey && config.langfuseSecretKey && !headers['Authorization']) {
-    headers['Authorization'] = `Basic ${encodeBase64Ascii(
-      `${config.langfusePublicKey}:${config.langfuseSecretKey}`
-    )}`;
+  const resolveRef = (v?: string): string | undefined => {
+    if (!v) return undefined;
+    if (v.startsWith('env:')) {
+      const name = v.slice(4).trim();
+      const proc = (globalThis as any).process;
+      return proc?.env?.[name] || undefined;
+    }
+    if (/^(vault|bao|file|keychain):/.test(v)) return undefined; // never send raw ref
+    return v;
+  };
+  const langfuseSecret = resolveRef(config.langfuseSecretKey);
+  const langfusePublic = resolveRef(config.langfusePublicKey);
+  if (langfusePublic && langfuseSecret && !headers['Authorization']) {
+    headers['Authorization'] = `Basic ${encodeBase64Ascii(`${langfusePublic}:${langfuseSecret}`)}`;
   }
 
   let rawEndpoint = (config.otlpEndpoint || '').trim();
@@ -366,18 +374,28 @@ export class OtlpTraceExporter {
       fetchImpl === globalThis.fetch
         ? (input: string, init?: RequestInit) => fetchWithSafeRedirects(input, init)
         : fetchImpl;
+    const requeue = () => {
+      const maxQueue = Math.max(1, this.config.maxQueueSize ?? 512);
+      const room = Math.max(0, maxQueue - this.queue.length);
+      const keep = batch.slice(0, room);
+      this.droppedSpansCount += batch.length - keep.length;
+      this.queue.unshift(...keep);
+    };
     try {
       const res = await safeFetch(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify(mergedPayload),
+        signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) {
+        requeue();
         return { sent: 0, ok: false, error: `OTLP collector returned HTTP ${res.status}` };
       }
       this.exportedBatchesCount += 1;
       return { sent: mergedSpans.length, ok: true };
     } catch (err: any) {
+      requeue();
       return { sent: 0, ok: false, error: err?.message || 'OTLP export failed' };
     }
   }

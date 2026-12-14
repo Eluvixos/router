@@ -167,7 +167,7 @@ describe('Wave 3 (Tracks 6 & 7): Native MCP Server, Cooperative GPU VRAM Arbiter
     expect(topoText).not.toContain('sk-super-secret-cloud-key');
     expect(topoText).toContain('"hasApiKey": true');
 
-    // 6. x-eluvix-hops >= 2 blocks recursive MCP tool calls
+    // 6. x-eluvix-hops >= 3 blocks recursive MCP tool calls
     const loopRes = (await handleEluvixMcpPayload(
       {
         jsonrpc: '2.0',
@@ -175,7 +175,7 @@ describe('Wave 3 (Tracks 6 & 7): Native MCP Server, Cooperative GPU VRAM Arbiter
         method: 'tools/call',
         params: { name: 'eluvix_route_chat', arguments: { prompt: 'Recursive loop' } },
       },
-      { router, config, hops: 2 }
+      { router, config, hops: 3 }
     )) as any;
     expect(loopRes.result.isError).toBe(true);
     expect(loopRes.result.content[0].text).toContain('max_hops_exceeded');

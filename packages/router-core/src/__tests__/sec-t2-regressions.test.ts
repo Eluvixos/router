@@ -259,7 +259,7 @@ describe('M-4: TrueForge auto-approval requires an explicit tool allowlist', () 
       id: 'tf-perm',
       name: 'Mock TrueForge',
       type: 'harness',
-      endpoint: 'http://tf.invalid',
+      endpoint: 'http://127.0.0.1:8790', // IP literal: no DNS for fixture hosts
       priority: 50,
       models: ['harness/trueforge'],
       harness: {

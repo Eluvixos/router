@@ -28,10 +28,10 @@ export function sanitizeSafeIdentifier(raw: unknown, fallback: string): string {
     return fallback;
   }
   const trimmed = raw.trim();
-  if (/^[a-zA-Z0-9_.:-]+$/.test(trimmed)) {
+  if (/^[a-zA-Z0-9_.:-]+$/.test(trimmed) && !trimmed.startsWith('-') && !trimmed.includes('..')) {
     return trimmed;
   }
-  const sanitized = trimmed.replace(/[^a-zA-Z0-9_.:-]/g, '_');
+  const sanitized = trimmed.replace(/[^a-zA-Z0-9_.:-]/g, '_').replace(/^-+/, '').replace(/\.\./g, '_');
   return sanitized.length > 0 ? sanitized : fallback;
 }
 
@@ -44,7 +44,7 @@ export function sanitizeIpv6SegmentList(raw: unknown, fallback: string): string 
     return fallback;
   }
   const trimmed = raw.trim();
-  if (/^[0-9a-fA-F:,/]+$/.test(trimmed)) {
+  if (/^[0-9a-fA-F:,/]+$/.test(trimmed) && !trimmed.startsWith('-')) {
     return trimmed;
   }
   return fallback;
@@ -58,7 +58,8 @@ export function sanitizeIpv4Subnet(raw: unknown, fallback: string): string {
     return fallback;
   }
   const trimmed = raw.trim();
-  if (/^([0-9]{1,3}\.){3}[0-9]{1,3}(\/[0-9]{1,2})?$/.test(trimmed)) {
+  const m = trimmed.match(/^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?:\/([0-9]{1,2}))?$/);
+  if (m && m.slice(1, 5).every((o) => Number(o) <= 255) && (m[5] === undefined || Number(m[5]) <= 32)) {
     return trimmed;
   }
   return fallback;

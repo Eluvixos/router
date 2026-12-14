@@ -278,7 +278,7 @@ describe('@eluvix/router-core vLLM Recipes (recipes.vllm.ai)', () => {
 
     const bareArgs = extractVllmServeArgs(recipe, { port: 8005, keepVllmServePrefix: true });
     expect(bareArgs.slice(0, 2)).toEqual(['vllm', 'serve']);
-    expect(bareArgs.slice(-4)).toEqual(['--host', '0.0.0.0', '--port', '8005']);
+    expect(bareArgs.slice(-4)).toEqual(['--host', '127.0.0.1', '--port', '8005']);
 
     const script = generateVllmRecipeLaunchScript('vllm-1', 'Local vLLM', recipe, {
       port: 8005,

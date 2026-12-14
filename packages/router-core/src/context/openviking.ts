@@ -8,7 +8,9 @@ import {
   type RecallResult,
   type RequestScope
 } from './types.js';
-import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
+import { readCappedJson } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
+import { resolveUpstreamSecretSync } from '../secrets.js';
 
 function extractText(msg: ChatMessage): string {
   if (typeof msg.content === 'string') return msg.content;
@@ -35,7 +37,7 @@ export class OpenVikingContextProvider implements ContextProvider {
     this.endpoint = (config.endpoint || 'http://127.0.0.1:1933').trim().replace(/\/+$/, '');
     // H-9/M-18: refuse remote plaintext endpoints at construction.
     assertProviderEndpointAllowed(this.endpoint, 'OpenViking');
-    this.apiKey = config.apiKey || process.env.OPENVIKING_API_KEY;
+    this.apiKey = resolveUpstreamSecretSync(config.apiKey) || process.env.OPENVIKING_API_KEY;
     this.timeoutMs = config.recallTimeoutMs ?? 1500;
     this.autoCommitTurns = Math.max(1, config.autoCommitTurns ?? 5);
     this.readingLevel = config.openviking?.readingLevel || 'L1';
@@ -62,7 +64,7 @@ export class OpenVikingContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/health`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/health`, {
         method: 'GET',
         headers: this.buildHeaders(),
         signal: controller.signal
@@ -118,7 +120,7 @@ export class OpenVikingContextProvider implements ContextProvider {
     }
 
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/api/v1/search/find`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/v1/search/find`, {
         method: 'POST',
         headers: this.buildHeaders(scope),
         body: JSON.stringify({
@@ -246,7 +248,7 @@ export class OpenVikingContextProvider implements ContextProvider {
     const timer = setTimeout(() => controller.abort(), 3000);
 
     try {
-      const res = await fetchWithSafeRedirects(`${this.endpoint}/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      const res = await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
         method: 'POST',
         headers: this.buildHeaders(scope),
         body: JSON.stringify({
@@ -288,7 +290,7 @@ export class OpenVikingContextProvider implements ContextProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      await fetchWithSafeRedirects(`${this.endpoint}/api/v1/sessions/${encodeURIComponent(sessionId)}/commit`, {
+      await fetchWithPinnedDnsAndRedirects(`${this.endpoint}/api/v1/sessions/${encodeURIComponent(sessionId)}/commit`, {
         method: 'POST',
         headers: this.buildHeaders(scope),
         body: JSON.stringify({

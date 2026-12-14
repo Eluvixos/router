@@ -291,7 +291,7 @@ describe('hunt-3 slice B regressions', () => {
     }
   }, 10000);
 
-  it('B-M3: foreign-owned results are dropped, own + unattributed results kept (graphiti)', async () => {
+  it('B-M3/S9: foreign-owned and unattributed results are dropped for a named user (graphiti)', async () => {
     const srv = await startMockServer((_req, _body, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
@@ -310,9 +310,10 @@ describe('hunt-3 slice B regressions', () => {
       const text = result.blocks.map((b) => b.text).join('\n');
       expect(text).not.toContain('SECRET-OF-BOB');
       expect(text).toContain('alice own fact');
-      // Documented deviation (mirrors mem0): entries with no owner
-      // field are kept but counted/logged, never silently trusted.
-      expect(text).toContain('unattributed fact');
+      // S9: ownerless entries are dropped for a named user — keeping
+      // them leaked other users' memories when the provider omitted
+      // owner fields.
+      expect(text).not.toContain('unattributed fact');
     } finally {
       await srv.close();
     }

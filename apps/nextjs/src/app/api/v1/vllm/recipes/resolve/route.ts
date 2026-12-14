@@ -19,10 +19,68 @@ import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
 
+// Audit S13: extraArgs are shell-escaped (escapeShellArg) and
+// JSON-encoded into compose YAML downstream, so they cannot break out
+// of the generated script/YAML — but they CAN inject arbitrary vLLM
+// serve flags into a script an operator may run. Deny flags that load
+// code, read/write arbitrary files, weaken auth/TLS, or rebind the
+// server; cap count/length and reject control characters outright.
+const DENIED_EXTRA_ARG_FLAGS = new Set([
+  '--trust-remote-code',
+  '--host',
+  '--port',
+  '--api-key',
+  '--ssl-keyfile',
+  '--ssl-certfile',
+  '--ssl-ca-certs',
+  '--chat-template',
+  '--download-dir',
+  '--model',
+  '--tokenizer',
+  '--served-model-name',
+  '--config',
+  '--lora-modules',
+  '--enable-lora',
+  '--tool-call-parser',
+  '--reasoning-parser',
+  '--generation-config',
+  '--hf-token',
+  '--revision',
+  '--code-revision',
+  '--tokenizer-revision',
+]);
+
+function validateExtraArgs(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 32) {
+    throw new Error('extraArgs must be an array of at most 32 strings.');
+  }
+  return raw.map((a) => {
+    if (typeof a !== 'string' || a.length === 0 || a.length > 256 || /[\u0000-\u001f\u007f]/.test(a)) {
+      throw new Error('Each extraArg must be a string of 1-256 chars with no control characters.');
+    }
+    const flag = a.split('=', 1)[0].trim().toLowerCase();
+    if (DENIED_EXTRA_ARG_FLAGS.has(flag)) {
+      throw new Error(`extraArgs may not set ${flag}.`);
+    }
+    return a;
+  });
+}
+
 export async function POST(req: Request) {
-  const caller = await resolveCallerIdentity(req);
+  // Audit M29/M30 pattern: readonly sessions are blocked in-handler
+  // (middleware also lists the prefix), and named keys need
+  // admin:config — a chat-scoped key must not trigger recipe fetches,
+  // GPU probing, and launch-script generation.
+  const caller = await resolveCallerIdentity(req, { requiredScope: 'admin:config' });
   if (!caller.ok) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  if (caller.role === 'readonly') {
+    return NextResponse.json(
+      { success: false, error: 'Forbidden: read-only users cannot resolve vLLM recipes.' },
+      { status: 403 }
+    );
   }
 
   let body: Record<string, any>;
@@ -94,9 +152,12 @@ export async function POST(req: Request) {
       }),
     ]);
 
-    const extraArgs = Array.isArray(body.extraArgs)
-      ? body.extraArgs.map((a: unknown) => String(a))
-      : undefined;
+    let extraArgs: string[] | undefined;
+    try {
+      extraArgs = validateExtraArgs(body.extraArgs);
+    } catch (err) {
+      return NextResponse.json({ success: false, error: (err as Error).message }, { status: 400 });
+    }
 
     const recipe = toVllmRecipeConfig(resolved, metadata, {
       applyToCompose: body.applyToCompose !== false,

@@ -85,7 +85,13 @@ export function isProtectedMutationPath(pathname: string): boolean {
     pathname.startsWith('/api/v1/prompts') ||
     pathname.startsWith('/api/v1/webhooks') ||
     pathname.startsWith('/api/v1/ztagent') ||
-    pathname.startsWith('/api/v1/vllm/inspect-checkpoint') ||
+    // vLLM recipe resolution fetches upstream metadata, probes GPU
+    // hardware, and generates launch scripts/compose overrides;
+    // distillation votes write bandit posteriors and DPO pairs. Both
+    // are state-mutating POSTs a readonly session must not trigger
+    // (audit M29) — the handlers re-check readonly as defense in depth.
+    pathname.startsWith('/api/v1/vllm') ||
+    pathname.startsWith('/api/v1/distillation') ||
     pathname.startsWith('/api/v1/keys')
   );
 }
@@ -198,7 +204,15 @@ export async function middleware(req: NextRequest) {
     const sessionToken = await getToken({ req, secret });
     if (sessionToken) {
       // RBAC check: read-only directory auditors cannot execute state-mutating requests
-      const userRole = (sessionToken.role as string) || 'admin';
+      // Least privilege: a token with no (or an unrecognized) role claim
+      // is readonly, never admin (audit L17). Real logins always set a
+      // role (see [...nextauth]/route.ts); only legacy/pre-role tokens
+      // hit this default, and they regain full access on re-login.
+      const rawRole = sessionToken.role as string;
+      const userRole =
+        rawRole === 'admin' || rawRole === 'operator' || rawRole === 'readonly'
+          ? rawRole
+          : 'readonly';
       if (
         userRole === 'readonly' &&
         req.method !== 'GET' &&

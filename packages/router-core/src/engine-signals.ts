@@ -11,7 +11,8 @@
  */
 
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
-import { normalizeEluvixPeerEndpoint } from './eluvix-peer.js';
+import { eluvixPeerEndpointProblem, normalizeEluvixPeerEndpoint, type EluvixPeerConfig } from './eluvix-peer.js';
+import { readCappedJson, readCappedText } from './fetch-policy.js';
 
 export interface EngineLoadSignal {
   upstreamId: string;
@@ -283,6 +284,7 @@ export async function probeEngineLoadSignal(
     id: string;
     type: string;
     endpoint: string;
+    eluvixPeer?: EluvixPeerConfig;
   },
   options?: {
     fetchImpl?: typeof fetch;
@@ -299,7 +301,20 @@ export async function probeEngineLoadSignal(
   const ssrf = await validateUpstreamHttpEndpoint(trimmed, { allowLoopbackAndLan: true });
   if (!ssrf.ok) return undefined;
 
-  const fetchFn = options?.fetchImpl || globalThis.fetch;
+  // Audit S3 (confirmed): SSRF validation was followed by a plain fetch
+  // (DNS-rebinding TOCTOU, redirects followed, uncapped body), and the
+  // eluvix peer health scrape ignored TLS pinning. This module is
+  // browser-safe and cannot socket-pin itself: server callers must pass
+  // a pinned fetchImpl for peer upstreams; without one we fail closed
+  // for eluvix peers instead of scraping unpinned. No credential is
+  // ever sent by this probe.
+  if (upstream.type === 'eluvix') {
+    if (eluvixPeerEndpointProblem(upstream.endpoint)) return undefined;
+    if (!options?.fetchImpl) return undefined;
+  }
+  const rawFetch = options?.fetchImpl || globalThis.fetch;
+  const fetchFn: typeof fetch = (input: any, init?: any) =>
+    rawFetch(input, { ...init, redirect: 'manual' });
   const timeoutMs = options?.timeoutMs ?? 800;
   const ttlMs = options?.ttlMs ?? DEFAULT_ENGINE_SIGNAL_TTL_MS;
 
@@ -310,7 +325,7 @@ export async function probeEngineLoadSignal(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return undefined;
-      const json = await res.json();
+      const json = await readCappedJson(res, 1024 * 1024);
       const parsed = parseOllamaPsResponse(json);
       const signal: EngineLoadSignal = {
         upstreamId: upstream.id,
@@ -332,7 +347,7 @@ export async function probeEngineLoadSignal(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return undefined;
-      const json = await res.json();
+      const json = await readCappedJson(res, 1024 * 1024);
       const parsed = parseComfyQueueResponse(json);
       const signal: EngineLoadSignal = {
         upstreamId: upstream.id,
@@ -352,7 +367,7 @@ export async function probeEngineLoadSignal(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return undefined;
-      const json = await res.json();
+      const json = await readCappedJson(res, 1024 * 1024);
       const parsed = parseLlamaCppSlotsResponse(json);
       const signal: EngineLoadSignal = {
         upstreamId: upstream.id,
@@ -378,7 +393,7 @@ export async function probeEngineLoadSignal(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return undefined;
-      const text = await res.text();
+      const text = await readCappedText(res, 1024 * 1024);
       const parsed = parsePrometheusEngineMetrics(text);
       const signal: EngineLoadSignal = {
         upstreamId: upstream.id,

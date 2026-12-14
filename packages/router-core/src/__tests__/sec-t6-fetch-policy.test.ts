@@ -188,27 +188,19 @@ describe('M-8: fetchWithSafeRedirects policy', () => {
     expect(target.hits).toBe(1);
   });
 
-  it('falls back to a plain fetch for an unparseable URL instead of throwing on URL parsing', async () => {
-    // Rebase regression: hunt-2 A tests use synthetic endpoints such as
-    // http://localhost:11434-stub-m1 (non-numeric port), which new URL()
-    // rejects. The helper is a drop-in for fetch, so it must not fail
-    // before fetch itself gets a say.
+  it('fails closed on an unparseable URL instead of falling back to plain fetch (L11)', async () => {
+    // No origin means no redirect policy: credentials/body must never
+    // ride a plain fetch the policy could not evaluate.
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ choices: [{ message: { content: 'stub-ok' } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    );
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     try {
-      const res = await fetchWithSafeRedirects('http://localhost:11434-stub-m1/v1/chat/completions', {
-        method: 'POST',
-        body: JSON.stringify({ model: 'test-model' }),
-      });
-      expect(res.status).toBe(200);
-      expect((globalThis.fetch as any).mock.calls[0][0]).toBe(
-        'http://localhost:11434-stub-m1/v1/chat/completions'
-      );
+      await expect(
+        fetchWithSafeRedirects('http://localhost:11434-stub-m1/v1/chat/completions', {
+          method: 'POST',
+          body: JSON.stringify({ model: 'test-model' }),
+        })
+      ).rejects.toThrow(/Invalid URL/);
+      expect(globalThis.fetch).not.toHaveBeenCalled();
     } finally {
       globalThis.fetch = originalFetch;
     }

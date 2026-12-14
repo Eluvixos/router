@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getAppPaths } from './paths.js';
+import { buildChildEnv } from './harness/env.js';
 
 /**
  * Central resolution + validation for every CLI executable router-core
@@ -102,11 +103,34 @@ function isInsideDir(candidate: string, dir: string): boolean {
   return rel === '' || (!rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 
+/**
+ * True when group/world write bits let someone other than the owner
+ * modify the file/dir. World-writable always counts. Group-writable
+ * alone does not when the file is owned by the current user or root
+ * (standard toolcache/nvm/Homebrew installs are group-writable by the
+ * owner's own group); it counts when a third party owns it.
+ */
+function writableByOthers(stat: fs.Stats): boolean {
+  if (process.platform === 'win32') return false;
+  if ((stat.mode & 0o002) !== 0) return true;
+  if ((stat.mode & 0o020) === 0) return false;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  return !(stat.uid === 0 || (uid !== undefined && stat.uid === uid));
+}
+
 function findOnPath(name: string, env: NodeJS.ProcessEnv): string | null {
   const pathEnv = env.PATH || env.Path || '';
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
   const suffixes = process.platform === 'win32' && !/\.[^\\/]+$/.test(name) ? ['', '.exe'] : [''];
   for (const dir of dirs) {
+    if (!path.isAbsolute(dir)) continue;
+    try {
+      const dirStat = fs.statSync(dir);
+      if (!dirStat.isDirectory()) continue;
+      // Skip group/world-writable PATH dirs (another account could plant
+      // a same-named binary ahead of the real one).
+      if (writableByOthers(dirStat)) continue;
+    } catch { continue; }
     for (const suffix of suffixes) {
       const candidate = path.join(dir, name + suffix);
       try {
@@ -164,6 +188,18 @@ export function resolveCliExecutable(
   } catch {
     throw new Error(`Execution denied: '${resolved}' is not executable.`);
   }
+  // The interpreter already running this process is trusted by
+  // definition — if it could be replaced, we are already compromised.
+  // Toolcache installs (GitHub-hosted runners) are group/world-writable
+  // and owned by a third uid, yet spawning process.execPath as a CLI
+  // (ACP/Multica harnesses) must work there.
+  let isOwnInterpreter = false;
+  try {
+    isOwnInterpreter = resolved === fs.realpathSync(process.execPath);
+  } catch {}
+  if (!isOwnInterpreter && writableByOthers(stat)) {
+    throw new Error(`Execution denied: '${resolved}' is group/world-writable and not owned by the current user or root.`);
+  }
 
   const deniedDirs = [
     ...getDeniedCliDirs(env),
@@ -175,6 +211,18 @@ export function resolveCliExecutable(
         `Execution denied: '${resolved}' resolves into '${dir}', a world-writable or config-controlled location.`
       );
     }
+  }
+
+  // M23: re-check basename on the realpath (symlink agy -> /evil/payload
+  // must not pass on the link name alone). Versioned suffixes allowed.
+  // Runs after the denied-dir check so a symlink into /tmp reports the
+  // location problem, not just the target's name.
+  const resolvedBase = path.basename(resolved).replace(/\.exe$/i, '');
+  const baseOk = options.allowedBasenames.some(
+    (allowed) => resolvedBase === allowed || new RegExp(`^${allowed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[-._][0-9]`).test(resolvedBase)
+  );
+  if (!baseOk) {
+    throw new Error(`Execution denied: '${resolved}' resolves to unauthorized binary '${resolvedBase}'.`);
   }
 
   return resolved;
@@ -334,10 +382,13 @@ export async function inspectRamalamaCli(options?: {
     };
   }
 
+  const childEnv = buildChildEnv();
+  if (env.PATH) childEnv.PATH = env.PATH;
+  if (env.HOME) childEnv.HOME = env.HOME;
   const [versionOut, listOut, containersOut] = await Promise.all([
-    runExecFileSafe(binaryPath, ['--version'], timeoutMs, env),
-    runExecFileSafe(binaryPath, ['list', '--json'], timeoutMs, env),
-    runExecFileSafe(binaryPath, ['containers', '--json'], timeoutMs, env),
+    runExecFileSafe(binaryPath, ['--version'], timeoutMs, childEnv),
+    runExecFileSafe(binaryPath, ['list', '--json'], timeoutMs, childEnv),
+    runExecFileSafe(binaryPath, ['containers', '--json'], timeoutMs, childEnv),
   ]);
 
   const version = versionOut.trim().split(/\r?\n/)[0]?.trim() || undefined;

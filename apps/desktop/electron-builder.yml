@@ -19,6 +19,15 @@ directories:
 # nothing is uploaded by electron-builder — the workflow's release job
 # ships the artifacts — but the resolved config is also what the
 # packaged app's auto-update metadata (app-update.yml) is built from.
+# Audit L21: this publish block only generates app-update.yml
+# metadata. Nothing consumes it yet — electron-updater is not a
+# dependency and no autoUpdater is wired in the main process, and the
+# mac build is unsigned (identity: null below), so auto-update cannot
+# work safely until signing/notarization (mac) and code signing (win)
+# are provisioned. Do not add an update feed before then; ship
+# updates as signed release artifacts. The broad node_modules/**
+# files entry is likewise left as-is: narrowing it needs a packaged-
+# app smoke test (pnpm workspace layout) that has not been run.
 publish:
   provider: github
   owner: Eluvixrouter

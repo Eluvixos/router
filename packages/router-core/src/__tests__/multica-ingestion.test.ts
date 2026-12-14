@@ -90,11 +90,15 @@ process.stdin.on('end', () => {
   const issueIdx = argv.indexOf('issue');
   const sub = issueIdx >= 0 ? argv[issueIdx + 1] : '';
   const runsCalls = records.filter((r) => r.argv.includes('issue') && r.argv.includes('runs')).length;
-  const issueFlag = argv.indexOf('--issue');
-  const issueKey = issueFlag >= 0 ? argv[issueFlag + 1] : '';
+  const flagValue = (name) => {
+    const eq = argv.find((a) => a.startsWith(name + '='));
+    if (eq) return eq.slice(name.length + 1);
+    const idx = argv.indexOf(name);
+    return idx >= 0 ? argv[idx + 1] : '';
+  };
+  const issueKey = flagValue('--issue');
   if (sub === 'create') {
-    const titleIdx = argv.indexOf('--title');
-    out(scenario.createdIssue || { id: 'uuid-1', identifier: 'MUL-123', title: titleIdx >= 0 ? argv[titleIdx + 1] : '', status: 'todo' });
+    out(scenario.createdIssue || { id: 'uuid-1', identifier: 'MUL-123', title: flagValue('--title'), status: 'todo' });
   } else if (sub === 'assign') {
     out({ id: 'uuid-1', identifier: 'MUL-123', assignee: 'Backend Agent', status: 'in_progress' });
   } else if (sub === 'get') {
@@ -105,9 +109,9 @@ process.stdin.on('end', () => {
     out(runs);
   } else if (sub === 'run-messages') {
     const all = (scenario.runMessagesByIssue && scenario.runMessagesByIssue[issueKey]) || scenario.runMessages || [{ seq: 1, type: 'text', role: 'assistant', content: 'Fixed the login failure; tests pass.' }];
-    const sinceIdx = argv.indexOf('--since');
-    if (sinceIdx >= 0) {
-      const since = Number(argv[sinceIdx + 1]);
+    const sinceRaw = flagValue('--since');
+    if (sinceRaw) {
+      const since = Number(sinceRaw);
       out(all.filter((m) => typeof m.seq !== 'number' || m.seq > since));
     } else {
       out(all);
@@ -430,7 +434,7 @@ describe('multica ingestion sweep', () => {
       r.argv.includes('run-messages')
     );
     expect(runMessagesCalls).toHaveLength(1);
-    expect(runMessagesCalls[0].argv).not.toContain('--since');
+    expect(runMessagesCalls[0].argv.some(a => a.startsWith('--since'))).toBe(false);
   });
 
   it('dedups seq-less messages by content hash', async () => {
@@ -455,7 +459,7 @@ describe('multica ingestion sweep', () => {
     const runMessagesCalls = readRecords(recordPath).filter(r =>
       r.argv.includes('run-messages')
     );
-    expect(runMessagesCalls.every(r => !r.argv.includes('--since'))).toBe(true);
+    expect(runMessagesCalls.every(r => !r.argv.some(a => a.startsWith('--since')))).toBe(true);
   });
 
   it('blocks injection and redacts PII end-to-end in a transcript', async () => {
@@ -581,15 +585,13 @@ describe('multica ingestion sweep', () => {
     expect(provider.remembered).toHaveLength(105);
     expect(provider.remembered[104].assistant).toBe('Work note 105.');
     // The capped first pass left the high-water mark at 100, so the
-    // second fetch resumed with --since 100 instead of re-reading all.
+    // second fetch resumed with --since=100 instead of re-reading all.
     const runMessagesCalls = readRecords(recordPath).filter(r =>
       r.argv.includes('run-messages')
     );
     expect(runMessagesCalls.length).toBeGreaterThanOrEqual(2);
     const resumeCall = runMessagesCalls[runMessagesCalls.length - 1];
-    const sinceIdx = resumeCall.argv.indexOf('--since');
-    expect(sinceIdx).toBeGreaterThanOrEqual(0);
-    expect(resumeCall.argv[sinceIdx + 1]).toBe('100');
+    expect(resumeCall.argv).toContain('--since=100');
   });
 
   it('poller start is a singleton and stop clears it', () => {

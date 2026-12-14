@@ -19,7 +19,8 @@ import {
   toArtCraftHarnessMcpServers,
   resolveArtCraftAutoApproveTools,
 } from '../artcraft-mcp.js';
-import { fetchWithSafeRedirects, readCappedJson, readCappedText } from '../fetch-policy.js';
+import { readCappedJson, readCappedText } from '../fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 
 function resolveEffectiveTrueForgeMcpAndAutoApprove(
@@ -136,7 +137,7 @@ async function respondToApproval(
   // their note delta; this POST is what unblocks the server.
   const approved = isToolAutoApproved(policy, [toolName], autoApproveTools);
   try {
-    await fetchWithSafeRedirects(
+    await fetchWithPinnedDnsAndRedirects(
       `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/events`,
       {
         method: 'POST',
@@ -503,7 +504,7 @@ export async function forwardTrueForgeHarness(
     const cacheable = reuseSession && Boolean(scope?.sessionId);
 
     const createSession = async (): Promise<{ id: string } | { errorRes: Response }> => {
-      const sessionRes = await fetchWithSafeRedirects(`${baseUrl}/api/v1/sessions`, {
+      const sessionRes = await fetchWithPinnedDnsAndRedirects(`${baseUrl}/api/v1/sessions`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -541,7 +542,7 @@ export async function forwardTrueForgeHarness(
 
     // 2. Start turn (POST /api/v1/sessions/{id}/turns)
     const startTurn = (sessionId: string) =>
-      fetchWithSafeRedirects(`${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/turns`, {
+      fetchWithPinnedDnsAndRedirects(`${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/turns`, {
         method: 'POST',
         headers: {
           ...headers,
@@ -795,7 +796,11 @@ export async function forwardTrueForgeHarness(
             onDelta(sanitizeChunkIfEnabled(evt.output, 'turn_completed'));
           }
         }
-      } catch {
+      } catch (err) {
+        // Abort/timeout from the approval reply must fail the turn with
+        // its real reason (hunt-2 H-B1), not be swallowed as a parse
+        // error and surface later as a generic stream 'aborted'.
+        if (controller.signal.aborted) throw controller.signal.reason || err;
         // Ignore non-JSON comments
       }
     };

@@ -1,4 +1,5 @@
 import type { ChatRequest, UpstreamConfig } from './index.js';
+import { readCappedJson, readCappedText } from './fetch-policy.js';
 
 export type ConsensusStrategy = 'judge-synthesize' | 'majority-vote' | 'fastest-first';
 
@@ -29,6 +30,13 @@ export async function executeConsensusGroup(
   clientSignal?: AbortSignal
 ): Promise<Response> {
   const strategy = group.strategy || 'judge-synthesize';
+  // M18: enforce group timeout as a hard deadline for every dispatch.
+  const timeoutMs = Number.isFinite(group.timeoutMs) && (group.timeoutMs as number) > 0
+    ? Math.min(300_000, group.timeoutMs as number) : 45_000;
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(() => deadline.abort(new DOMException('Consensus timeout', 'TimeoutError')), timeoutMs);
+  if (typeof (deadlineTimer as any).unref === 'function') (deadlineTimer as any).unref();
+  const dispatchSignal = clientSignal ? AbortSignal.any([clientSignal, deadline.signal]) : deadline.signal;
   const minQuorum = Math.max(1, Math.min(candidates.length, group.minQuorum ?? 2));
   const nonStreamReq: ChatRequest = { ...request, stream: false };
 
@@ -41,10 +49,10 @@ export async function executeConsensusGroup(
         ? clientSignal.reason
         : new Error('Client disconnected before consensus fan-out');
     }
-    if (clientSignal) {
-      clientSignal.addEventListener(
+    {
+      dispatchSignal.addEventListener(
         'abort',
-        () => controllers.forEach((c) => c.abort(clientSignal.reason)),
+        () => controllers.forEach((c) => c.abort(dispatchSignal.reason)),
         { once: true }
       );
     }
@@ -63,8 +71,13 @@ export async function executeConsensusGroup(
       if (i !== winner.idx) c.abort();
     });
 
-    const bodyText = await winner.res.text();
-    const headers = new Headers(winner.res.headers);
+    const bodyText = await readCappedText(winner.res);
+    const headers = new Headers();
+    for (const name of ['content-type', 'cache-control', 'x-request-id']) {
+      const v = winner.res.headers.get(name);
+      if (v) headers.set(name, v);
+    }
+    headers.set('x-eluvix-consensus-dispatched', String(candidates.length));
     headers.set('x-eluvix-consensus-strategy', 'fastest-first');
     headers.set('x-eluvix-consensus-winner', winner.upstream.id);
     headers.set('x-eluvix-consensus-candidates', candidates.map((c) => c.id).join(','));
@@ -118,11 +131,11 @@ export async function executeConsensusGroup(
   // Parallel fan-out for 'majority-vote' and 'judge-synthesize'
   const settled = await Promise.allSettled(
     candidates.map(async (u) => {
-      const res = await dispatchToUpstream(u, nonStreamReq, clientSignal);
+      const res = await dispatchToUpstream(u, nonStreamReq, dispatchSignal);
       if (!res.ok) {
         throw new Error(`Upstream ${u.id} failed with HTTP ${res.status}`);
       }
-      const data: any = await res.json();
+      const data: any = await readCappedJson(res);
       const text = String(data?.choices?.[0]?.message?.content || '').trim();
       return { upstream: u, text, raw: data };
     })
@@ -137,8 +150,15 @@ export async function executeConsensusGroup(
   let totalPromptTokens = 0;
   let totalCompletionTokens = 0;
   for (const s of successes) {
-    totalPromptTokens += s.raw?.usage?.prompt_tokens || 0;
-    totalCompletionTokens += s.raw?.usage?.completion_tokens || 0;
+    totalPromptTokens += Math.max(0, Number(s.raw?.usage?.prompt_tokens) || 0);
+    totalCompletionTokens += Math.max(0, Number(s.raw?.usage?.completion_tokens) || 0);
+  }
+  // M18: failed/aborted candidates were still dispatched and may be
+  // billed; account an estimated prompt cost for each.
+  const failedDispatches = settled.length - successes.length;
+  if (failedDispatches > 0) {
+    const estPrompt = Math.max(1, Math.ceil(JSON.stringify(request.messages || []).length / 4));
+    totalPromptTokens += failedDispatches * estPrompt;
   }
 
   if (successes.length < minQuorum) {
@@ -205,9 +225,9 @@ export async function executeConsensusGroup(
       messages: judgeMessages
     };
     try {
-      const judgeRes = await dispatchToUpstream(judgeUpstream, judgeReq, clientSignal);
+      const judgeRes = await dispatchToUpstream(judgeUpstream, judgeReq, dispatchSignal);
       if (judgeRes.ok) {
-        const jData: any = await judgeRes.json();
+        const jData: any = await readCappedJson(judgeRes);
         const synthesized = String(jData?.choices?.[0]?.message?.content || '').trim();
         if (synthesized) finalContent = synthesized;
         totalPromptTokens += jData?.usage?.prompt_tokens || 0;

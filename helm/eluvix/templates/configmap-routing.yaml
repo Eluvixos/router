@@ -36,8 +36,11 @@ data:
       # dummy placeholder lived in a ConfigMap, readable by anyone with
       # config-read access, and the value was public knowledge from the
       # repo. The chart runs no Bifrost service, so nothing reads this
-      # key today; supply a real one via .Values.routingConfig.bifrostYaml
-      # if you deploy a real Bifrost.
+      # key today. If you deploy a real Bifrost, do NOT put a real
+      # master_key in .Values.routingConfig.bifrostYaml either — this
+      # renders into a ConfigMap (audit L20). Supply it from a Secret
+      # (envFrom/secretKeyRef) in that deployment instead; everything
+      # in routingConfig values must be secret-free.
     model_list:
       - model_name: "default-local"
         litellm_params:

@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { sanitizeSafeIdentifier } from './shell-utils.js';
 import { tryResolveCliExecutable, ARTCRAFT_CLI_BINARIES } from './cli-exec.js';
+import { readCappedBytes } from './fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
+import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
 
 const MAX_POSTPROCESS_MEDIA_BYTES = 50 * 1024 * 1024;
 
@@ -58,20 +61,19 @@ export async function executeArtCraftPostProcess(params: {
 
   let tmpDir: string | null = null;
   try {
-    const mediaRes = await fetch(params.sourceUrl, { method: 'GET', signal: params.signal });
+    const sourceCheck = await validateUpstreamHttpEndpoint(params.sourceUrl, { allowLoopbackAndLan: true });
+    if (!sourceCheck.ok) throw new Error(`Blocked unsafe source media URL: ${sourceCheck.reason}`);
+    const mediaRes = await fetchWithPinnedDnsAndRedirects(params.sourceUrl, { method: 'GET', signal: params.signal, allowLoopbackAndLan: true });
     if (!mediaRes.ok) {
       throw new Error(`Failed to fetch source media (${mediaRes.status})`);
     }
-    const ab = await mediaRes.arrayBuffer();
-    if (ab.byteLength > MAX_POSTPROCESS_MEDIA_BYTES) {
-      throw new Error('Source media exceeds post-processing size limit');
-    }
+    const ab = await readCappedBytes(mediaRes, MAX_POSTPROCESS_MEDIA_BYTES);
 
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eluvix-artcraft-'));
     const ext = path.extname(params.filename || '').replace(/[^.a-zA-Z0-9]/g, '') || '.png';
     const inPath = path.join(tmpDir, `input${ext}`);
     const outPath = path.join(tmpDir, `output.${outputFormat}`);
-    fs.writeFileSync(inPath, Buffer.from(ab));
+    fs.writeFileSync(inPath, Buffer.from(ab), { mode: 0o600 });
 
     const cliArgs =
       normalizedApp === 'vectorcraft'
@@ -90,7 +92,9 @@ export async function executeArtCraftPostProcess(params: {
       );
     });
 
-    const outBuf = fs.existsSync(outPath) ? fs.readFileSync(outPath) : undefined;
+    const outStat = fs.existsSync(outPath) ? fs.statSync(outPath) : undefined;
+    if (outStat && outStat.size > MAX_POSTPROCESS_MEDIA_BYTES) throw new Error('Post-processed output exceeds size limit');
+    const outBuf = outStat ? fs.readFileSync(outPath) : undefined;
     return {
       app: normalizedApp,
       cliBinary,

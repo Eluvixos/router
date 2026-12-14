@@ -11,6 +11,104 @@ import {
   ProviderDbSettings
 } from './db.js';
 import { fetchWithSafeRedirects } from './fetch-redirects.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
+
+// Audit H7/M3/M5: Billama heartbeat responses are remote input. Commands are
+// unsigned, so CONFIG_APPLY is operator opt-in (default off), capped and
+// directive-allowlisted; tokens/responses are format-checked and capped.
+const MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
+const MAX_HEARTBEAT_COMMANDS = 8;
+const MAX_MODEFILE_BYTES = 32 * 1024;
+
+async function readProviderJsonCapped(res: Response): Promise<any> {
+  const len = Number(res.headers.get('content-length') || 0);
+  if (len > MAX_PROVIDER_RESPONSE_BYTES) throw new Error('provider response too large');
+  if (!res.body) return res.json();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_PROVIDER_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error('provider response too large');
+    }
+    chunks.push(value);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  return text ? JSON.parse(text) : {};
+}
+
+function isPlausibleNodeToken(raw: unknown): raw is string {
+  return (
+    typeof raw === 'string' &&
+    raw.length >= 16 &&
+    raw.length <= 512 &&
+    /^[A-Za-z0-9._\-+/=]+$/.test(raw)
+  );
+}
+
+const ALLOWED_MODEFILE_PARAMS = new Set([
+  'temperature', 'top_p', 'top_k', 'repeat_penalty', 'repeat_last_n',
+  'num_ctx', 'num_predict', 'seed', 'mirostat', 'mirostat_eta', 'mirostat_tau',
+  'tfs_z', 'typical_p', 'presence_penalty', 'frequency_penalty', 'stop',
+]);
+
+/** Returns an error string, or null if the Modelfile is allowlist-clean. */
+export function modelfileProblem(configPayload: unknown): string | null {
+  if (typeof configPayload !== 'string' || !configPayload.trim()) return 'empty Modelfile';
+  if (Buffer.byteLength(configPayload, 'utf8') > MAX_MODEFILE_BYTES) return 'Modelfile too large';
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(configPayload)) return 'control characters';
+  const lines = configPayload.split(/\r?\n/);
+  let fromCount = 0;
+  let inTriple = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (inTriple) {
+      if (line.includes('"""')) inTriple = false;
+      continue;
+    }
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^([A-Za-z]+)\b\s*(.*)$/);
+    if (!m) return 'unparseable Modelfile line';
+    const directive = m[1].toUpperCase();
+    const value = m[2].trim();
+    if (value.includes('"""') && (value.match(/"""/g) || []).length % 2 === 1) inTriple = true;
+    switch (directive) {
+      case 'FROM': {
+        fromCount++;
+        const ref = value.replace(/^["']|["']$/g, '');
+        // Registry/model reference only: no paths, URLs, hosts or digests.
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?(:[A-Za-z0-9._-]+)?$/.test(ref)) {
+          return 'FROM must be a plain model reference';
+        }
+        if (ref.includes('/') && ref.split('/')[0].includes('.')) return 'FROM registry host not allowed';
+        break;
+      }
+      case 'PARAMETER': {
+        const pm = value.match(/^([a-z_]+)\s+(\S.*)$/);
+        if (!pm || !ALLOWED_MODEFILE_PARAMS.has(pm[1])) return 'PARAMETER not allowlisted';
+        if (pm[1] !== 'stop' && !/^-?\d+(\.\d+)?$/.test(pm[2].trim())) return 'PARAMETER value must be numeric';
+        if (pm[2].length > 256) return 'PARAMETER value too long';
+        break;
+      }
+      case 'SYSTEM':
+      case 'TEMPLATE':
+      case 'MESSAGE':
+      case 'LICENSE':
+        if (value.length > 16384) return `${directive} too long`;
+        break;
+      default:
+        // ADAPTER (local files) and anything unknown are refused.
+        return `directive ${directive} not allowlisted`;
+    }
+  }
+  if (inTriple) return 'unterminated triple-quoted block';
+  if (fromCount !== 1) return 'Modelfile must contain exactly one FROM';
+  return null;
+}
 
 export interface GpuInfo {
   vendor: 'NVIDIA' | 'AMD' | 'APPLE' | 'INTEL' | 'CPU';
@@ -43,6 +141,9 @@ export interface ProviderAgentConfig {
   floorPriceIn?: number;
   floorPriceOut?: number;
   pauseOnUserActive: boolean;
+  /** Operator opt-in (default off) for unsigned Billama CONFIG_APPLY commands.
+   * Also enabled by ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY=1. Not persisted. */
+  allowRemoteConfigApply?: boolean;
   maxGpuTempC: number;
   maxConcurrency: number;
   heartbeatIntervalMs?: number;
@@ -656,6 +757,7 @@ export class EluvixProviderAgent extends EventEmitter {
   private reputationScore: number = 100.0;
   private lastErrorMessage: string | null = null;
   private activeJobs: number = 0;
+  private heartbeatInFlight: boolean = false;
 
   constructor(customConfig?: Partial<ProviderAgentConfig>) {
     super();
@@ -806,7 +908,7 @@ export class EluvixProviderAgent extends EventEmitter {
         this.installedModels = [];
         console.warn(`[Eluvix Provider] ⚠️ Local engine at ${this.config.engineUrl} did not answer model probes; registering with an empty model catalog.`);
       }
-      console.log(`[Eluvix Provider] 📦 Local Models: ${this.installedModels.map((m) => m.name).join(', ')}`);
+      console.log(`[Eluvix Provider] 📦 Local Models: ${this.installedModels.length} model(s)`);
 
       // 3. Register with Billama
       await this.registerNode();
@@ -820,12 +922,14 @@ export class EluvixProviderAgent extends EventEmitter {
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
       }
+      const intervalMs = Math.max(5000, Math.min(this.config.heartbeatIntervalMs || 10000, 300000));
       this.heartbeatTimer = setInterval(() => {
+        if (this.heartbeatInFlight) return; // audit M5: no stacking
         this.sendHeartbeat().catch((err) => {
           this.lastErrorMessage = err.message;
           this.emit('error', err);
         });
-      }, this.config.heartbeatIntervalMs);
+      }, intervalMs);
 
       this.emit('started');
       this.emit('status-changed', { status: 'ONLINE', isRunning: true, isPaused: false });
@@ -934,9 +1038,9 @@ export class EluvixProviderAgent extends EventEmitter {
         : `https://${rawPublicEndpoint}`
       : undefined;
     const payload = {
-      name: this.config.nodeName || `${os.hostname()} (Eluvix GPU Node)`,
+      // Audit M3/L5: do not disclose the local hostname by default.
+      name: this.config.nodeName || 'Eluvix GPU Node',
       nodeToken: this.config.nodeToken,
-      hostname: os.hostname(),
       publicIp: normalizedPublicEndpoint,
       gpuModel: this.gpuInfo?.model || 'Host Inference Accelerator',
       gpuVendor: this.gpuInfo?.vendor || 'CPU',
@@ -952,13 +1056,15 @@ export class EluvixProviderAgent extends EventEmitter {
 
     // Hunt-3 L-A2: nodeToken rides in the JSON body, which 307/308
     // redirects preserve — route through the safe redirect policy.
-    const res = await fetchWithSafeRedirects(registerUrl, {
+    const res = await fetchWithPinnedDnsAndRedirects(registerUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+      allowLoopbackAndLan: true,
     });
 
-    const data = await res.json();
+    const data = await readProviderJsonCapped(res);
     if (!res.ok) {
       throw new Error(data.error || 'Failed to register GPU node with Billama Edge');
     }
@@ -966,7 +1072,7 @@ export class EluvixProviderAgent extends EventEmitter {
     // Validate the registration shape instead of dereferencing blindly:
     // a malformed response used to throw a bare TypeError here.
     const nodeId = (data as any)?.node?.id;
-    if (typeof nodeId !== 'string' || nodeId.length === 0) {
+    if (typeof nodeId !== 'string' || nodeId.length === 0 || nodeId.length > 256 || /[\u0000-\u001f\u007f]/.test(nodeId)) {
       throw new Error('Malformed registration response: missing node.id');
     }
     this.nodeId = nodeId;
@@ -974,30 +1080,43 @@ export class EluvixProviderAgent extends EventEmitter {
       this.reputationScore = data.node.reputationScore;
     }
 
-    const issuedToken =
+    const issuedTokenRaw =
       typeof data.token === 'string' && data.token
         ? data.token
         : typeof data.rawToken === 'string' && data.rawToken
           ? data.rawToken
           : undefined;
-    if (issuedToken) {
-      this.config.nodeToken = issuedToken;
+    // Audit M3: never persist an unvalidated rotated token.
+    if (issuedTokenRaw !== undefined && !isPlausibleNodeToken(issuedTokenRaw)) {
+      console.warn('[Eluvix Provider] Ignoring malformed rotated node token from registration response; keeping existing token.');
+    } else if (issuedTokenRaw && issuedTokenRaw !== this.config.nodeToken) {
+      console.warn('[Eluvix Provider] Node token rotated by registration response.');
+      this.config.nodeToken = issuedTokenRaw;
     }
 
     saveProviderSettings({
       node_id: this.nodeId || undefined,
-      node_token: issuedToken || this.config.nodeToken,
+      node_token: this.config.nodeToken,
       reputation_score: this.reputationScore,
     });
 
-    console.log(`[Eluvix Provider] ✅ Registered successfully with Billama! Node ID: ${this.nodeId}`);
+    console.log('[Eluvix Provider] ✅ Registered successfully with Billama.');
   }
 
   /**
    * Heartbeat telemetry loop to Billama Edge.
    */
   private async sendHeartbeat(): Promise<void> {
-    if (!this.nodeId || !this.isRunning) return;
+    if (!this.nodeId || !this.isRunning || this.heartbeatInFlight) return;
+    this.heartbeatInFlight = true;
+    try {
+      await this.sendHeartbeatOnce();
+    } finally {
+      this.heartbeatInFlight = false;
+    }
+  }
+
+  private async sendHeartbeatOnce(): Promise<void> {
 
     // Refresh dynamic metrics
     this.gpuInfo = await this.detectHardware();
@@ -1034,10 +1153,12 @@ export class EluvixProviderAgent extends EventEmitter {
 
     try {
       // Hunt-3 L-A2: nodeToken rides in the JSON body — safe redirects only.
-      const res = await fetchWithSafeRedirects(heartbeatUrl, {
+      const res = await fetchWithPinnedDnsAndRedirects(heartbeatUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+        allowLoopbackAndLan: true,
       });
 
       if (res.ok) {
@@ -1046,14 +1167,14 @@ export class EluvixProviderAgent extends EventEmitter {
         // untouched so status consumers can see the node is actually stale.
         const heartbeatUpdates: Record<string, any> = { last_heartbeat_at: new Date().toISOString() };
 
-        const data = await res.json();
+        const data = await readProviderJsonCapped(res);
         if (data.reputationScore !== undefined) {
           this.reputationScore = data.reputationScore;
           heartbeatUpdates.reputation_score = data.reputationScore;
         }
         saveProviderSettings(heartbeatUpdates);
         if (data.commands && Array.isArray(data.commands)) {
-          for (const cmd of data.commands) {
+          for (const cmd of data.commands.slice(0, MAX_HEARTBEAT_COMMANDS)) {
             await this.handleCommand(cmd);
           }
         }
@@ -1069,46 +1190,41 @@ export class EluvixProviderAgent extends EventEmitter {
    * Handles commands received from Billama Edge (e.g. unload model, pull model).
    */
   private async handleCommand(cmd: any): Promise<void> {
-    console.log(`[Eluvix Provider] 📩 Processing command: ${cmd.type}`);
+    const cmdType = typeof cmd?.type === 'string' ? cmd.type.slice(0, 64) : 'unknown';
+    console.log(`[Eluvix Provider] 📩 Processing command: ${cmdType}`);
+    if (cmdType !== 'CONFIG_APPLY') return;
+    // Audit H7: heartbeat commands are unsigned. Default off; explicit
+    // operator opt-in only.
+    const configApplyAllowed =
+      this.config.allowRemoteConfigApply === true ||
+      process.env.ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY === '1';
+    if (!configApplyAllowed) {
+      console.warn('[Eluvix Provider] Ignoring CONFIG_APPLY: remote config apply is disabled (set ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY=1 to opt in).');
+      return;
+    }
     if (cmd.type === 'CONFIG_APPLY') {
       const { targetModel, configPayload } = cmd.payload || {};
       const SAFE_MODEL_ID_RE = /^[a-zA-Z0-9_\-.:/]+$/;
       if (this.config.engineType === 'ollama' && targetModel && configPayload) {
-        if (!SAFE_MODEL_ID_RE.test(targetModel)) {
-          console.warn('[Eluvix Provider] Rejected invalid targetModel identifier:', targetModel);
+        if (typeof targetModel !== 'string' || targetModel.length > 256 || !SAFE_MODEL_ID_RE.test(targetModel)) {
+          console.warn('[Eluvix Provider] Rejected invalid targetModel identifier.');
           return;
         }
-        // Reject path-like FROM/ADAPTER values, not just absolute/home
-        // paths: the old [/~] prefix check passed ./, ../, and ../../
-        // traversal, which Ollama resolves against the daemon's working
-        // directory. A bare namespace/model reference (e.g. vendor/model)
-        // is still allowed — it is a registry name, not a filesystem path.
-        // All directive lines, not just the first: a payload with a benign
-        // first FROM and a traversal second FROM must still be rejected.
-        const directiveValues = (directive: string): string[] => {
-          const re = new RegExp(`^\\s*${directive}\\s+(\\S+)`, 'gim');
-          return [...configPayload.matchAll(re)].map((m) => m[1].replace(/^["']|["']$/g, ''));
-        };
-        const isPathLikeRef = (value: string): boolean => {
-          if (/^[/~.\\]/.test(value)) return true; // /, ~/, ./, ../, backslash-led
-          if (/^[A-Za-z]:/.test(value)) return true; // Windows drive
-          if (/(^|\/)\.\.?(\/|$)/.test(value)) return true; // . or .. segment
-          if (value.includes('\\')) return true;
-          return false;
-        };
-        const badDirective = ['FROM', 'ADAPTER'].find((d) =>
-          directiveValues(d).some(isPathLikeRef)
-        );
-        if (badDirective) {
-          console.warn(`[Eluvix Provider] Rejected dangerous ${badDirective} local file directive in Modelfile`);
+        const problem = modelfileProblem(configPayload);
+        if (problem) {
+          console.warn(`[Eluvix Provider] Rejected CONFIG_APPLY Modelfile: ${problem}`);
           return;
         }
         try {
-          await fetch(`${this.config.engineUrl}/api/create`, {
+          const res = await fetchWithSafeRedirects(`${this.config.engineUrl.replace(/\/+$/, '')}/api/create`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: targetModel, modelfile: configPayload }),
+            signal: AbortSignal.timeout(30000),
           });
+          if (!res.ok) {
+            console.warn(`[Eluvix Provider] Modelfile apply failed: engine returned ${res.status}`);
+          }
         } catch (e: any) {
           console.warn('[Eluvix Provider] Failed to apply Modelfile:', e.message);
         }

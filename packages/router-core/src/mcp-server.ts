@@ -30,6 +30,7 @@ import { gateTextForMemory, scanAndMaskPii, checkPromptHeuristics } from './guar
 // intentionally not re-added here.
 import { clampMaxTokens, clampTemperature } from './sampling.js';
 import { runEvalSuite, STARTER_GOLDEN_EVAL_SUITES } from './evals.js';
+import { readCappedBytes, readCappedJson, readCappedText } from './fetch-policy.js';
 
 export const ELUVIX_MCP_PROTOCOL_VERSION = '2025-06-18';
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -966,10 +967,10 @@ async function executeMcpToolCall(
   ctx: EluvixMcpContext
 ) {
   const incomingHops = ctx.hops ?? 0;
-  if (incomingHops >= 2) {
+  if (incomingHops >= 3) {
     return mcpTextResult(
       {
-        error: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 2).`,
+        error: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 3).`,
         code: 'max_hops_exceeded',
       },
       true
@@ -1017,7 +1018,7 @@ async function executeMcpToolCall(
         }
       );
 
-      const bodyText = await res.text();
+      const bodyText = await readCappedText(res);
       let parsed: any = null;
       try {
         parsed = JSON.parse(bodyText);
@@ -1115,7 +1116,7 @@ async function executeMcpToolCall(
           userId: effectiveScope.userId,
         }
       );
-      const body: any = await res.json().catch(() => ({}));
+      const body: any = await readCappedJson(res).catch(() => ({}));
       if (!res.ok) {
         return mcpTextResult({ status: res.status, error: body?.error || 'Media synthesis failed' }, true);
       }
@@ -1238,10 +1239,10 @@ async function executeMcpToolCall(
           }
         );
         if (!res.ok) {
-          const errBody = await res.text();
+          const errBody = await readCappedText(res, 65536);
           return mcpTextResult({ status: res.status, error: errBody }, true);
         }
-        const buf = Buffer.from(await res.arrayBuffer());
+        const buf = Buffer.from(await readCappedBytes(res, 50 * 1024 * 1024));
         const contentType = res.headers.get('content-type') || 'audio/wav';
         const upstream = res.headers.get('x-eluvix-upstream') || undefined;
 
@@ -1336,7 +1337,7 @@ async function executeMcpToolCall(
             signal: ctx.signal,
           }
         );
-        const bodyText = await res.text();
+        const bodyText = await readCappedText(res);
         if (!res.ok) {
           return mcpTextResult({ status: res.status, error: bodyText }, true);
         }
@@ -1523,7 +1524,7 @@ async function executeMcpToolCall(
           signal: ctx.signal,
         }
       );
-      const bodyText = await res.text();
+      const bodyText = await readCappedText(res);
       let parsed: any = null;
       try {
         parsed = JSON.parse(bodyText);
@@ -1562,7 +1563,7 @@ async function executeMcpToolCall(
           signal: ctx.signal,
         }
       );
-      const bodyText = await res.text();
+      const bodyText = await readCappedText(res);
       let parsed: any = null;
       try {
         parsed = JSON.parse(bodyText);
@@ -1704,14 +1705,14 @@ async function executeMcpToolCall(
 
     case 'eluvix_cluster_telemetry': {
       const windowHours = Math.min(720, Math.max(1, Number(args.window_hours) || 24));
-      const spendUsd = getRollingSpendUsd(windowHours, userId);
+      let spendUsd: number | null; try { spendUsd = getRollingSpendUsd(windowHours, userId); } catch { spendUsd = null; }
       const vram = getVramArbiterStats();
       const banditArms = listBanditArms();
       return mcpTextResult({
         user_id: userId,
         egress_policy: ctx.config.egressPolicy || 'allow-egress',
         strategy: ctx.config.switchyard?.strategy || ctx.config.strategy || 'cost-complexity',
-        rolling_spend_usd: Number(spendUsd.toFixed(6)),
+        rolling_spend_usd: spendUsd === null ? null : Number(spendUsd.toFixed(6)),
         window_hours: windowHours,
         vram_arbiter: vram,
         bandit_arms_count: banditArms.length,
@@ -1922,9 +1923,13 @@ export async function handleEluvixMcpMessage(
 
         if (uri === 'eluvix://topology/upstreams') {
           // Never expose apiKey secrets over MCP resources
-          const sanitized = (ctx.config.upstreams || []).map(({ apiKey: _redacted, ...rest }) => ({
-            ...rest,
-            hasApiKey: Boolean(_redacted),
+          const sanitized = (ctx.config.upstreams || []).map((u: any) => ({
+            id: u.id, name: u.name, type: u.type,
+            endpoint: (() => { try { const url = new URL(u.endpoint); return `${url.origin}${url.pathname}`; } catch { return undefined; } })(),
+            models: Array.isArray(u.models) ? u.models.slice(0, 100) : undefined,
+            priority: u.priority, capabilities: u.capabilities,
+            costPer1kTokens: u.costPer1kTokens,
+            hasApiKey: Boolean(u.apiKey),
           }));
           return {
             jsonrpc: '2.0',
@@ -1976,7 +1981,7 @@ export async function handleEluvixMcpMessage(
         const scopeUserId = ctx.scope?.userId || 'default';
 
         if (uri === 'eluvix://telemetry/cluster') {
-          const spend24h = getRollingSpendUsd(24, scopeUserId);
+          let spend24h: number | null; try { spend24h = getRollingSpendUsd(24, scopeUserId); } catch { spend24h = null; }
           return {
             jsonrpc: '2.0',
             id: reqId,
@@ -1990,7 +1995,7 @@ export async function handleEluvixMcpMessage(
                       user_id: scopeUserId,
                       egress_policy: ctx.config.egressPolicy || 'allow-egress',
                       strategy: ctx.config.switchyard?.strategy || ctx.config.strategy || 'cost-complexity',
-                      rolling_24h_spend_usd: Number(spend24h.toFixed(6)),
+                      rolling_24h_spend_usd: spend24h === null ? null : Number(spend24h.toFixed(6)),
                       upstream_count: (ctx.config.upstreams || []).length,
                       vram_arbiter: getVramArbiterStats(),
                       bandit_arms_count: listBanditArms().length,
@@ -2005,8 +2010,8 @@ export async function handleEluvixMcpMessage(
         }
 
         if (uri === 'eluvix://observability/spend') {
-          const spend24h = getRollingSpendUsd(24, scopeUserId);
-          const spend30d = getRollingSpendUsd(720, scopeUserId);
+          let spend24h: number | null; try { spend24h = getRollingSpendUsd(24, scopeUserId); } catch { spend24h = null; }
+          let spend30d: number | null; try { spend30d = getRollingSpendUsd(720, scopeUserId); } catch { spend30d = null; }
           return {
             jsonrpc: '2.0',
             id: reqId,
@@ -2018,8 +2023,8 @@ export async function handleEluvixMcpMessage(
                   text: JSON.stringify(
                     {
                       user_id: scopeUserId,
-                      rolling_24h_spend_usd: Number(spend24h.toFixed(6)),
-                      rolling_30d_spend_usd: Number(spend30d.toFixed(6)),
+                      rolling_24h_spend_usd: spend24h === null ? null : Number(spend24h.toFixed(6)),
+                      rolling_30d_spend_usd: spend30d === null ? null : Number(spend30d.toFixed(6)),
                       max_cost_per_request: ctx.config.switchyard?.maxCostPerRequest ?? null,
                       max_daily_spend_usd: ctx.config.switchyard?.maxDailySpendUsd ?? null,
                     },
@@ -2033,18 +2038,28 @@ export async function handleEluvixMcpMessage(
         }
 
         if (uri === 'eluvix://config/topology') {
-          const redactKeys = (obj: unknown): unknown => {
-            if (Array.isArray(obj)) return obj.map(redactKeys);
-            if (!obj || typeof obj !== 'object') return obj;
-            const out: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-              if (/^(apiKey|webhookSecret|secret|bearerToken|bindPassword|password|token)$/i.test(k)) {
-                if (v) out[k] = '[REDACTED]';
-                continue;
-              }
-              out[k] = redactKeys(v);
-            }
-            return out;
+          // M16: allowlist serializer — never serialize the raw config
+          // (nested secrets, token URLs, env blocks survive denylists).
+          const cfg: any = ctx.config || {};
+          const summary = {
+            egressPolicy: cfg.egressPolicy || 'allow-egress',
+            defaultModel: cfg.defaultModel,
+            strategy: cfg.switchyard?.strategy || cfg.strategy,
+            upstreamCount: (cfg.upstreams || []).length,
+            upstreams: (cfg.upstreams || []).map((u: any) => ({
+              id: u.id, name: u.name, type: u.type,
+              endpoint: (() => { try { const url = new URL(u.endpoint); return `${url.origin}${url.pathname}`; } catch { return undefined; } })(),
+              models: Array.isArray(u.models) ? u.models.slice(0, 100) : undefined,
+              priority: u.priority, hasApiKey: Boolean(u.apiKey),
+            })),
+            memory: cfg.memory ? { enabled: Boolean(cfg.memory.enabled), provider: cfg.memory.provider, hasApiKey: Boolean(cfg.memory.apiKey) } : undefined,
+            knowledge: cfg.knowledge ? { enabled: Boolean(cfg.knowledge.enabled), backend: cfg.knowledge.backend } : undefined,
+            cache: cfg.cache ? { enabled: Boolean(cfg.cache.enabled), mode: cfg.cache.mode, scopeIsolation: cfg.cache.scopeIsolation } : undefined,
+            switchyard: cfg.switchyard ? {
+              maxDailySpendUsd: cfg.switchyard.maxDailySpendUsd,
+              maxCostPerRequest: cfg.switchyard.maxCostPerRequest,
+              budgetExhaustedAction: cfg.switchyard.budgetExhaustedAction,
+            } : undefined,
           };
           return {
             jsonrpc: '2.0',
@@ -2054,7 +2069,7 @@ export async function handleEluvixMcpMessage(
                 {
                   uri,
                   mimeType: 'application/json',
-                  text: JSON.stringify(redactKeys(ctx.config), null, 2),
+                  text: JSON.stringify(summary, null, 2),
                 },
               ],
             },
@@ -2099,7 +2114,8 @@ export async function handleEluvixMcpMessage(
         return jsonRpcError(reqId, -32601, `Method not found: "${message.method}"`);
     }
   } catch (err: any) {
-    return jsonRpcError(reqId, -32603, err?.message || 'Internal MCP execution error');
+    console.error('[Eluvix MCP] internal error:', err?.message || err);
+    return jsonRpcError(reqId, -32603, 'Internal MCP execution error');
   }
 }
 

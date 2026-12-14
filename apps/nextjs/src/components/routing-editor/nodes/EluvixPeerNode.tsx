@@ -39,12 +39,16 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
   const [tlsError, setTlsError] = useState<string | null>(null);
 
   const peerInit = (data?.eluvixPeer || {}) as EluvixPeerConfig;
-  const [authMode, setAuthMode] = useState<EluvixPeerAuthMode>(peerInit.authMode || 'api-key');
+  // Legacy 'admin-password' configs coerce to api-key (mode removed, C1).
+  const [authMode, setAuthMode] = useState<EluvixPeerAuthMode>(
+    peerInit.authMode === 'desktop-token' ? 'desktop-token' : 'api-key'
+  );
+  const [pendingPin, setPendingPin] = useState<string | null>(null);
   const [tlsFingerprintSha256, setTlsFingerprintSha256] = useState<string>(
     peerInit.tlsFingerprintSha256 || ''
   );
   const [allowSelfSignedLan, setAllowSelfSignedLan] = useState<boolean>(
-    peerInit.allowSelfSignedLan ?? true
+    peerInit.allowSelfSignedLan ?? false
   );
   const [sovereignLocal, setSovereignLocal] = useState<boolean>(peerInit.sovereignLocal ?? true);
   const [excludeVirtualAliases, setExcludeVirtualAliases] = useState<boolean>(
@@ -80,9 +84,9 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
       if (Array.isArray(data.models)) setModels(data.models);
       if (Array.isArray(data.modelDetails)) setDetails(data.modelDetails);
       if (data.eluvixPeer) {
-        setAuthMode(data.eluvixPeer.authMode || 'api-key');
+        setAuthMode(data.eluvixPeer.authMode === 'desktop-token' ? 'desktop-token' : 'api-key');
         setTlsFingerprintSha256(data.eluvixPeer.tlsFingerprintSha256 || '');
-        setAllowSelfSignedLan(data.eluvixPeer.allowSelfSignedLan ?? true);
+        setAllowSelfSignedLan(data.eluvixPeer.allowSelfSignedLan ?? false);
         setSovereignLocal(data.eluvixPeer.sovereignLocal ?? true);
         setExcludeVirtualAliases(data.eluvixPeer.excludeVirtualAliases ?? true);
         setForwardEmbeddings(data.eluvixPeer.forwardModalities?.embeddings !== false);
@@ -150,6 +154,24 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
 
   const detectModels = useCallback(
     async (targetEndpoint = endpoint, targetKey = apiKey, peerOverride?: EluvixPeerConfig) => {
+      const effectivePeer = peerOverride || buildPeerConfig();
+      const ep = targetEndpoint.trim().toLowerCase();
+      const isLoopback = /^https?:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])([:/]|$)/.test(ep);
+      if (ep.startsWith('http://') && !isLoopback) {
+        setStatus('offline');
+        setTlsError('Peer endpoint must use https:// (http:// only to loopback); credential not sent.');
+        return;
+      }
+      if (
+        ep.startsWith('https://') &&
+        effectivePeer.allowSelfSignedLan &&
+        !effectivePeer.tlsFingerprintSha256 &&
+        !effectivePeer.caCertPem
+      ) {
+        setStatus('offline');
+        setTlsError('Self-signed LAN trust requires a verified TLS pin or CA; probe and confirm the fingerprint first.');
+        return;
+      }
       setStatus('checking');
       try {
         const res = await fetch('/api/v1/detect-models', {
@@ -166,7 +188,7 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
         });
         const json = await res.json();
         if (json.success && Array.isArray(json.models) && json.models.length > 0) {
-          setModels(json.models);
+          setModels(json.models.slice(0, 512));
           setDetails(json.details || []);
           setStatus('online');
           syncData({
@@ -199,19 +221,18 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
           name: dataRef.current?.label || 'Remote Eluvix GPU Peer',
           type: 'eluvix',
           endpoint,
-          apiKey: apiKey || undefined,
-          probeTls: true,
+          probeTls: true, // probe-only: server returns fingerprint, sends no credential
           eluvixPeer: buildPeerConfig(),
         }),
       });
       const json = await res.json();
       if (json.tlsCertificate?.fingerprintSha256) {
-        const pin = String(json.tlsCertificate.fingerprintSha256);
-        setTlsFingerprintSha256(pin);
+        // Audit H1/L2: probing never auto-pins and never sends the
+        // credential. The operator must verify the fingerprint against
+        // the value shown on the GPU node and explicitly confirm —
+        // especially on re-pin, where old and new are shown together.
+        setPendingPin(String(json.tlsCertificate.fingerprintSha256));
         setTlsInfo(json.tlsCertificate);
-        const nextPeer = buildPeerConfig({ tlsFingerprintSha256: pin });
-        syncData({ eluvixPeer: nextPeer });
-        await detectModels(endpoint, apiKey, nextPeer);
       } else {
         setTlsError(json.tlsProbeError || json.error || 'Could not probe HTTPS certificate');
       }
@@ -220,6 +241,16 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
     } finally {
       setProbingTls(false);
     }
+  };
+
+  const handleConfirmPin = async () => {
+    if (!pendingPin) return;
+    const pin = pendingPin;
+    setPendingPin(null);
+    setTlsFingerprintSha256(pin);
+    const nextPeer = buildPeerConfig({ tlsFingerprintSha256: pin });
+    syncData({ eluvixPeer: nextPeer });
+    await detectModels(endpoint, apiKey, nextPeer);
   };
 
   useEffect(() => {
@@ -307,8 +338,7 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
               }}
             >
               <option value="api-key">elx_ Key</option>
-              <option value="admin-password">Admin Pass</option>
-              <option value="desktop-token">Desktop :3001</option>
+              <option value="desktop-token">Desktop :3001 (loopback only)</option>
             </select>
           </div>
           <div className="col-span-3">
@@ -324,11 +354,7 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
                 syncData({ apiKey: e.target.value });
               }}
               placeholder={
-                authMode === 'desktop-token'
-                  ? 'desktop token...'
-                  : authMode === 'admin-password'
-                    ? 'ADMIN_PASSWORD...'
-                    : 'elx_live_...'
+                authMode === 'desktop-token' ? 'desktop token...' : 'elx_live_...'
               }
             />
           </div>
@@ -409,15 +435,34 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
               {tlsFingerprintSha256
                 ? `SHA256 ${tlsFingerprintSha256.replace(/[^0-9A-Fa-f]/g, '').slice(0, 10).toUpperCase()}…`
                 : allowSelfSignedLan
-                  ? 'LAN mkcert OK'
+                  ? 'Pin/CA required'
                   : 'System CA'}
             </span>
           </div>
 
           {tlsError && <div className="text-[10px] text-amber-400 font-mono">{tlsError}</div>}
-          {tlsInfo && (
+          {tlsInfo && !pendingPin && (
             <div className="text-[9px] text-emerald-300/90 font-mono truncate">
               Pinned {tlsInfo.resolvedIp || ''}: {tlsInfo.subject || 'X.509 Leaf'}
+            </div>
+          )}
+          {pendingPin && (
+            <div className="text-[9px] text-amber-300 font-mono space-y-1">
+              <div className="break-all">
+                Probed fingerprint: {pendingPin}
+                {tlsFingerprintSha256 && tlsFingerprintSha256 !== pendingPin
+                  ? ` (replaces current pin ${tlsFingerprintSha256})`
+                  : ''}
+              </div>
+              <div>Verify this matches the fingerprint shown on the GPU node before confirming. No credential has been sent.</div>
+              <div className="flex gap-1.5">
+                <button type="button" onClick={handleConfirmPin} className="nodrag px-1.5 py-0.5 rounded-sm bg-amber-500/20 border border-amber-500/40">
+                  Confirm pin
+                </button>
+                <button type="button" onClick={() => setPendingPin(null)} className="nodrag px-1.5 py-0.5 rounded-sm bg-gray-800 border border-gray-700">
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
 
@@ -448,7 +493,7 @@ export default function EluvixPeerNode({ id, data }: { id: string; data: any }) 
                   }}
                   className="nodrag rounded-xs"
                 />
-                <span>Trust mkcert / self-signed TLS on private LAN &amp; Tailscale</span>
+                <span>Trust mkcert / self-signed TLS on private LAN only with the pin/CA above</span>
               </label>
 
               <label className="flex items-center gap-1.5 cursor-pointer">

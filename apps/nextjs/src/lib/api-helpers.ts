@@ -384,13 +384,25 @@ export async function isAuthorizedAdminAsync(req: Request): Promise<boolean> {
     req.headers.get('x-eluvix-token') ||
     '';
   if (adminSecret && token) {
-    if (token.length !== adminSecret.length) return false;
-    if (crypto.timingSafeEqual(Buffer.from(token), Buffer.from(adminSecret))) {
+    // Audit L18: a length mismatch must NOT return early — a session
+    // caller with a stray/mismatched Authorization header (e.g. a
+    // named key, or a stale token from another tool) was locked out
+    // of docker control despite holding a valid admin session. Hash
+    // both sides (constant-time, length-hiding) and fall through to
+    // identity resolution on mismatch.
+    const providedHash = crypto.createHash('sha256').update(token).digest();
+    const expectedHash = crypto.createHash('sha256').update(adminSecret).digest();
+    if (crypto.timingSafeEqual(providedHash, expectedHash)) {
       return true;
     }
   }
 
-  const caller = await resolveCallerIdentity(req);
+  // Audit S12 (partial): session admin/operator keeps host control
+  // (whether operator *should* is an operator decision — see report),
+  // but a named key must carry admin:config, not merely an
+  // admin/operator role on a chat-scoped key. Middleware does not pass
+  // elx_ keys to /api/v1/docker today; this is defense in depth.
+  const caller = await resolveCallerIdentity(req, { requiredScope: 'admin:config' });
   return caller.ok && (caller.role === 'admin' || caller.role === 'operator');
 }
 

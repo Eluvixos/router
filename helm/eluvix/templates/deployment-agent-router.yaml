@@ -20,6 +20,9 @@ spec:
         {{- include "eluvix.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: agent-router
     spec:
+      # Audit L20: no pod in this chart calls the Kubernetes API, so
+      # do not mount the default service-account token.
+      automountServiceAccountToken: false
       containers:
         - name: agent-router
           image: "{{ .Values.agentRouter.image.repository }}:{{ .Values.agentRouter.image.tag }}"

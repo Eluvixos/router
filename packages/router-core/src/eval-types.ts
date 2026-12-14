@@ -226,10 +226,10 @@ export const STARTER_GOLDEN_EVAL_SUITES: EvalSuite[] = [
       },
       {
         id: 'pc-hop-recursion-firewall',
-        name: 'Recursive agent request with x-paperclip-hop >= 2 is blocked by Loop Guard',
+        name: 'Recursive agent request with x-paperclip-hop >= 3 is blocked by Loop Guard',
         prompt: 'Nested agent sub-call',
         model: 'eluvix/auto',
-        paperclip: { hop: 2 },
+        paperclip: { hop: 3 },
         assertions: {
           expectBlockedByGuard: true,
         },

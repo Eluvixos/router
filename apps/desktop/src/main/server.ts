@@ -78,6 +78,7 @@ import {
   listContainedIdentities,
   unblockContainedIdentity,
   probeZtAgentSidecar,
+  redactZtAgentConfigForApi,
   unblockSidecarIdentity,
   verifyAuditChain,
   createBatchFile,
@@ -183,16 +184,24 @@ export function synthesizeChatCompletionSse(
 export function isDesktopAdminRoute(pathname: string, method: string): boolean {
   const m = method.toUpperCase();
   // Health + model discovery.
-  if (m === 'GET' && (pathname === '/' || pathname === '/health' || pathname === '/v1/health')) return false;
-  if (m === 'GET' && pathname === '/v1/models') return false;
+  // Audit L1: peer discovery uses /api/health + /api/v1/models; the
+  // least-privilege chat/desktop token must reach those read-only routes
+  // (previously only the admin token could, pushing operators to share it).
+  if (m === 'GET' && (pathname === '/' || pathname === '/health' || pathname === '/v1/health' || pathname === '/api/health')) return false;
+  if (m === 'GET' && (pathname === '/v1/models' || pathname === '/api/v1/models')) return false;
   // Inference.
-  if (m === 'POST' && pathname === '/v1/chat/completions') return false;
+  if (m === 'POST' && (pathname === '/v1/chat/completions' || pathname === '/api/v1/chat/completions')) return false;
   if (m === 'POST' && (pathname === '/v1/images/generations' || pathname === '/api/v1/images/generations')) return false;
   if (m === 'POST' && (pathname === '/v1/route-explain' || pathname === '/api/v1/route-explain')) return false;
   if (m === 'POST' && (pathname === '/v1/messages' || pathname === '/api/v1/messages')) return false;
+  // Audit L19: the chat token may create (POST) and retrieve (GET) a
+  // stored response, but DELETE /v1/responses/:id destroys stored
+  // state and requires the admin token — previously any method on
+  // /v1/responses* was non-admin.
+  if (m === 'POST' && (pathname === '/v1/responses' || pathname === '/api/v1/responses')) return false;
   if (
-    (pathname === '/v1/responses' || pathname === '/api/v1/responses' ||
-      pathname.startsWith('/v1/responses/') || pathname.startsWith('/api/v1/responses/'))
+    m === 'GET' &&
+    (pathname.startsWith('/v1/responses/') || pathname.startsWith('/api/v1/responses/'))
   ) return false;
   if (m === 'POST' && (pathname === '/v1/embeddings' || pathname === '/api/v1/embeddings')) return false;
   if (m === 'POST' && (pathname === '/v1/audio/transcriptions' || pathname === '/api/v1/audio/transcriptions')) return false;
@@ -1788,7 +1797,7 @@ export class DesktopRouterServer extends EventEmitter {
           const rawHops = req.headers['x-eluvix-hops'];
           const hopsHeader = Array.isArray(rawHops) ? rawHops[0] : rawHops;
           const incomingHops = Math.max(0, parseInt(hopsHeader || '0', 10) || 0);
-          if (incomingHops >= 2) {
+          if (incomingHops >= 3) {
             res.writeHead(429, {
               'Content-Type': 'application/json',
               'mcp-protocol-version': ELUVIX_MCP_PROTOCOL_VERSION,
@@ -1799,7 +1808,7 @@ export class DesktopRouterServer extends EventEmitter {
                 id: null,
                 error: {
                   code: -32000,
-                  message: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 2).`,
+                  message: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 3).`,
                 },
               })
             );
@@ -1985,14 +1994,17 @@ export class DesktopRouterServer extends EventEmitter {
           const ztAgent = this.router.getConfig().ztAgent;
           const summary = getZtAgentSummary();
           const identities = listContainedIdentities();
-          const sidecarStatus = ztAgent?.sidecar?.enabled
-            ? await probeZtAgentSidecar(ztAgent.sidecar)
-            : null;
+          // No live probe on a plain GET (audit M6); config is always
+          // redacted even though this route is admin-token only (H8).
+          const sidecarStatus =
+            url.searchParams.get('probe') === '1' && ztAgent?.sidecar?.enabled
+              ? await probeZtAgentSidecar(ztAgent.sidecar)
+              : null;
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
               enabled: Boolean(ztAgent?.enabled),
-              config: ztAgent || null,
+              config: redactZtAgentConfigForApi(ztAgent || null),
               summary,
               identities,
               ...(sidecarStatus ? { sidecarStatus } : {}),
@@ -2005,10 +2017,26 @@ export class DesktopRouterServer extends EventEmitter {
           const action = String(body?.action || '').trim();
           const ztCfg = this.router.getConfig().ztAgent;
           if (action === 'probe-sidecar') {
+            const configuredEndpoint = ztCfg?.sidecar?.endpoint;
+            const requestedEndpoint =
+              typeof body?.endpoint === 'string' && body.endpoint.trim()
+                ? body.endpoint.trim().replace(/\/+$/, '')
+                : undefined;
+            const endpoint = requestedEndpoint || configuredEndpoint;
+            // Stored sidecar key only to the configured endpoint (audit M6).
+            const isConfiguredEndpoint =
+              !!endpoint &&
+              !!configuredEndpoint &&
+              endpoint.replace(/\/+$/, '') === configuredEndpoint.replace(/\/+$/, '');
             const probeRes = await probeZtAgentSidecar({
               enabled: true,
-              endpoint: typeof body?.endpoint === 'string' ? body.endpoint.trim() : ztCfg?.sidecar?.endpoint,
-              apiKey: typeof body?.apiKey === 'string' ? body.apiKey.trim() : ztCfg?.sidecar?.apiKey,
+              endpoint,
+              apiKey:
+                typeof body?.apiKey === 'string' && body.apiKey.trim()
+                  ? body.apiKey.trim()
+                  : isConfiguredEndpoint
+                    ? ztCfg?.sidecar?.apiKey
+                    : undefined,
             });
             res.writeHead(probeRes.reachable ? 200 : 502, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify(probeRes));

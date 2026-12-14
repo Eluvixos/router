@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       { status: keyAuth.status }
     );
   }
-  const { rawToken, userId: keyUserId, origin: keyOrigin, hasPaperclipScope: keyHasPaperclipScope, paperclipPolicy: keyPaperclipPolicy } = keyAuth;
+  const { rawToken, userId: keyUserId, role: keyRole, credentialId: keyCredentialId, origin: keyOrigin, hasPaperclipScope: keyHasPaperclipScope, paperclipPolicy: keyPaperclipPolicy } = keyAuth;
 
   let body: any;
   try {
@@ -123,6 +123,9 @@ export async function POST(req: Request) {
       (headerOrigin === 'harness' || headerOrigin === 'playground' ? headerOrigin : 'client');
     const scope: Partial<RequestScope> = {
       userId: keyUserId || sessionUserId || 'default',
+      // H12: role/credential from the proved credential/session, never metadata.
+      role: keyRole || sessionIdentity?.role,
+      credentialId: keyCredentialId,
       sessionId:
         req.headers.get('x-eluvix-session') ||
         (typeof body.metadata?.sessionId === 'string' ? body.metadata.sessionId : undefined),

@@ -521,7 +521,7 @@ export function generateComfyUISetupScript(
     'set -euo pipefail',
     '',
     `# 1. Start ComfyUI on :${port} with VRAM coordinator mode (${validVramFlag})`,
-    `python3 main.py --listen 0.0.0.0 --port ${port} ${validVramFlag}${reserveFlag} --preview-method auto`,
+    `python3 main.py --listen 127.0.0.1 --port ${port} ${validVramFlag}${reserveFlag} --preview-method auto`,
     '',
     '# 2. Pillar 4: Reverse Loopback — Point ComfyUI LLM / VLM Custom Nodes at Eluvix',
     `export OPENAI_API_BASE=${escapeShellArg(loopbackUrl)}`,

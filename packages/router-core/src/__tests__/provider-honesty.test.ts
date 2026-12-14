@@ -17,8 +17,9 @@ import { getProviderSettings, saveProviderSettings } from '../db.js';
 // non-loopback hosts (security remediation S-5). The engine URL below
 // stays http on purpose — it is a local engine endpoint and carries no
 // node token, so it is not scheme-validated.
-const SERVER = 'https://billama.test';
-const ENGINE = 'http://engine.test';
+// IP literal: DNS-aware SSRF guard fail-closes on unresolvable fixture hostnames.
+const SERVER = 'https://93.184.216.34';
+const ENGINE = 'http://127.0.0.1:11434';
 
 function jsonResponse(body: any, status = 200): Response {
   return new Response(JSON.stringify(body), {

@@ -8,6 +8,8 @@ import {
   validateUpstreamHttpEndpointLexical,
 } from './ssrf-guard.js';
 import { handleEluvixMcpPayload } from './mcp-server.js';
+import { readCappedText } from './fetch-policy.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 
 export const DEFAULT_STDIO_MAX_CONCURRENT = 16;
 
@@ -34,6 +36,9 @@ export function parseStdioCliOptions(argv: string[] = process.argv.slice(2)): St
   let userId = process.env.ELUVIX_USER_ID || 'default';
   let remoteUrl = process.env.ELUVIX_MCP_REMOTE_URL || undefined;
   let apiKey = process.env.ELUVIX_API_KEY || undefined;
+  if (!apiKey && process.env.ELUVIX_API_KEY_FILE) {
+    try { apiKey = fs.readFileSync(process.env.ELUVIX_API_KEY_FILE, 'utf8').trim() || undefined; } catch {}
+  }
   let fallbackLocal = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -44,8 +49,8 @@ export function parseStdioCliOptions(argv: string[] = process.argv.slice(2)): St
       userId = argv[++i];
     } else if (arg === '--remote' && argv[i + 1]) {
       remoteUrl = argv[++i];
-    } else if (arg === '--api-key' && argv[i + 1]) {
-      apiKey = argv[++i];
+    } else if (arg === '--api-key') {
+      throw new Error('--api-key on argv leaks via process listing; use ELUVIX_API_KEY or ELUVIX_API_KEY_FILE');
     } else if (arg === '--fallback-local') {
       fallbackLocal = true;
     }
@@ -154,9 +159,9 @@ export class StdioRouterCache {
             parsed.egressPolicy !== 'allow-egress'
           ) {
             this.writeWarning(
-              `[eluvix-mcp] Warning: dropping invalid egressPolicy ${JSON.stringify(parsed.egressPolicy)} in ${targetPath}`
+              `[eluvix-mcp] Warning: invalid egressPolicy ${JSON.stringify(parsed.egressPolicy)} in ${targetPath}; forcing local-only`
             );
-            delete parsed.egressPolicy;
+            parsed.egressPolicy = 'local-only';
           }
           config = parsed as RouterConfig;
         }
@@ -216,7 +221,10 @@ async function forwardPayloadToRemote(
       `Refusing to forward MCP payload to remote gateway: ${remoteCheck.reason || 'blocked SSRF or cloud metadata target'}`
     );
   }
-  const res = await opts.fetchImpl(opts.remoteUrl, {
+  const doFetch = opts.fetchImpl === globalThis.fetch
+    ? (u: string, i?: RequestInit) => fetchWithPinnedDnsAndRedirects(u, { ...(i || {}), allowLoopbackAndLan: true })
+    : opts.fetchImpl;
+  const res = await doFetch(opts.remoteUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -233,7 +241,7 @@ async function forwardPayloadToRemote(
   }
 
   const contentType = res.headers.get('content-type') || '';
-  const raw = await res.text();
+  const raw = await readCappedText(res);
   if (!raw.trim()) {
     return null;
   }
@@ -329,6 +337,9 @@ export async function runEluvixMcpStdioServer(
         activeWorkers++;
         return;
       }
+      if (waiters.length >= maxConcurrent * 4) {
+        throw new Error('MCP stdio pending queue full');
+      }
       await new Promise<void>((resolve) => waiters.push(resolve));
       activeWorkers++;
     };
@@ -371,6 +382,10 @@ export async function runEluvixMcpStdioServer(
     stdout.on('error', onStdoutError);
 
     const handleLine = async (rawLine: string) => {
+      if (rawLine.length > 10 * 1024 * 1024) {
+        safeWriteStdout(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request line exceeds 10MB cap' } }) + '\n');
+        return;
+      }
       const trimmed = rawLine.trim();
       if (!trimmed || stdoutClosed) return;
 
@@ -403,7 +418,15 @@ export async function runEluvixMcpStdioServer(
         inFlight.set(reqId, controller);
       }
 
-      await acquireSlot();
+      try {
+        await acquireSlot();
+      } catch {
+        if (reqId !== null) {
+          safeWriteStdout(JSON.stringify({ jsonrpc: '2.0', id: reqId, error: { code: -32000, message: 'MCP stdio pending queue full' } }) + '\n');
+          inFlight.delete(reqId);
+        }
+        return;
+      }
       try {
         if (controller.signal.aborted || stdoutClosed) return;
 
@@ -430,7 +453,7 @@ export async function runEluvixMcpStdioServer(
                 scope: { userId: cli.userId, origin: 'client' },
                 hops: baseHops,
                 signal: controller.signal,
-                allowLocalFileIo: true,
+                allowLocalFileIo: Boolean(ioOptions?.mediaSandboxDir) || process.env.ELUVIX_MCP_ALLOW_LOCAL_FILE_IO === '1',
                 mediaSandboxDir: ioOptions?.mediaSandboxDir,
               });
             } else if (Array.isArray(parsed) || reqId !== null) {
@@ -452,7 +475,7 @@ export async function runEluvixMcpStdioServer(
             scope: { userId: cli.userId, origin: 'client' },
             hops: baseHops,
             signal: controller.signal,
-            allowLocalFileIo: true,
+            allowLocalFileIo: Boolean(ioOptions?.mediaSandboxDir) || process.env.ELUVIX_MCP_ALLOW_LOCAL_FILE_IO === '1',
             mediaSandboxDir: ioOptions?.mediaSandboxDir,
           });
         }
