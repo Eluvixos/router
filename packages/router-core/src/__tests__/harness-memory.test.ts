@@ -440,7 +440,7 @@ rl.on('line', (line) => {
     }
   });
 
-  it('enforces loop-guard when origin=harness or hops > 0 and rejects hops >= 2', async () => {
+  it('enforces loop-guard when origin=harness or hops > 0 and rejects hops >= 3', async () => {
     const router = new Eluvix({
       upstreams: [
         {
@@ -473,11 +473,12 @@ rl.on('line', (line) => {
     expect(loopStep?.removed).toContain('tf-harness');
     expect(loopStep?.kept).toContain('local-ollama');
 
-    // When hops >= 2, routeChatCompletion must throw loop error immediately
+    // When hops >= 3, routeChatCompletion must throw loop error immediately
+    // (hops=2 is a legitimate harness-origin + one federation hop).
     await expect(
       router.routeChatCompletion(
         { model: 'auto', messages: [{ role: 'user', content: 'Recursive loop' }] },
-        { hops: 2 }
+        { hops: 3 }
       )
     ).rejects.toThrow(/Routing loop detected/);
   });

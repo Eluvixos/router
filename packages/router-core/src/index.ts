@@ -1415,9 +1415,14 @@ export class Eluvix {
     }
   ): Promise<Response> {
     const hops = mergeEffectiveHops(options?.hops ?? 0, options?.paperclip);
-    if (hops >= 2) {
+    // Cap is 3, not 2: audit M2 made hops actually increment on peer
+    // forwarding, so a legitimate harness-origin request (hops=1) that
+    // federates once arrives at the peer with hops=2 and must be served.
+    // hops>=3 (a second federation hop, or deeper recursion) still fails
+    // closed, and peer-chain cycle detection applies at every depth.
+    if (hops >= 3) {
       const loopErr = new Error(
-        `Routing loop detected: maximum x-eluvix-hops (2) exceeded (hops=${hops}).`
+        `Routing loop detected: maximum x-eluvix-hops (3) exceeded (hops=${hops}).`
       ) as Error & { statusCode?: number; code?: string };
       loopErr.statusCode = 429;
       loopErr.code = 'agent_recursion_limit_exceeded';
@@ -4122,7 +4127,7 @@ export class Eluvix {
     };
     const fallbackModality = classifyRequestModality(effectiveRequest);
     const effectiveHops = mergeEffectiveHops(options?.hops ?? 0, options?.paperclip);
-    if (effectiveHops >= 2) {
+    if (effectiveHops >= 3) {
       return {
         model: effectiveRequest.model,
         strategy: this.config.switchyard?.strategy || this.config.strategy || 'cost-complexity',
@@ -4132,14 +4137,14 @@ export class Eluvix {
         steps: [
           {
             stage: 'loop-guard',
-            detail: `blocked: effective hops (${effectiveHops}) >= 2 exceeds recursion limit`,
+            detail: `blocked: effective hops (${effectiveHops}) >= 3 exceeds recursion limit`,
             kept: [],
             removed: this.config.upstreams.map(u => u.id)
           }
         ],
         rankedUpstreams: [],
         chosenUpstreamId: null,
-        error: `Routing loop detected: maximum x-eluvix-hops (2) exceeded (hops=${effectiveHops}).`
+        error: `Routing loop detected: maximum x-eluvix-hops (3) exceeded (hops=${effectiveHops}).`
       };
     }
     try {
@@ -6762,11 +6767,11 @@ export class Eluvix {
     }
   ): Promise<Response> {
     const hops = options?.hops ?? 0;
-    if (hops >= 2) {
+    if (hops >= 3) {
       return new Response(
         JSON.stringify({
           error: {
-            message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+            message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
             type: 'loop_detected',
             code: 'max_hops_exceeded'
           }

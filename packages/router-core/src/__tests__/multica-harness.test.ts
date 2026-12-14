@@ -92,8 +92,8 @@ process.stdin.on('end', () => {
   const sub = issueIdx >= 0 ? argv[issueIdx + 1] : '';
   const runsCalls = records.filter((r) => r.argv.includes('issue') && r.argv.includes('runs')).length;
   if (sub === 'create') {
-    const titleIdx = argv.indexOf('--title');
-    out(scenario.createdIssue || { id: 'uuid-1', identifier: 'MUL-123', title: titleIdx >= 0 ? argv[titleIdx + 1] : '', status: 'todo' });
+    const titleArg = argv.find((a) => a.startsWith('--title='));
+    out(scenario.createdIssue || { id: 'uuid-1', identifier: 'MUL-123', title: titleArg ? titleArg.slice('--title='.length) : '', status: 'todo' });
   } else if (sub === 'assign') {
     out({ id: 'uuid-1', identifier: 'MUL-123', assignee: 'Backend Agent', status: 'in_progress' });
   } else if (sub === 'get') {
@@ -221,19 +221,20 @@ describe('multica harness', () => {
     // the review-gate flag; assign names the agent; runs are polled.
     const create = records.find(r => r.argv.includes('create'));
     expect(create).toBeDefined();
-    expect(create!.argv).toContain('--title');
-    expect(create!.argv).toContain('Fix login failure');
+    // Free-text values use --flag=value form (argv-injection hardening).
+    expect(create!.argv).toContain('--title=Fix login failure');
     expect(create!.argv).toContain('--description-stdin');
-    expect(create!.argv).toContain('--pr-auto-complete');
-    expect(create!.argv).toContain('off');
+    expect(create!.argv).toContain('--pr-auto-complete=off');
     expect(create!.argv).not.toContain('Fix login failure\n');
     expect(create!.stdin).toContain('Fix login failure');
-    expect(argvJoined.some(a => a.includes('issue assign MUL-123 --to Backend Agent'))).toBe(true);
+    expect(argvJoined.some(a => a.includes('issue assign MUL-123 --to=Backend Agent'))).toBe(true);
     expect(argvJoined.filter(a => a.includes('issue runs MUL-123')).length).toBeGreaterThanOrEqual(2);
-    expect(argvJoined.some(a => a.includes('issue run-messages run-1 --issue MUL-123'))).toBe(true);
+    expect(argvJoined.some(a => a.includes('issue run-messages run-1 --issue=MUL-123'))).toBe(true);
     // Global flags precede the subcommand.
-    expect(create!.argv.indexOf('--server-url')).toBeLessThan(create!.argv.indexOf('issue'));
-    expect(create!.argv).toContain('http://localhost:8080');
+    const serverUrlIdx = create!.argv.findIndex(a => a.startsWith('--server-url='));
+    expect(serverUrlIdx).toBeGreaterThanOrEqual(0);
+    expect(serverUrlIdx).toBeLessThan(create!.argv.indexOf('issue'));
+    expect(create!.argv).toContain('--server-url=http://localhost:8080');
   }, 20000);
 
   it('PAT reaches the direct child only: present in the child env, never in process.env afterwards', async () => {

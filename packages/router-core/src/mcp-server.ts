@@ -967,10 +967,10 @@ async function executeMcpToolCall(
   ctx: EluvixMcpContext
 ) {
   const incomingHops = ctx.hops ?? 0;
-  if (incomingHops >= 2) {
+  if (incomingHops >= 3) {
     return mcpTextResult(
       {
-        error: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 2).`,
+        error: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 3).`,
         code: 'max_hops_exceeded',
       },
       true

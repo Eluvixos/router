@@ -83,11 +83,11 @@ export async function executeEmbeddingsForward(
   const getRollingSpendFn = deps?.db?.getRollingSpendUsd || dbModule.getRollingSpendUsd;
 
   const hops = options?.hops ?? 0;
-  if (hops >= 2) {
+  if (hops >= 3) {
     return new Response(
       JSON.stringify({
         error: {
-          message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+          message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
           type: 'loop_detected',
           code: 'max_hops_exceeded',
         },
@@ -509,11 +509,11 @@ export async function executeAudioTranscriptionForward(
   const logRequestFn = deps?.db?.logRequest || dbModule.logRequest;
 
   const hops = options?.hops ?? 0;
-  if (hops >= 2) {
+  if (hops >= 3) {
     return new Response(
       JSON.stringify({
         error: {
-          message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+          message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
           type: 'loop_detected',
           code: 'max_hops_exceeded',
         },
@@ -837,11 +837,11 @@ export async function executeAudioSpeechForward(
   const logRequestFn = deps?.db?.logRequest || dbModule.logRequest;
 
   const hops = options?.hops ?? 0;
-  if (hops >= 2) {
+  if (hops >= 3) {
     return new Response(
       JSON.stringify({
         error: {
-          message: `Routing loop detected (x-eluvix-hops=${hops} >= 2).`,
+          message: `Routing loop detected (x-eluvix-hops=${hops} >= 3).`,
           type: 'loop_detected',
           code: 'max_hops_exceeded',
         },
