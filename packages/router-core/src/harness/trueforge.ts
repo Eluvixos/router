@@ -796,7 +796,11 @@ export async function forwardTrueForgeHarness(
             onDelta(sanitizeChunkIfEnabled(evt.output, 'turn_completed'));
           }
         }
-      } catch {
+      } catch (err) {
+        // Abort/timeout from the approval reply must fail the turn with
+        // its real reason (hunt-2 H-B1), not be swallowed as a parse
+        // error and surface later as a generic stream 'aborted'.
+        if (controller.signal.aborted) throw controller.signal.reason || err;
         // Ignore non-JSON comments
       }
     };

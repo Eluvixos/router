@@ -186,6 +186,9 @@ export function getEffectiveCostPer1kTokens(upstream: UpstreamConfig): number {
   if (typeof upstream.costPer1kTokens === 'number' && Number.isFinite(upstream.costPer1kTokens)) {
     return Math.max(0, upstream.costPer1kTokens);
   }
+  // Pinned sovereign peer on a public address is the operator's own
+  // hardware: $0 even though it is trusted-remote, not local (H14).
+  if (isTrustedRemoteUpstream(upstream)) return 0;
   if (
     !isLocalUpstream(upstream) &&
     (upstream.type === 'openai-compatible' ||

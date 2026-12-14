@@ -753,6 +753,7 @@ export interface UpstreamConfig {
 export {
   isCloudMetadataEndpoint,
   isLocalUpstream,
+  isTrustedRemoteUpstream,
   getEffectiveCostPer1kTokens,
   estimateUpstreamRequestCostUsd,
   isVisionCapableUpstream,
@@ -997,6 +998,8 @@ export class Eluvix {
     const now = Date.now();
     const windowStart = now - 60_000;
     for (const [key, stamps] of this.requestCounts) {
+      // Tolerate legacy/foreign entry shapes instead of throwing.
+      if (!Array.isArray(stamps)) { this.requestCounts.delete(key); continue; }
       const active = stamps.filter((ts) => ts > windowStart);
       if (active.length === 0) this.requestCounts.delete(key);
       else this.requestCounts.set(key, active);

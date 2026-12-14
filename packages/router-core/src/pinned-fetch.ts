@@ -667,7 +667,10 @@ export async function fetchWithPinnedDnsAndRedirects(
       : input instanceof URL
         ? input.toString()
         : input.url;
-  const mustUseSocketPin = forceSocketPin || hasCustomTlsOptions(tlsOptions) || tlsOptions !== undefined;
+  // An empty tlsOptions object (callers pass eluvixPeer || {}) is not a
+  // pinning request; only actual pin/CA/self-signed options force the
+  // socket path over a mocked fetch in tests.
+  const mustUseSocketPin = forceSocketPin || hasCustomTlsOptions(tlsOptions);
   // Audit S1 (confirmed): mock detection disabled DNS/TLS pinning whenever
   // globalThis.fetch was wrapped — including production instrumentation.
   // Only honor it under a test runner.

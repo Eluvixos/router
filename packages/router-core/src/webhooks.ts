@@ -60,6 +60,20 @@ export function computeWebhookHmacSignature(
   return `sha256=${hmac}`;
 }
 
+/**
+ * Loopback webhook receivers may use plain http (local dev/operator
+ * hooks); every non-loopback URL must be https so the HMAC signature
+ * and payload are not sent in cleartext.
+ */
+function isLoopbackHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+  } catch { return false; }
+}
+
 function escapeMentions(text: string): string {
   return text
     .replace(/@(everyone|here)\b/gi, '@\u200b$1')
@@ -148,9 +162,9 @@ export function registerAlertWebhook(input: {
   // Sync registration-time pre-filter (lexical only — this function is
   // sync). The DNS-aware check runs at dispatch time, immediately
   // before the fetch, where it matters.
-  const allowLocal = input.allowLoopbackAndLan === true;
+  const allowLocal = input.allowLoopbackAndLan === true || isLoopbackHttpUrl(input.url);
   if (!allowLocal && !/^https:\/\//i.test(input.url.trim())) {
-    throw new Error('Webhook URL must use https: (pass allowLoopbackAndLan for local http endpoints)');
+    throw new Error('Webhook URL must use https: (http: is only allowed for loopback hosts; pass allowLoopbackAndLan for LAN http endpoints)');
   }
   const ssrf = validateUpstreamHttpEndpointLexical(input.url, {
     allowLoopbackAndLan: allowLocal,
@@ -231,8 +245,8 @@ export async function dispatchAlertWebhooks(
   // Hunt-3 L-A2: X-Eluvix-Signature must not ride a cross-origin redirect.
   const fetchFn =
     options?.fetchImpl ||
-    ((input: string, init?: RequestInit) =>
-      fetchWithPinnedDnsAndRedirects(input, { ...(init || {}), allowLoopbackAndLan: options?.allowLoopbackAndLan === true }));
+    ((input: string, init?: RequestInit, allowLocal?: boolean) =>
+      fetchWithPinnedDnsAndRedirects(input, { ...(init || {}), allowLoopbackAndLan: allowLocal === true }));
   let delivered = 0;
   let failed = 0;
 
@@ -256,12 +270,13 @@ export async function dispatchAlertWebhooks(
     }
 
     const url = String(row.url);
-    if (options?.allowLoopbackAndLan !== true && !/^https:\/\//i.test(url.trim())) {
+    const allowLocal = options?.allowLoopbackAndLan === true || isLoopbackHttpUrl(url);
+    if (!allowLocal && !/^https:\/\//i.test(url.trim())) {
       failed += 1;
       continue;
     }
     const ssrf = await validateUpstreamHttpEndpoint(url, {
-      allowLoopbackAndLan: options?.allowLoopbackAndLan === true,
+      allowLoopbackAndLan: allowLocal,
     });
     if (!ssrf.ok) {
       failed += 1;
@@ -287,12 +302,12 @@ export async function dispatchAlertWebhooks(
     let ok = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetchFn(url, {
+        const res = await (fetchFn as any)(url, {
           method: 'POST',
           headers,
           body: rawBody,
           signal: AbortSignal.timeout(4000),
-        });
+        }, allowLocal);
         status = res.status;
         if (res.ok) {
           ok = true;

@@ -215,7 +215,7 @@ export function filterOwnedRecallItems<T extends Record<string, any>>(
   });
   if (foreignDropped > 0 || unattributed > 0) {
     console.log(
-      `[${providerName}] recall ownership filter: dropped ${foreignDropped} foreign-owned, kept ${unattributed} unattributed (no owner field) of ${items.length} returned`
+      `[${providerName}] recall ownership filter: dropped ${foreignDropped} foreign-owned, ${unattributed} unattributed (no owner field; dropped unless requesting user is 'default') of ${items.length} returned`
     );
   }
   return kept;
