@@ -1096,7 +1096,7 @@ export class EluvixProviderAgent extends EventEmitter {
 
     saveProviderSettings({
       node_id: this.nodeId || undefined,
-      node_token: issuedToken || this.config.nodeToken,
+      node_token: this.config.nodeToken,
       reputation_score: this.reputationScore,
     });
 

@@ -252,7 +252,7 @@ async function connectVerifiedTlsSocket(params: {
           if (caPem) {
             const sanError = net.isIP(servername) !== 0 ? x509.checkIP(servername) : x509.checkHost(servername);
             if (sanError) {
-              finishReject(new TlsPinMismatchError(`Peer TLS certificate SAN does not match ${servername}: ${sanError.message}`));
+              finishReject(new TlsPinMismatchError(`Peer TLS certificate SAN does not match ${servername}: ${sanError instanceof Error ? sanError.message : sanError}`));
               return;
             }
           }

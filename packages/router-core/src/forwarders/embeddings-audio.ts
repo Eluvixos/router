@@ -1104,7 +1104,7 @@ export async function executeAudioSpeechForward(
       });
 
       const mimeType = res.headers.get('content-type') || inferAudioMimeType(format);
-      return new Response(audioBytes, {
+      return new Response(audioBytes as unknown as BodyInit, {
         status: 200,
         headers: {
           'Content-Type': mimeType,
