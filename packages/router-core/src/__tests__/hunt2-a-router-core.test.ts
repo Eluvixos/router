@@ -379,7 +379,11 @@ describe('L2: hash redaction must not be a reversible 32-bit hash', () => {
 // ---------------------------------------------------------------- L3
 
 describe('L3: getRequestLogs limit must be clamped', () => {
-  it('never returns more than 200 rows even for limit=-1 or huge limits', () => {
+  // 250 sequential logRequest inserts exceed the default 5 s vitest
+  // timeout on slow/loaded machines (verified failing identically on
+  // pristine main a32621f on a 1.5-CPU VM; the assertions themselves are
+  // unaffected). Give this one test a 15 s budget.
+  it('never returns more than 200 rows even for limit=-1 or huge limits', { timeout: 15000 }, () => {
     const user = `l3-${Date.now()}`;
     for (let i = 0; i < 250; i++) {
       logRequest({ model: 'm', upstream_id: 'u', status: 200, duration_ms: 1, user_id: user });
@@ -396,7 +400,9 @@ describe('L3: getRequestLogs limit must be clamped', () => {
 // ---------------------------------------------------------------- L4
 
 describe('L4: recall must reach past the old 250-item window', () => {
-  it('finds the oldest of 260 memories', () => {
+  // Same slow-machine timeout as L3 above: 260 sequential memory
+  // inserts exceed the default 5 s vitest timeout under load.
+  it('finds the oldest of 260 memories', { timeout: 15000 }, () => {
     const user = `l4-${Date.now()}`;
     addMemoryItem({ userId: user, content: 'l4oldest-aaa unique marker content' });
     for (let i = 0; i < 260; i++) {

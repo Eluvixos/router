@@ -211,11 +211,28 @@ describe('provider status redaction (M-29)', () => {
 
 describe('configurator (H-11, L-1)', () => {
   it('data GET no longer returns the admin password', async () => {
-    const res = await configuratorDataRoute.GET();
+    // PR #65 (audit L16): the data route now requires an authenticated
+    // caller. Authenticate as admin (admin-password bearer, same pattern
+    // as the apply test below); admin/operator callers see the auth file
+    // path, but the admin password itself is never returned.
+    const { adminPassword } = core.getOrCreateAuthConfig();
+    const res = await configuratorDataRoute.GET(
+      new Request('http://localhost:3000/api/v1/configurator/data', {
+        headers: { Authorization: `Bearer ${adminPassword}` },
+      })
+    );
     const data = await res.json();
     expect(data.success).toBe(true);
     expect(data.data.auth.adminPassword).toBeUndefined();
     expect(typeof data.data.auth.authFile).toBe('string');
+  });
+
+  it('data GET 401s unauthenticated callers', async () => {
+    const res = await configuratorDataRoute.GET(
+      new Request('http://localhost:3000/api/v1/configurator/data')
+    );
+    expect(res.status).toBe(401);
+    expect((await res.json()).success).toBe(false);
   });
 
   it('apply writes a scoped elx_ key (not the admin password) into opencode.json at 0o600, with a 0o600 backup', async () => {
