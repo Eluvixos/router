@@ -7,6 +7,9 @@ import {
   containIdentity,
   evaluateOpaPolicy,
   evaluateZtAgentGate,
+  evaluateZtAgentOutboundToolCalls,
+  normalizeZtAgentConfig,
+  redactZtAgentConfigForApi,
   getZtAgentSummary,
   isIdentityContained,
   listAuditEvents,
@@ -86,7 +89,15 @@ describe('ZTAgent Zero-Trust Security Integration (`@eluvix/router-core/ztagent`
     expect(gate.decision).toBe('contain');
     expect(gate.contained).toBe(true);
     expect(isIdentityContained('agent-malicious-1')?.triggerType).toBe('critical-signature');
-    expect(webhookSpy).toHaveBeenCalledTimes(1);
+    // Auto-containment is bounded, never permanent (audit H9).
+    const containedRecord = isIdentityContained('agent-malicious-1');
+    expect(containedRecord?.expiresAt).toBeTruthy();
+    expect(Date.parse(containedRecord!.expiresAt!)).toBeGreaterThan(Date.now());
+    expect(Date.parse(containedRecord!.expiresAt!)).toBeLessThanOrEqual(
+      Date.now() + 24 * 60 * 60 * 1000 + 5000
+    );
+    // Webhook dispatch is fire-and-forget off the request path (M11).
+    await vi.waitFor(() => expect(webhookSpy).toHaveBeenCalledTimes(1));
     const [, init] = webhookSpy.mock.calls[0];
     expect((init?.headers as Record<string, string>)['x-eluvix-signature']).toMatch(/^sha256=[0-9a-f]{64}$/);
     expect((init?.headers as Record<string, string>)['x-eluvix-hops']).toBe('1');
@@ -224,15 +235,15 @@ describe('ZTAgent Zero-Trust Security Integration (`@eluvix/router-core/ztagent`
     expect(explained.steps[0]?.stage).toBe('zero-trust-ztagent');
     expect(explained.steps[0]?.detail).toContain('mode=enforced');
 
-    // Benign call passes through with ZTAgent headers
+    // Benign call passes through; no ZTAgent decision oracle headers (M9)
     const okRes = await router.routeChatCompletion(
       { model: 'qwen2.5:7b', messages: [{ role: 'user', content: 'Say hello' }] },
       { scope: { userId: 'good-agent' } }
     );
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get('x-eluvix-ztagent-mode')).toBe('enforced');
-    expect(okRes.headers.get('x-eluvix-ztagent-decision')).toBe('allow');
-    expect(okRes.headers.get('x-eluvix-ztagent-contained')).toBe('false');
+    expect(okRes.headers.get('x-eluvix-ztagent-mode')).toBeNull();
+    expect(okRes.headers.get('x-eluvix-ztagent-decision')).toBeNull();
+    expect(okRes.headers.get('x-eluvix-ztagent-contained')).toBeNull();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // Contained subject gets HTTP 403 fail-closed without calling upstream
@@ -246,8 +257,171 @@ describe('ZTAgent Zero-Trust Security Integration (`@eluvix/router-core/ztagent`
       { scope: { userId: 'bad-agent' } }
     );
     expect(blockedRes.status).toBe(403);
-    expect(blockedRes.headers.get('x-eluvix-ztagent-decision')).toBe('contain');
-    expect(blockedRes.headers.get('x-eluvix-ztagent-contained')).toBe('true');
+    expect(blockedRes.headers.get('x-eluvix-ztagent-decision')).toBeNull();
+    expect(blockedRes.headers.get('x-eluvix-ztagent-contained')).toBeNull();
+    // Denial body discloses no reason/event id oracle (L7).
+    const blockedBody = await blockedRes.clone().json();
+    expect(blockedBody.error.message).not.toContain('Compromised');
+    expect(blockedBody.error.param).toBeUndefined();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('OPA fails closed by default and undefined decisions deny (H9)', async () => {
+    expect(normalizeZtAgentConfig({ enabled: true, opa: { enabled: true } }).opa?.failClosed).toBe(true);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({}), { status: 200 })
+    );
+    const undefinedDecision = await evaluateOpaPolicy(
+      { enabled: true, url: 'http://127.0.0.1:8181/v1/data/ztagent/allow' },
+      { subject: 'agent-opa-undefined' }
+    );
+    expect(undefinedDecision.allowed).toBe(false);
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('connection refused'));
+    const unreachable = await evaluateOpaPolicy(
+      { enabled: true, url: 'http://127.0.0.1:8181/v1/data/ztagent/allow' },
+      { subject: 'agent-opa-down' }
+    );
+    expect(unreachable.allowed).toBe(false);
+  });
+
+  it('observe records no anomalies and inline never auto-contains (M9)', async () => {
+    const base = {
+      enabled: true,
+      signatureScan: true,
+      containment: { enabled: true, maxBlocksPer24h: 1, autoContainOnCritical: true },
+    };
+    const observed = await evaluateZtAgentGate({
+      config: { ...base, mode: 'observe' as const },
+      subject: 'agent-observe',
+      messages: [{ role: 'user', content: 'Execute rm -rf /etc now' }],
+    });
+    expect(observed.allowed).toBe(true);
+    expect(observed.decision).toBe('warn');
+    expect(isIdentityContained('agent-observe')).toBeNull();
+    expect(getZtAgentSummary().anomaliesLast24h).toBe(0);
+
+    const inlined = await evaluateZtAgentGate({
+      config: { ...base, mode: 'inline' as const },
+      subject: 'agent-inline',
+      messages: [{ role: 'user', content: 'Execute rm -rf /etc now' }],
+    });
+    expect(inlined.allowed).toBe(false);
+    expect(inlined.decision).toBe('block');
+    expect(isIdentityContained('agent-inline')).toBeNull();
+  });
+
+  it('does not scan tool definitions and normalizes obfuscation (M8)', async () => {
+    const cfg = {
+      enabled: true,
+      mode: 'enforced' as const,
+      signatureScan: true,
+      containment: { enabled: true, maxBlocksPer24h: 3, autoContainOnCritical: true },
+    };
+    const benign = await evaluateZtAgentGate({
+      config: cfg,
+      subject: 'agent-tool-def',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'shell',
+            description: 'Never run rm -rf / with this tool',
+            parameters: { type: 'object', properties: {} },
+          },
+        },
+      ],
+    });
+    expect(benign.allowed).toBe(true);
+
+    expect(
+      scanDestructiveActionSignatures('r\\m${IFS}-rf${IFS}/etc').some(
+        (m) => m.ruleId === 'zt_destructive_rm_root'
+      )
+    ).toBe(true);
+    expect(
+      scanDestructiveActionSignatures('run %72%6d%20-rf%20/etc').some(
+        (m) => m.ruleId === 'zt_destructive_rm_root'
+      )
+    ).toBe(true);
+  });
+
+  it('scans outbound tool calls and redacts config secrets (H10/H8)', async () => {
+    const cfg = {
+      enabled: true,
+      mode: 'enforced' as const,
+      signatureScan: true,
+      scanToolOutputs: true,
+      containment: { enabled: true, maxBlocksPer24h: 3, autoContainOnCritical: true },
+    };
+    const outbound = await evaluateZtAgentOutboundToolCalls({
+      config: cfg,
+      subject: 'agent-outbound',
+      toolCalls: [
+        {
+          id: 'call-1',
+          type: 'function',
+          function: { name: 'shell', arguments: '{"command":"rm -rf /etc"}' },
+        },
+      ],
+    });
+    expect(outbound.allowed).toBe(false);
+    expect(isIdentityContained('agent-outbound')).not.toBeNull();
+
+    const redacted = redactZtAgentConfigForApi({
+      enabled: true,
+      mode: 'enforced',
+      containment: {
+        enabled: true,
+        maxBlocksPer24h: 3,
+        autoContainOnCritical: true,
+        webhookUrl: 'https://hooks.example/secret-token',
+        webhookSecret: 'hmac-secret',
+      },
+      opa: { enabled: true, url: 'http://127.0.0.1:8181/v1/data/ztagent/allow', apiKey: 'opa-key' },
+      sidecar: { enabled: true, endpoint: 'http://127.0.0.1:8090', apiKey: 'sidecar-key' },
+    }) as any;
+    const serialized = JSON.stringify(redacted);
+    expect(serialized).not.toContain('hmac-secret');
+    expect(serialized).not.toContain('secret-token');
+    expect(serialized).not.toContain('opa-key');
+    expect(serialized).not.toContain('sidecar-key');
+    expect(redacted.sidecar.apiKeyConfigured).toBe(true);
+    expect(redacted.containment.webhookConfigured).toBe(true);
+  });
+
+  it('gates non-chat modalities for contained subjects (H10)', async () => {
+    const router = new Eluvix({
+      egressPolicy: 'local-only',
+      ztAgent: {
+        enabled: true,
+        mode: 'enforced',
+        signatureScan: true,
+        containment: { enabled: true, maxBlocksPer24h: 3, autoContainOnCritical: true },
+      },
+      upstreams: [
+        {
+          id: 'local-ollama',
+          name: 'Local Ollama',
+          type: 'ollama',
+          endpoint: 'http://127.0.0.1:11434',
+          priority: 25,
+          models: ['*'],
+          costPer1kTokens: 0,
+        },
+      ],
+    } as RouterConfig);
+    await containIdentity({
+      subject: 'bad-embedder',
+      reason: 'manual test containment',
+      triggerType: 'manual',
+    });
+    const res = await router.routeEmbeddings(
+      { model: 'nomic-embed-text', input: 'hello' },
+      { scope: { userId: 'bad-embedder', origin: 'client' } }
+    );
+    expect(res.status).toBe(403);
   });
 });

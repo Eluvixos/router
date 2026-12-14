@@ -106,6 +106,8 @@ export type NamedChatKeyResolution =
       isApiKey: boolean;
       rawToken: string | null;
       userId?: string;
+      role?: string;
+      credentialId?: string;
       origin?: RequestScope['origin'];
       hasPaperclipScope: boolean;
       paperclipPolicy?: PaperclipKeyPolicy;
@@ -169,6 +171,8 @@ export function resolveNamedScopedApiKey(
     isApiKey: true,
     rawToken,
     userId: resolved.userId,
+    role: resolved.role,
+    credentialId: resolved.keyId,
     origin: resolved.origin,
     hasPaperclipScope:
       !resolved.scopes ||

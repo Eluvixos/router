@@ -1,5 +1,6 @@
 import { Node, Edge } from '@xyflow/react';
 import type { RouterConfig, UpstreamConfig } from '@eluvix/router-core';
+import { redactZtAgentConfigForApi } from '@eluvix/router-core/ztagent-types';
 import { autoLayoutGraph } from './auto-layout';
 
 function upstreamToNodeType(u: UpstreamConfig): string {
@@ -153,6 +154,11 @@ export function decompileConfigToGraph(config: RouterConfig): {
 
   if (config.ztAgent?.enabled) {
     const ztId = 'ztagent-1';
+    // Strip secrets before they enter editor node data (audit M10):
+    // node data is persisted into saved layouts, so sidecar/OPA keys
+    // and the webhook secret/URL must never ride along. saveConfig
+    // restores stored secrets when the compiled config is applied.
+    const redactedZt = redactZtAgentConfigForApi(config.ztAgent) as any;
     nodes.push({
       id: ztId,
       type: 'ztAgentNode',
@@ -162,13 +168,13 @@ export function decompileConfigToGraph(config: RouterConfig): {
         mode: config.ztAgent.mode || 'enforced',
         signatureScan: config.ztAgent.signatureScan !== false,
         scanToolOutputs: config.ztAgent.scanToolOutputs !== false,
-        containment: config.ztAgent.containment || {
+        containment: redactedZt?.containment || {
           enabled: true,
           maxBlocksPer24h: 3,
           autoContainOnCritical: true,
         },
-        ...(config.ztAgent.opa ? { opa: config.ztAgent.opa } : {}),
-        ...(config.ztAgent.sidecar ? { sidecar: config.ztAgent.sidecar } : {}),
+        ...(redactedZt?.opa ? { opa: redactedZt.opa } : {}),
+        ...(redactedZt?.sidecar ? { sidecar: redactedZt.sidecar } : {}),
       },
     });
     edges.push({
