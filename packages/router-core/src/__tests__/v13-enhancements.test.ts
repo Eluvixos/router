@@ -598,7 +598,9 @@ describe('v1.3 Platform Enhancements (@eluvix/router-core)', () => {
     )) as any;
     const cfgText = cfgRes.result.contents[0].text;
     expect(cfgText).not.toContain('sk-super-secret-value-123');
-    expect(cfgText).toContain('[REDACTED]');
+    // M16 allowlist serializer: secrets are omitted entirely (hasApiKey
+    // flag only), not serialized as [REDACTED] placeholders.
+    expect(cfgText).toContain('"hasApiKey": true');
 
     const routeRes = (await handleEluvixMcpPayload(
       {

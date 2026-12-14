@@ -15,6 +15,7 @@ import {
   getEffectiveCostPer1kTokens,
   getProviderSettings,
   isLocalUpstream,
+  isTrustedRemoteUpstream,
   isPrivateLanOrTailscaleHost,
   normalizeEluvixPeerEndpoint,
   normalizeSha256Fingerprint,
@@ -112,7 +113,9 @@ describe('Remote Eluvix Federation (Axonwall CPU -> Remote GPU Eluvix) & Billama
     expect(isLocalUpstream(unpinnedPublicPeer)).toBe(false);
     expect(getEffectiveCostPer1kTokens(unpinnedPublicPeer)).toBe(0.005);
 
-    // Public peer explicitly pinned via SHA-256 certificate fingerprint IS sovereign operator hardware
+    // H14: public peer pinned via SHA-256 fingerprint is trusted-remote
+    // (operator hardware, $0) but NOT local — it must not satisfy
+    // egressPolicy: 'local-only'.
     const pinnedPublicPeer: UpstreamConfig = {
       ...unpinnedPublicPeer,
       eluvixPeer: {
@@ -120,7 +123,8 @@ describe('Remote Eluvix Federation (Axonwall CPU -> Remote GPU Eluvix) & Billama
         tlsFingerprintSha256: 'a'.repeat(64),
       },
     };
-    expect(isLocalUpstream(pinnedPublicPeer)).toBe(true);
+    expect(isLocalUpstream(pinnedPublicPeer)).toBe(false);
+    expect(isTrustedRemoteUpstream(pinnedPublicPeer)).toBe(true);
     expect(getEffectiveCostPer1kTokens(pinnedPublicPeer)).toBe(0);
   });
 
@@ -432,7 +436,7 @@ describe('Remote Eluvix Federation (Axonwall CPU -> Remote GPU Eluvix) & Billama
     }
   });
 
-  it('delivers allowSelfSignedLan requests over the single pre-verified socket (hostname + SNI path)', async () => {
+  it('allowSelfSignedLan without a pin is refused (C1); with the probed pin it delivers over the single pre-verified socket', async () => {
     const { cert, key } = generateSelfSignedCert(tempDir);
     let receivedAuthHeader: string | undefined;
     let connectionCount = 0;
@@ -451,12 +455,27 @@ describe('Remote Eluvix Federation (Axonwall CPU -> Remote GPU Eluvix) & Billama
     const port = typeof addr === 'object' && addr ? addr.port : 0;
 
     try {
+      // C1: allowSelfSignedLan alone must not accept an arbitrary LAN
+      // certificate — no credential may be sent.
+      await expect(
+        fetchWithPinnedDnsAndRedirects(`https://gpu-eluvix.lan:${port}/api/v1/models`, {
+          method: 'GET',
+          headers: buildEluvixPeerAuthHeaders('elx_lan_secret', 'desktop-token'),
+          tlsOptions: { allowSelfSignedLan: true },
+          lookupImpl: async () => [{ address: '127.0.0.1', family: 4 }],
+          forceSocketPin: true,
+        })
+      ).rejects.toBeInstanceOf(TlsPinMismatchError);
+      expect(receivedAuthHeader).toBeUndefined();
+
+      const probed = await probeEndpointTlsFingerprint(`https://127.0.0.1:${port}/api/v1/models`);
+      connectionCount = 0;
       const okRes = await fetchWithPinnedDnsAndRedirects(
         `https://gpu-eluvix.lan:${port}/api/v1/models`,
         {
           method: 'GET',
           headers: buildEluvixPeerAuthHeaders('elx_lan_secret', 'desktop-token'),
-          tlsOptions: { allowSelfSignedLan: true },
+          tlsOptions: { allowSelfSignedLan: true, tlsFingerprintSha256: probed.fingerprintSha256 },
           lookupImpl: async () => [{ address: '127.0.0.1', family: 4 }],
           forceSocketPin: true,
         }
@@ -497,7 +516,7 @@ describe('Remote Eluvix Federation (Axonwall CPU -> Remote GPU Eluvix) & Billama
     }) as typeof fetch);
 
     const agent = new EluvixProviderAgent({
-      serverUrl: 'https://api.billama.dev',
+      serverUrl: 'https://93.184.216.34', // IP literal: no DNS for fixture hosts
       nodeToken: 'blm_node_initial_token',
       publicIp: 'gpu-host.example.com:3588',
     });

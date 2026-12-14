@@ -172,7 +172,11 @@ describe('M3: streamed consensus must remember and log', () => {
 // ---------------------------------------------------------------- M4
 
 describe('M4: CONFIG_APPLY must reject relative-path Modelfiles', () => {
-  async function applyModelfile(modelfile: string): Promise<number> {
+  async function applyModelfile(modelfile: string, optIn = true): Promise<number> {
+    // CONFIG_APPLY is operator opt-in, default off (unsigned heartbeat
+    // commands). The Modelfile checks below run with the opt-in set.
+    if (optIn) process.env.ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY = '1';
+    else delete process.env.ELUVIX_ALLOW_BILLAMA_CONFIG_APPLY;
     let calls = 0;
     globalThis.fetch = vi.fn().mockImplementation(async () => {
       calls++;
@@ -206,6 +210,10 @@ describe('M4: CONFIG_APPLY must reject relative-path Modelfiles', () => {
     expect(await applyModelfile('FROM llama3.2')).toBe(1);
     // A namespace/model reference is a registry name, not a path.
     expect(await applyModelfile('FROM vendor/model')).toBe(1);
+  });
+
+  it('ignores CONFIG_APPLY entirely without the operator opt-in', async () => {
+    expect(await applyModelfile('FROM llama3.2', false)).toBe(0);
   });
 
   it('rejects a traversal on a later FROM line, not just the first', async () => {

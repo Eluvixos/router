@@ -632,7 +632,7 @@ rl.on('line', (line) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            facts: [{ uuid: 'fact-1', fact: 'User migrated cluster to k3d on Friday.', valid_at: '2026-10-23T12:00:00Z', score: 0.91 }]
+            facts: [{ uuid: 'fact-1', fact: 'User migrated cluster to k3d on Friday.', valid_at: '2026-10-23T12:00:00Z', score: 0.91, user_id: 'u-graph' }]
           })
         );
         return;
@@ -641,7 +641,7 @@ rl.on('line', (line) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            results: [{ id: 'doc-1', content: 'Switchyard uses 4 complexity tiers.', source: 'viking://resources/docs/arch', score: 0.95 }]
+            results: [{ id: 'doc-1', content: 'Switchyard uses 4 complexity tiers.', source: 'viking://resources/docs/arch', score: 0.95, user_id: 'u-graph' }]
           })
         );
         return;
@@ -650,7 +650,7 @@ rl.on('line', (line) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            results: [{ id: 'cog-1', text: 'Cognee ECL graph node summary.', score: 0.88 }]
+            results: [{ id: 'cog-1', text: 'Cognee ECL graph node summary.', score: 0.88, user_id: 'u-graph' }]
           })
         );
         return;
@@ -659,7 +659,7 @@ rl.on('line', (line) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            results: [{ id: 'sm-1', memory: 'Supermemory recalled preference.', score: 0.92 }]
+            results: [{ id: 'sm-1', memory: 'Supermemory recalled preference.', score: 0.92, user_id: 'u-graph' }]
           })
         );
         return;
