@@ -5706,6 +5706,15 @@ export class Eluvix {
         ) {
           out.set(name, value);
         }
+        // Federation: a trusted Eluvix peer reports which of ITS upstreams
+        // served the request. Re-emit under our own header name (sanitized)
+        // instead of passing the peer's x-eluvix-* through verbatim (L8).
+        if (lower === 'x-eluvix-upstream' && upstream.type === 'eluvix') {
+          const peerUpstream = value.trim();
+          if (/^[A-Za-z0-9._-]{1,128}$/.test(peerUpstream)) {
+            out.set('x-eluvix-remote-upstream', peerUpstream);
+          }
+        }
       }
       return out;
     };

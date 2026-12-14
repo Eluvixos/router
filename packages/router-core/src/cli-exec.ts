@@ -188,7 +188,16 @@ export function resolveCliExecutable(
   } catch {
     throw new Error(`Execution denied: '${resolved}' is not executable.`);
   }
-  if (writableByOthers(stat)) {
+  // The interpreter already running this process is trusted by
+  // definition — if it could be replaced, we are already compromised.
+  // Toolcache installs (GitHub-hosted runners) are group/world-writable
+  // and owned by a third uid, yet spawning process.execPath as a CLI
+  // (ACP/Multica harnesses) must work there.
+  let isOwnInterpreter = false;
+  try {
+    isOwnInterpreter = resolved === fs.realpathSync(process.execPath);
+  } catch {}
+  if (!isOwnInterpreter && writableByOthers(stat)) {
     throw new Error(`Execution denied: '${resolved}' is group/world-writable and not owned by the current user or root.`);
   }
 
