@@ -36,13 +36,9 @@ export async function fetchWithSafeRedirects(
   try {
     currentOrigin = new URL(currentUrl).origin;
   } catch {
-    // Unparseable URL (e.g. a synthetic test endpoint such as
-    // http://localhost:11434-stub-m1, whose port is not numeric): no
-    // origin can be established, so no redirect policy can apply.
-    // Fall through to a plain fetch and let it fail on its own terms,
-    // exactly as the old call sites did — the underlying fetch rejects
-    // truly invalid URLs itself, so nothing invalid is ever fetched.
-    return fetch(currentUrl, init);
+    // L11: fail closed — no origin means no redirect policy, so never
+    // fall back to a plain fetch with credentials/body attached.
+    throw new TypeError(`Invalid URL for configured-endpoint fetch: ${currentUrl}`);
   }
   let currentInit: RequestInit = { ...init };
   let followed = 0;
@@ -74,6 +70,9 @@ export async function fetchWithSafeRedirects(
       // invariant explicit in the code, not just implied by the throw.
       headers.delete('authorization');
       headers.delete('x-api-key');
+      headers.delete('x-eluvix-desktop-token'); // audit L4
+      headers.delete('cookie');
+      headers.delete('x-vault-token');
       console.warn(
         `[Eluvix Fetch] Refusing cross-origin redirect ${currentOrigin} -> ${nextUrl.origin} (configured-endpoint fetches only follow redirects within the same origin)`
       );

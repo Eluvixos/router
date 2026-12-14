@@ -8,14 +8,34 @@ import {
   ANTIGRAVITY_CLI_BINARIES,
 } from './cli-exec.js';
 import { parseComfyModelsResponse } from './comfyui.js';
-import { fetchWithSafeRedirects, assertEndpointNotMetadata } from './fetch-policy.js';
+import { assertEndpointNotMetadata, readCappedJson } from './fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 import { resolveUpstreamSecret } from './secrets.js';
 import {
   buildEluvixPeerAuthHeaders,
+  eluvixPeerEndpointProblem,
   filterEluvixPeerModels,
   normalizeEluvixPeerEndpoint,
 } from './eluvix-peer.js';
+
+// Audit H4/S4: peer-supplied model lists are untrusted input.
+export const MAX_DISCOVERED_MODELS = 512;
+export const MAX_MODEL_ID_LENGTH = 256;
+const MAX_DISCOVERY_BODY_BYTES = 2 * 1024 * 1024;
+
+export function sanitizeDiscoveredModelId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const id = raw.trim();
+  if (!id || id.length > MAX_MODEL_ID_LENGTH) return null;
+  // No control chars / markup / quotes: ids flow into config, UI and
+  // downstream model fields.
+  if (/[\u0000-\u001f\u007f<>"'`\\]/.test(id)) return null;
+  return id;
+}
+
+function capText(raw: unknown, max = 256): string | undefined {
+  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, max) : undefined;
+}
 
 export interface DiscoveredModel {
   id: string;
@@ -77,14 +97,15 @@ export async function detectUpstreamModelDetails(
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
-        const res = await fetchWithSafeRedirects(`${base}/v1/models`, {
+        const res = await fetchWithPinnedDnsAndRedirects(`${base}/v1/models`, {
           method: 'GET',
           headers: { Accept: 'application/json' },
           signal: controller.signal,
+          allowLoopbackAndLan: true,
         });
-        clearTimeout(timer);
         if (res.ok) {
-          const data = await res.json();
+          const data = await readCappedJson(res, MAX_DISCOVERY_BODY_BYTES);
+          clearTimeout(timer);
           const parsed = parseModelDetails(data);
           if (parsed.models.length > 0) {
             return parsed;
@@ -111,6 +132,12 @@ export async function detectUpstreamModelDetails(
     }
   }
 
+  // Audit H6/C1: never send a peer credential over plain HTTP to a
+  // non-loopback host, and never via the removed admin-password mode.
+  if (upstream.type === 'eluvix') {
+    if (eluvixPeerEndpointProblem(upstream.endpoint)) return { models: [], details: [] };
+    if ((upstream.eluvixPeer?.authMode as string) === 'admin-password') return { models: [], details: [] };
+  }
   const trimmed = upstream.endpoint.trim().replace(/\/+$/, '');
   const candidateUrls: string[] = [];
   const baseWithoutV1 = trimmed.replace(/\/v1$/, '');
@@ -128,14 +155,15 @@ export async function detectUpstreamModelDetails(
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
-        const res = await fetchWithSafeRedirects(url, {
+        const res = await fetchWithPinnedDnsAndRedirects(url, {
           method: 'GET',
           headers: { Accept: 'application/json' },
           signal: controller.signal,
+          allowLoopbackAndLan: true,
         });
+        if (!res.ok) { clearTimeout(timer); continue; }
+        const data = await readCappedJson(res, MAX_DISCOVERY_BODY_BYTES);
         clearTimeout(timer);
-        if (!res.ok) continue;
-        const data = await res.json();
         const folder = url.includes('diffusion_models')
           ? 'diffusion_models'
           : url.includes('unet')
@@ -207,18 +235,16 @@ export async function detectUpstreamModelDetails(
     Accept: 'application/json',
   };
   if (upstream.apiKey) {
-    const resolvedKey =
-      (await resolveUpstreamSecret(upstream.apiKey).catch(() => undefined)) || upstream.apiKey;
-    if (upstream.type === 'eluvix') {
-      Object.assign(
-        headers,
-        buildEluvixPeerAuthHeaders(resolvedKey, upstream.eluvixPeer?.authMode)
-      );
-    } else {
-      headers['Authorization'] = `Bearer ${resolvedKey}`;
-      if (upstream.type === 'anthropic' || upstream.endpoint.includes('anthropic.com')) {
-        headers['x-api-key'] = resolvedKey;
-        headers['anthropic-version'] = '2023-06-01';
+    const resolvedKey = await resolveUpstreamSecret(upstream.apiKey).catch(() => undefined);
+    if (resolvedKey) {
+      if (upstream.type === 'eluvix') {
+        Object.assign(headers, buildEluvixPeerAuthHeaders(resolvedKey, upstream.eluvixPeer?.authMode));
+      } else {
+        headers['Authorization'] = `Bearer ${resolvedKey}`;
+        if (upstream.type === 'anthropic' || upstream.endpoint.includes('anthropic.com')) {
+          headers['x-api-key'] = resolvedKey;
+          headers['anthropic-version'] = '2023-06-01';
+        }
       }
     }
   }
@@ -228,25 +254,20 @@ export async function detectUpstreamModelDetails(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-      const res =
-        upstream.type === 'eluvix' && upstream.eluvixPeer
-          ? await fetchWithPinnedDnsAndRedirects(url, {
-              method: 'GET',
-              headers,
-              signal: controller.signal,
-              allowLoopbackAndLan: true,
-              tlsOptions: upstream.eluvixPeer,
-            })
-          : await fetchWithSafeRedirects(url, {
-              method: 'GET',
-              headers,
-              signal: controller.signal,
-            });
+      // Audit H3: always socket-pinned (SSRF/DNS-rebinding guard), even
+      // when no eluvixPeer block is present.
+      const res = await fetchWithPinnedDnsAndRedirects(url, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+        allowLoopbackAndLan: true,
+        ...(upstream.type === 'eluvix' ? { tlsOptions: upstream.eluvixPeer || {} } : {}),
+      });
+
+      if (!res.ok) { clearTimeout(timer); continue; }
+
+      const data = await readCappedJson(res, MAX_DISCOVERY_BODY_BYTES);
       clearTimeout(timer);
-
-      if (!res.ok) continue;
-
-      const data = await res.json();
       const rawResult = parseModelDetails(data);
       const result =
         upstream.type === 'eluvix'
@@ -283,19 +304,19 @@ export function parseModelDetails(data: any): UpstreamDiscoveryResult {
 
   if (Array.isArray(data.data)) {
     data.data.forEach((item: any) => {
-      const id = typeof item === 'string' ? item : item?.id || item?.name || item?.model;
-      if (typeof id === 'string' && id.length > 0 && !modelSet.has(id)) {
+      const id = sanitizeDiscoveredModelId(typeof item === 'string' ? item : item?.id || item?.name || item?.model);
+      if (id && modelSet.size < MAX_DISCOVERED_MODELS && !modelSet.has(id)) {
         modelSet.add(id);
         details.push({
           id,
-          name: item?.name || id,
+          name: capText(item?.name) || id,
           // Hunt-3 L-A11: Ollama reports size in bytes, not GB — divide
           // by 1024^3 like the data.models branch below. (A 4 GB model
           // used to display as ~4,000,000,000 GB.)
           size: typeof item?.size === 'number' ? `${(item.size / (1024 * 1024 * 1024)).toFixed(1)} GB` : item?.size,
-          recipe: item?.recipe,
-          ownedBy: item?.owned_by,
-          labels: Array.isArray(item?.labels) ? item.labels : undefined,
+          recipe: capText(item?.recipe, 128),
+          ownedBy: capText(item?.owned_by, 128),
+          labels: Array.isArray(item?.labels) ? item.labels.slice(0, 16).map((l: unknown) => capText(l, 128)).filter(Boolean) as string[] : undefined,
           contextLength: item?.context_length || item?.max_context_window,
         });
       }
@@ -304,8 +325,8 @@ export function parseModelDetails(data: any): UpstreamDiscoveryResult {
 
   if (Array.isArray(data.models)) {
     data.models.forEach((item: any) => {
-      const id = typeof item === 'string' ? item : item?.name || item?.id || item?.model;
-      if (typeof id === 'string' && id.length > 0 && !modelSet.has(id)) {
+      const id = sanitizeDiscoveredModelId(typeof item === 'string' ? item : item?.name || item?.id || item?.model);
+      if (id && modelSet.size < MAX_DISCOVERED_MODELS && !modelSet.has(id)) {
         modelSet.add(id);
         const labels: string[] = [];
         if (item?.details?.parameter_size) labels.push(item.details.parameter_size);
@@ -329,8 +350,8 @@ export function parseModelDetails(data: any): UpstreamDiscoveryResult {
   for (const key of ['available_models', 'items', 'routes', 'nodes']) {
     if (Array.isArray(data[key])) {
       data[key].forEach((item: any) => {
-        const id = typeof item === 'string' ? item : item?.id || item?.name || item?.model;
-        if (typeof id === 'string' && id.length > 0 && !modelSet.has(id)) {
+        const id = sanitizeDiscoveredModelId(typeof item === 'string' ? item : item?.id || item?.name || item?.model);
+        if (id && modelSet.size < MAX_DISCOVERED_MODELS && !modelSet.has(id)) {
           modelSet.add(id);
           details.push({ id, name: id });
         }
@@ -340,8 +361,8 @@ export function parseModelDetails(data: any): UpstreamDiscoveryResult {
 
   if (Array.isArray(data)) {
     data.forEach((item: any) => {
-      const id = typeof item === 'string' ? item : item?.id || item?.name || item?.model;
-      if (typeof id === 'string' && id.length > 0 && !modelSet.has(id)) {
+      const id = sanitizeDiscoveredModelId(typeof item === 'string' ? item : item?.id || item?.name || item?.model);
+      if (id && modelSet.size < MAX_DISCOVERED_MODELS && !modelSet.has(id)) {
         modelSet.add(id);
         details.push({ id, name: id });
       }
@@ -357,7 +378,8 @@ export function parseModelDetails(data: any): UpstreamDiscoveryResult {
           ? data.model_path.trim()
           : '';
     if (propsModel) {
-      const normalized = propsModel.split('/').pop() || propsModel;
+      const normalized = sanitizeDiscoveredModelId(propsModel.split('/').pop() || propsModel);
+      if (!normalized) return { models: [], details: [] };
       modelSet.add(normalized);
       details.push({
         id: normalized,
@@ -372,8 +394,8 @@ export function parseModelDetails(data: any): UpstreamDiscoveryResult {
   }
 
   return {
-    models: Array.from(modelSet),
-    details,
+    models: Array.from(modelSet).slice(0, MAX_DISCOVERED_MODELS),
+    details: details.slice(0, MAX_DISCOVERED_MODELS),
   };
 }
 

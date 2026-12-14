@@ -7,6 +7,22 @@ import {
 } from '@eluvix/router-core';
 import { getRouter, getConfig, saveConfig, redactConfigForApi } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
+
+// Audit M5: per-caller rate limit for detect/probe (in-process).
+const detectHits = new Map<string, number[]>();
+function detectRateLimited(key: string): boolean {
+  const now = Date.now();
+  const hits = (detectHits.get(key) || []).filter((ts) => now - ts < 60_000);
+  if (hits.length >= 30) {
+    detectHits.set(key, hits);
+    return true;
+  }
+  hits.push(now);
+  detectHits.set(key, hits);
+  if (detectHits.size > 1000) detectHits.clear();
+  return false;
+}
 
 import dns from 'node:dns/promises';
 
@@ -25,7 +41,24 @@ function isMetadataHost(hostname: string): boolean {
       host = mapped;
     }
   }
-  return host === '169.254.169.254' || host.startsWith('169.254.') || host === 'metadata.google.internal' || host === 'metadata' || host === 'instance-data';
+  // Audit H3: cover Alibaba/AWS IPv6 IMDS, unspecified, NAT64-embedded
+  // metadata and link-local, not just 169.254.169.254. (Integer/hex IPv4
+  // forms are normalized to dotted-quad by the URL parser.)
+  return (
+    host === '169.254.169.254' ||
+    host.startsWith('169.254.') ||
+    host === '100.100.100.200' ||
+    host === 'fd00:ec2::254' ||
+    host === '0.0.0.0' ||
+    host.startsWith('0.') ||
+    host === '::' ||
+    host.startsWith('fe80:') ||
+    host.startsWith('64:ff9b:') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    host === 'instance-data' ||
+    host.endsWith('.internal')
+  );
 }
 
 async function isMetadataEndpoint(hostname: string): Promise<boolean> {
@@ -46,21 +79,36 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
+    if (detectRateLimited(`${caller.role}:${caller.userId}`)) {
+      return NextResponse.json({ success: false, error: 'Too many detect requests; retry shortly' }, { status: 429 });
+    }
     const body = await req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid request body' }, { status: 400 });
+    }
 
     // If batch detect across all configured upstreams requested
     if (body.all) {
+      // Audit H4: batch detect persists config — admin only.
+      if (caller.role !== 'admin') {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden: only admin can run batch detection' },
+          { status: 403 }
+        );
+      }
       const router = getRouter();
-      const currentConfig = getConfig();
       const detectedMap = await router.detectAllModels(5000);
 
-      // Persist any newly detected models into the active config
+      // Merge (never overwrite) into a freshly read config to avoid
+      // lost-update against concurrent saves; cap the merged list.
+      const currentConfig = getConfig();
       let updatedAny = false;
       const updatedUpstreams = currentConfig.upstreams.map(u => {
         const found = detectedMap[u.id];
         if (found && found.length > 0) {
-          updatedAny = true;
-          return { ...u, models: found };
+          const merged = Array.from(new Set([...(u.models || []), ...found])).slice(0, 512);
+          if (merged.length !== (u.models || []).length) updatedAny = true;
+          return { ...u, models: merged };
         }
         return u;
       });
@@ -104,6 +152,34 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+    }
+
+    // Audit H2/H3: non-admins may only detect a saved upstream by id,
+    // with its saved endpoint/TLS/auth config. Arbitrary endpoints,
+    // eluvixPeer overrides, harness changes and supplied credentials are
+    // admin-only (SSRF oracle + pin-downgrade otherwise).
+    if (caller.role !== 'admin') {
+      if (body.eluvixPeer !== undefined || body.harness !== undefined || (typeof body.apiKey === 'string' && body.apiKey.length > 0)) {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden: only admin can override peer/TLS/auth settings during detection' },
+          { status: 403 }
+        );
+      }
+      const savedForCaller = body.id
+        ? getConfig().upstreams.find((u) => u.id === body.id)
+        : undefined;
+      if (!savedForCaller) {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden: only admin can probe arbitrary endpoints' },
+          { status: 403 }
+        );
+      }
+    }
+    if (body.eluvixPeer?.authMode === 'admin-password') {
+      return NextResponse.json(
+        { success: false, error: "eluvixPeer.authMode 'admin-password' was removed; use a scoped elx_ API key" },
+        { status: 400 }
+      );
     }
 
     // Single upstream detect: either by ID or by passed config object
@@ -160,6 +236,29 @@ export async function POST(req: Request) {
       );
     }
 
+    // Audit H6/C1 guards before any credential is sent to a peer.
+    if (targetUpstream.type === 'eluvix') {
+      const problem = eluvixPeerEndpointProblem(targetUpstream.endpoint);
+      if (problem) {
+        return NextResponse.json({ success: false, error: problem }, { status: 400 });
+      }
+      const peer = targetUpstream.eluvixPeer;
+      if (
+        peer?.allowSelfSignedLan === true &&
+        !normalizeSha256Fingerprint(peer.tlsFingerprintSha256) &&
+        !(typeof peer.caCertPem === 'string' && peer.caCertPem.trim())
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'allowSelfSignedLan requires a verified tlsFingerprintSha256 pin or caCertPem; probe the certificate and confirm its fingerprint first',
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     let tlsCertificate: Awaited<ReturnType<typeof probeEndpointTlsFingerprint>> | undefined;
     let tlsProbeError: string | undefined;
     if (
@@ -178,18 +277,38 @@ export async function POST(req: Request) {
           timeoutMs: 4000,
           allowLoopbackAndLan: true,
         });
-        if (tlsCertificate?.fingerprintSha256 && targetUpstream.type === 'eluvix') {
-          targetUpstream = {
-            ...targetUpstream,
-            eluvixPeer: {
-              ...(targetUpstream.eluvixPeer || {}),
-              tlsFingerprintSha256: tlsCertificate.fingerprintSha256,
-            },
-          };
-        }
       } catch (err: any) {
-        tlsProbeError = err?.message || 'Failed to probe remote TLS certificate';
+        tlsProbeError = 'Failed to probe remote TLS certificate';
       }
+      // Audit H1: probe-only by default — return the fingerprint for
+      // out-of-band verification WITHOUT running discovery (which would
+      // send the peer credential to the just-probed, unconfirmed cert).
+      // Discovery proceeds only when the caller explicitly confirms the
+      // exact fingerprint it verified.
+      const confirmedPin = normalizeSha256Fingerprint(body.confirmedTlsFingerprintSha256);
+      const probedPin = normalizeSha256Fingerprint(tlsCertificate?.fingerprintSha256);
+      if (!confirmedPin || !probedPin || confirmedPin !== probedPin) {
+        return NextResponse.json({
+          success: Boolean(tlsCertificate),
+          id: targetUpstream.id,
+          endpoint: targetUpstream.endpoint,
+          models: [],
+          details: [],
+          count: 0,
+          probeOnly: true,
+          ...(tlsCertificate ? { tlsCertificate } : {}),
+          ...(tlsProbeError ? { tlsProbeError } : {}),
+          message:
+            'TLS certificate probed. Verify the fingerprint against the value shown on the GPU node, then confirm it to pin and detect models. No credential was sent.',
+        });
+      }
+      targetUpstream = {
+        ...targetUpstream,
+        eluvixPeer: {
+          ...(targetUpstream.eluvixPeer || {}),
+          tlsFingerprintSha256: tlsCertificate!.fingerprintSha256,
+        },
+      };
     }
 
     const discovery = await detectUpstreamModelDetails(targetUpstream, 5000);
@@ -234,10 +353,11 @@ export async function POST(req: Request) {
       ...(tlsProbeError ? { tlsProbeError } : {}),
       message: discovery.models.length > 0
         ? `Successfully detected ${discovery.models.length} model(s).`
-        : `No models detected at ${targetUpstream.endpoint}. Make sure the server is running.`
+        : 'No models detected. Make sure the server is running and the endpoint/TLS settings are correct.'
     });
   } catch (error) {
-    const err = error as Error;
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    // Audit L5: do not echo raw errors (they embed endpoints/credentials).
+    console.error('[detect-models] failed:', (error as Error)?.name || 'Error');
+    return NextResponse.json({ success: false, error: 'Model detection failed' }, { status: 500 });
   }
 }

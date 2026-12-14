@@ -43,7 +43,10 @@ import {
 } from '@eluvix/router-core/audio';
 import type { SpeculativeCascadeConfig } from '@eluvix/router-core/cascade';
 import { generateLlamaCppLaunchScript, type LlamaCppConfig } from '@eluvix/router-core/llamacpp';
-import { normalizeZtAgentConfig } from '@eluvix/router-core/ztagent-types';
+import {
+  normalizeZtAgentConfig,
+  redactZtAgentConfigForApi,
+} from '@eluvix/router-core/ztagent-types';
 import type { EluvixPeerConfig } from '@eluvix/router-core/eluvix-peer';
 import {
   generateVllmRecipeComposeOverrideYaml,
@@ -600,15 +603,34 @@ function generateEluvixConfig(
         : undefined;
     const eluvixPeerCfg: EluvixPeerConfig | undefined =
       type === 'eluvix'
-        ? {
-            authMode: 'api-key',
-            allowSelfSignedLan: true,
-            sovereignLocal: true,
-            excludeVirtualAliases: true,
-            ...((node.data as any)?.eluvixPeer && typeof (node.data as any).eluvixPeer === 'object'
-              ? (node.data as any).eluvixPeer
-              : {}),
-          }
+        ? (() => {
+            const raw =
+              (node.data as any)?.eluvixPeer && typeof (node.data as any).eluvixPeer === 'object'
+                ? (node.data as any).eluvixPeer
+                : {};
+            // Audit C1: default allowSelfSignedLan false (was true); the
+            // removed 'admin-password' mode coerces to 'api-key'; unknown
+            // fields are dropped rather than carried into config.
+            const cfg: EluvixPeerConfig = {
+              authMode: raw.authMode === 'desktop-token' ? 'desktop-token' : 'api-key',
+              allowSelfSignedLan: raw.allowSelfSignedLan === true,
+              sovereignLocal: raw.sovereignLocal !== false,
+              excludeVirtualAliases: raw.excludeVirtualAliases !== false,
+            };
+            if (typeof raw.tlsFingerprintSha256 === 'string' && raw.tlsFingerprintSha256.trim()) {
+              cfg.tlsFingerprintSha256 = raw.tlsFingerprintSha256.trim();
+            }
+            if (typeof raw.caCertPem === 'string' && raw.caCertPem.trim()) {
+              cfg.caCertPem = raw.caCertPem;
+            }
+            if (typeof raw.remoteInstanceLabel === 'string') {
+              cfg.remoteInstanceLabel = raw.remoteInstanceLabel.slice(0, 128);
+            }
+            if (raw.forwardModalities && typeof raw.forwardModalities === 'object') {
+              cfg.forwardModalities = raw.forwardModalities;
+            }
+            return cfg;
+          })()
         : undefined;
     const selected = node.data?.selectedModel && node.data.selectedModel !== '*'
       ? [String(node.data.selectedModel)]
@@ -1774,10 +1796,18 @@ function generateEluvixConfig(
     },
     ...(ztAgentNodes.length > 0
       ? {
-          ztAgent: normalizeZtAgentConfig({
-            ...(ztAgentNodes[0].data || {}),
-            enabled: (ztAgentNodes[0].data as any)?.enabled !== false,
-          }),
+          // Explicit enable only (audit M10): the mere presence of a
+          // ZTAgent node in a layout must not silently arm the gate —
+          // the node's `enabled` toggle must be on. Secrets are stripped
+          // from the compiled config (audit M10); saveConfig restores
+          // stored sidecar/OPA/webhook secrets on apply, and exported
+          // layouts never carry them.
+          ztAgent: redactZtAgentConfigForApi(
+            normalizeZtAgentConfig({
+              ...(ztAgentNodes[0].data || {}),
+              enabled: (ztAgentNodes[0].data as any)?.enabled === true,
+            })
+          ),
         }
       : {})
   };

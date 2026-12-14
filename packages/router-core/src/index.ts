@@ -230,6 +230,8 @@ export interface CacheConfig {
   mode?: 'exact' | 'semantic';
   similarityThreshold?: number;
   scopeIsolation?: 'user' | 'session' | 'global';
+  /** Explicit opt-in required before 'global' sharing crosses users (H17). */
+  allowGlobalSharing?: boolean;
   ttlSeconds?: number;
   bypassOnTools?: boolean;
 }
@@ -332,6 +334,7 @@ export * from './webhooks.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
+  evaluateZtAgentOutboundToolCalls,
   type ZtAgentConfig,
   type ZtAgentEvaluationResult,
 } from './ztagent.js';
@@ -443,10 +446,12 @@ import {
   type EluvixPeerConfig,
   buildEluvixPeerAuthHeaders,
   checkEluvixPeerChainLoop,
+  eluvixPeerEndpointProblem,
   normalizeEluvixPeerEndpoint,
 } from './eluvix-peer.js';
+import { getAppPaths } from './paths.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
-import { fetchWithSafeRedirects, readCappedText } from './fetch-policy.js';
+import { fetchWithSafeRedirects, readCappedJson, readCappedText } from './fetch-policy.js';
 import {
   recordUpstreamEttcSample,
   estimateUpstreamEttcMs,
@@ -952,9 +957,11 @@ export class Eluvix {
   private instanceId: string;
   private roundRobinIndex: number = 0;
   private responseCache: Map<string, { response: any; timestamp: number; lastUserQuery?: string }> = new Map();
-  private requestCounts: Map<string, { count: number; resetTime: number }> = new Map();
+  private requestCounts: Map<string, number[]> = new Map();
   private contextProvider: ContextProvider | null = null;
   private kvPrefixAffinityMap: Map<string, { upstreamId: string; timestamp: number }> = new Map();
+  // Audit M5: per-peer in-flight cap (connection/TTFT phase).
+  private peerInFlight: Map<string, number> = new Map();
   private prefixRadix = new PrefixRadixTree();
   private otelExporter: OtlpTraceExporter;
 
@@ -976,6 +983,36 @@ export class Eluvix {
       if (oldest !== undefined) this.kvPrefixAffinityMap.delete(oldest);
     }
     this.kvPrefixAffinityMap.set(prefixHash, { upstreamId, timestamp: Date.now() });
+  }
+
+  /**
+   * M13: shared sliding-window gateway RPM (in-process; multi-instance
+   * deployments multiply the limit — documented residual). Keyed by
+   * proven user identity and consulted by chat + all modalities.
+   * Returns a 429 Response when exceeded, else null.
+   */
+  private checkGatewayRpm(userId: string): Response | null {
+    const rateLimit = this.config.modelGateway?.rateLimits?.maxRpm;
+    if (!rateLimit || !(rateLimit > 0) || !Number.isFinite(rateLimit)) return null;
+    const now = Date.now();
+    const windowStart = now - 60_000;
+    for (const [key, stamps] of this.requestCounts) {
+      const active = stamps.filter((ts) => ts > windowStart);
+      if (active.length === 0) this.requestCounts.delete(key);
+      else this.requestCounts.set(key, active);
+    }
+    const userKey = userId || 'default';
+    const active = this.requestCounts.get(userKey) || [];
+    if (active.length >= rateLimit) {
+      const retryAfter = Math.max(1, Math.ceil((active[0] + 60_000 - now) / 1000));
+      return new Response(
+        JSON.stringify({ error: { message: `Rate limit of ${rateLimit} RPM exceeded on Model Gateway.`, type: 'rate_limit_exceeded', code: 'rpm_limit_reached' } }),
+        { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': String(retryAfter) } }
+      );
+    }
+    active.push(now);
+    this.requestCounts.set(userKey, active);
+    return null;
   }
 
   /**
@@ -1007,7 +1044,8 @@ export class Eluvix {
       'x-eluvix-hops': String(hops + 1),
     };
     if (sidecarUpstream.apiKey) {
-      reqHeaders['Authorization'] = `Bearer ${sidecarUpstream.apiKey}`;
+      const resolved = await resolveUpstreamSecret(sidecarUpstream.apiKey, { fetchImpl: this.deps?.fetch });
+      if (resolved) reqHeaders['Authorization'] = `Bearer ${resolved}`;
     }
 
     const timeoutMs = Math.max(100, Math.min(30_000, Number(ncConfig.timeoutMs) || 1200));
@@ -1028,18 +1066,15 @@ export class Eluvix {
       };
       const res = this.deps?.fetch
         ? await this.deps.fetch(url, init)
-        : await fetchWithPinnedDnsAndRedirects(
-            url,
-            { ...init, allowLoopbackAndLan: true },
-            timeoutMs
-          );
-      clearTimeout(timer);
+        : await fetchWithPinnedDnsAndRedirects(url, { ...init, allowLoopbackAndLan: true });
       if (!res.ok) {
+        clearTimeout(timer);
         return ncConfig.failClosed
           ? { safe: false, status: 'unsafe', categories: [`http_${res.status}`], headerValue: 'error-closed' }
           : { safe: true, status: 'safe', categories: [], headerValue: 'error-open' };
       }
-      const data = (await res.json()) as any;
+      const data = (await readCappedJson(res, 1024 * 1024)) as any;
+      clearTimeout(timer);
       const content = String(data?.choices?.[0]?.message?.content ?? '');
       const verdict = parseNeuralGuardVerdict(content, {
         blockControversial: ncConfig.blockControversial,
@@ -1091,10 +1126,29 @@ export class Eluvix {
     liveRouterInstances.add(new WeakRef(this));
     this.deps = deps;
     const rawInstanceId = (config.instanceId || process.env.ELUVIX_INSTANCE_ID || '').trim();
+    // Audit M2: persist the instance id so peer-chain cycle detection is
+    // stable across restarts (was random per process).
+    let persistedInstanceId = '';
+    if (!rawInstanceId) {
+      try {
+        const { dataDir } = getAppPaths('eluvix');
+        const idFile = path.join(dataDir, 'instance-id');
+        if (fs.existsSync(idFile)) {
+          persistedInstanceId = fs.readFileSync(idFile, 'utf8').trim();
+        }
+        if (!/^[A-Za-z0-9._:-]{1,96}$/.test(persistedInstanceId)) {
+          persistedInstanceId = `elx-${crypto.randomUUID().slice(0, 12)}`;
+          fs.mkdirSync(dataDir, { recursive: true });
+          fs.writeFileSync(idFile, persistedInstanceId, { mode: 0o600 });
+        }
+      } catch {
+        persistedInstanceId = '';
+      }
+    }
     this.instanceId =
       rawInstanceId && /^[A-Za-z0-9._:-]{1,96}$/.test(rawInstanceId)
         ? rawInstanceId
-        : `elx-${crypto.randomUUID().slice(0, 12)}`;
+        : persistedInstanceId || `elx-${crypto.randomUUID().slice(0, 12)}`;
     this.config = {
       ...config,
       upstreams: [...(config.upstreams || [])].sort((a, b) => b.priority - a.priority)
@@ -1266,6 +1320,69 @@ export class Eluvix {
     return true;
   }
 
+  /**
+   * Shared ZTAgent gate for every inference modality (audit H10):
+   * chat, images, embeddings, audio and rerank all pass through here so
+   * containment and signature/OPA policy cannot be bypassed by switching
+   * modality. Returns a generic 403 Response when denied — no reason,
+   * event id, or decision headers are disclosed to the caller (audits
+   * M9/L7: those were a policy oracle). Returns null when allowed (or
+   * when the gate is disabled). Gate errors fail closed in
+   * inline/enforced mode (audit L6).
+   */
+  private async ztAgentGateOrDeny(params: {
+    subject: string;
+    role: string;
+    model?: string;
+    messages?: any[];
+    tools?: any[];
+    text?: string;
+    action: string;
+    route: string;
+    hops?: number;
+  }): Promise<{ denial: Response | null; result: ZtAgentEvaluationResult | null }> {
+    if (!this.config.ztAgent?.enabled) return { denial: null, result: null };
+    let result: ZtAgentEvaluationResult;
+    try {
+      result = await evaluateZtAgentGate({
+        config: this.config.ztAgent,
+        subject: params.subject,
+        role: params.role,
+        model: params.model,
+        messages: params.messages,
+        tools: params.tools,
+        text: params.text,
+        action: params.action,
+        route: params.route,
+        hops: params.hops ?? 0,
+      });
+    } catch {
+      const mode = this.config.ztAgent.mode || 'enforced';
+      if (mode === 'observe') return { denial: null, result: null };
+      result = {
+        allowed: false,
+        mode,
+        decision: 'block',
+        contained: false,
+        matchedRules: [],
+      };
+    }
+    if (result.allowed) return { denial: null, result };
+    return {
+      denial: new Response(
+        JSON.stringify({
+          error: {
+            message: 'Request denied by security policy.',
+            type: 'ztagent_security_denied',
+            code: result.contained ? 'identity_contained' : 'ztagent_policy_denied',
+          },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      ),
+      result,
+    };
+  }
+
   public async routeChatCompletion(
     request: ChatRequest,
     options?: {
@@ -1323,7 +1440,12 @@ export class Eluvix {
       userId: options?.scope?.userId || 'default',
       sessionId:
         options?.scope?.sessionId ||
-        (typeof request.metadata?.sessionId === 'string' ? request.metadata.sessionId : undefined),
+        // S7: a client-supplied metadata sessionId must not select a
+        // shared harness/cache session for unscoped ('default') callers.
+        (options?.scope?.userId && options.scope.userId !== 'default' &&
+        typeof request.metadata?.sessionId === 'string'
+          ? request.metadata.sessionId
+          : undefined),
       agentId:
         options?.paperclip?.agentId ||
         options?.scope?.agentId ||
@@ -1339,6 +1461,12 @@ export class Eluvix {
     const memoryScope: RequestScope = sanitizedPcCompany
       ? { ...scope, userId: `${scope.userId}::pc:${sanitizedPcCompany}` }
       : scope;
+    // Audit H5: federated inbound traffic arrives under a single peer
+    // credential, so every remote user collapses to that key's identity
+    // (often 'default'). Until signed per-request user assertions exist,
+    // peer traffic must not recall or write back shared memory, and must
+    // not replay semantic-cache entries from local users.
+    const isFederatedInbound = hops > 0 || Boolean(options?.peerChain?.trim());
 
     let effectiveRequest: ResolvedChatRequest = {
       ...request,
@@ -1366,39 +1494,30 @@ export class Eluvix {
     }
 
     // 0. ZTAgent Zero-Trust Pre-Execution Gate (Containment Blocklist + Signatures + OPA)
-    let ztAgentResult: ZtAgentEvaluationResult | null = null;
-    if (this.config.ztAgent?.enabled) {
-      ztAgentResult = await evaluateZtAgentGate({
-        config: this.config.ztAgent,
-        subject: scope.userId,
-        role: scope.agentId ? 'agent' : 'operator',
-        model: effectiveRequest.model,
-        messages: effectiveRequest.messages,
-        tools: (effectiveRequest as any).tools,
-        hops,
-      });
-      if (!ztAgentResult.allowed) {
-        return new Response(
-          JSON.stringify({
-            error: {
-              message: `Request denied by ZTAgent Zero-Trust Gate (${ztAgentResult.decision}): ${ztAgentResult.reason || 'policy violation'}`,
-              type: 'ztagent_security_denied',
-              code: ztAgentResult.contained ? 'identity_contained' : 'ztagent_policy_denied',
-              ...(ztAgentResult.eventId ? { param: ztAgentResult.eventId } : {}),
-            },
-          }),
-          {
-            status: 403,
-            headers: {
-              'Content-Type': 'application/json',
-              'x-eluvix-ztagent-mode': ztAgentResult.mode,
-              'x-eluvix-ztagent-decision': ztAgentResult.decision,
-              'x-eluvix-ztagent-contained': String(ztAgentResult.contained),
-            },
-          }
-        );
-      }
-    }
+    // Subject/role are credential-derived only (audit H12): the subject
+    // is the credential id or proved user id (verified Paperclip agent
+    // ids get their own containment bucket instead of the shared
+    // 'default'), and the role is the credential role or 'agent' for a
+    // verified Paperclip caller — client-supplied metadata.agentId must
+    // never fabricate an 'operator'/'agent' role.
+    const ztSubject =
+      options?.scope?.credentialId ||
+      (options?.paperclip?.agentId
+        ? `agent:${options.paperclip.agentId}`
+        : scope.userId);
+    const ztRole =
+      options?.scope?.role || (options?.paperclip?.agentId ? 'agent' : 'client');
+    const ztGate = await this.ztAgentGateOrDeny({
+      subject: ztSubject,
+      role: ztRole,
+      model: effectiveRequest.model,
+      messages: effectiveRequest.messages,
+      tools: (effectiveRequest as any).tools,
+      action: 'chat.completions',
+      route: '/v1/chat/completions',
+      hops,
+    });
+    if (ztGate.denial) return ztGate.denial;
 
     // 0a. Privacy Guard Check (PII Detection & Anonymization)
     if (this.config.privacyGuard?.enabled && request.messages) {
@@ -1622,6 +1741,7 @@ export class Eluvix {
 
     if (
       !options?.skipMemory &&
+      !isFederatedInbound &&
       this.contextProvider &&
       this.config.memory?.enabled &&
       lastUserQuery.trim().length > 0 &&
@@ -1795,40 +1915,9 @@ export class Eluvix {
       }
     }
 
-    // 0c. Rate Limiting Check
-    const rateLimit = this.config.modelGateway?.rateLimits?.maxRpm;
-    if (rateLimit && rateLimit > 0) {
-      const now = Date.now();
-      // Prune expired minute windows: one entry is added per minute and,
-      // without this, the map grows for the life of the process.
-      for (const [key, entry] of this.requestCounts) {
-        if (entry.resetTime <= now) {
-          this.requestCounts.delete(key);
-        }
-      }
-      const userKey = scope?.userId || 'global';
-      const windowKey = `${userKey}:${Math.floor(now / 60000)}`;
-      const current = this.requestCounts.get(windowKey) || { count: 0, resetTime: (Math.floor(now / 60000) + 1) * 60000 };
-      if (current.count >= rateLimit) {
-        return new Response(
-          JSON.stringify({
-            error: {
-              message: `Rate limit of ${rateLimit} RPM exceeded on Model Gateway.`,
-              type: 'rate_limit_exceeded',
-              code: 'rpm_limit_reached'
-            }
-          }),
-          {
-            status: 429,
-            headers: {
-              'Content-Type': 'application/json',
-              'Retry-After': '60'
-            }
-          }
-        );
-      }
-      this.requestCounts.set(windowKey, { count: current.count + 1, resetTime: current.resetTime });
-    }
+    // 0c. Rate Limiting Check (M13 sliding window, shared with modalities)
+    const rpmResponse = this.checkGatewayRpm(scope?.userId || 'default');
+    if (rpmResponse) return rpmResponse;
 
     // The response cache is consulted only after the routing context is
     // known (step 0e2, after upstream selection): its key must capture
@@ -1840,7 +1929,7 @@ export class Eluvix {
       ? this.config.cache
       : this.config.modelGateway?.caching;
     let cacheKey = '';
-    const explicitCacheBypass = options?.bypassCache === true;
+    const explicitCacheBypass = options?.bypassCache === true || isFederatedInbound;
 
     // 0e. System Prompt Prepend & Versioned Prompt Registry Resolution
     let resolvedPromptHeader: string | null = null;
@@ -2218,11 +2307,18 @@ export class Eluvix {
       const isolation = (cacheConfig as CacheConfig).scopeIsolation || 'user';
       const scopePrefix =
         isolation === 'session'
-          ? `${encodeURIComponent(scope.userId)}:${scope.sessionId || 'default'}`
-          : isolation === 'global' && !memoryTainted && !knowledgeTainted
+          ? `${encodeURIComponent(scope.userId)}:${scope.sessionId || 'default'}:${memoryDigest || 'nomem'}:${knowledgeDigest || 'noknow'}`
+          : isolation === 'global' && (cacheConfig as CacheConfig).allowGlobalSharing === true && !memoryTainted && !knowledgeTainted
           ? 'global'
           : `${encodeURIComponent(scope.userId)}:${memoryDigest || 'nomem'}:${knowledgeDigest || 'noknow'}`;
-      cacheKey = `v2:${scopePrefix}:${routingDigest}:${effectiveRequest.model || 'default'}:${variantKey}:${JSON.stringify(effectiveRequest.messages)}`;
+      // H17: semantic replay requires identical non-final context
+      // (system/history/tool messages); only the last user turn may differ.
+      const msgsForDigest = [...effectiveRequest.messages];
+      for (let i = msgsForDigest.length - 1; i >= 0; i--) {
+        if (msgsForDigest[i].role === 'user') { msgsForDigest[i] = { role: 'user', content: '' } as any; break; }
+      }
+      const contextDigest = crypto.createHash('sha256').update(stableStringify(msgsForDigest)).digest('hex').slice(0, 16);
+      cacheKey = `v2:${scopePrefix}:${routingDigest}:${effectiveRequest.model || 'default'}:${variantKey}:${contextDigest}:${JSON.stringify(effectiveRequest.messages)}`;
       let cached = this.responseCache.get(cacheKey) as
         | { response: any; timestamp: number }
         | undefined;
@@ -2240,10 +2336,11 @@ export class Eluvix {
         !cached &&
         lastUserQuery.trim().length > 0
       ) {
-        const threshold = (cacheConfig as CacheConfig).similarityThreshold ?? 0.9;
+        const rawThreshold = (cacheConfig as CacheConfig).similarityThreshold ?? 0.9;
+        const threshold = Number.isFinite(rawThreshold) ? Math.max(0.8, Math.min(1, rawThreshold)) : 0.9;
         const queryTokens = new Set(lastUserQuery.toLowerCase().split(/\W+/).filter(Boolean));
         if (queryTokens.size > 0) {
-          const scanPrefix = `v2:${scopePrefix}:${routingDigest}:${effectiveRequest.model || 'default'}:${variantKey}:`;
+          const scanPrefix = `v2:${scopePrefix}:${routingDigest}:${effectiveRequest.model || 'default'}:${variantKey}:${contextDigest}:`;
           for (const [k, entry] of this.responseCache.entries()) {
             if (!k.startsWith(scanPrefix)) continue;
             if (Date.now() - entry.timestamp >= ttlMs) {
@@ -2313,6 +2410,7 @@ export class Eluvix {
       Boolean(this.config.memory?.enabled) &&
       this.config.memory?.writeBack !== false &&
       !options?.skipMemory &&
+      !isFederatedInbound &&
       !options?.skipMemoryWriteBack &&
       lastUserQuery.trim().length > 0;
 
@@ -2328,7 +2426,7 @@ export class Eluvix {
       if (consensusCandidates.length >= 2) {
         if (switchyardConfig.maxCostPerRequest != null) {
           const estimatedCost = consensusCandidates.reduce((acc, u) => {
-            return acc + (u.costPer1kTokens != null ? (complexity.tokenEstimate / 1000) * u.costPer1kTokens : 0);
+            return acc + (complexity.tokenEstimate / 1000) * getEffectiveCostPer1kTokens(u);
           }, 0);
           if (estimatedCost > switchyardConfig.maxCostPerRequest) {
             console.warn(`[ConsensusGroup] Estimated consensus fan-out cost ($${estimatedCost.toFixed(4)}) exceeds ceiling ($${switchyardConfig.maxCostPerRequest}). Skipping consensus.`);
@@ -2403,7 +2501,7 @@ export class Eluvix {
 
           if (!effectiveRequest.stream) {
             try {
-              const rawData = await consensusRes.clone().text();
+              const rawData = await readCappedText(consensusRes.clone());
               const parsed = JSON.parse(rawData);
               if (parsed.usage?.completion_tokens != null) {
                 completionTokens = parsed.usage.completion_tokens;
@@ -2673,7 +2771,7 @@ export class Eluvix {
             );
             const draftDurationMs = Date.now() - draftStart;
             if (draftRes.ok) {
-              const rawDraftBody = await draftRes.text();
+              const rawDraftBody = await readCappedText(draftRes);
               let parsedDraft: any = null;
               try {
                 parsedDraft = JSON.parse(rawDraftBody);
@@ -2836,7 +2934,7 @@ export class Eluvix {
               }
             } else {
               try {
-                await draftRes.text();
+                await readCappedText(draftRes);
               } catch {}
               globalCircuitBreaker.recordFailure(draftUpstream.id, activeChain?.failureThreshold ?? 3);
               recordBanditArmOutcome({
@@ -2952,7 +3050,7 @@ export class Eluvix {
         )
           .then(async (studentRes) => {
             if (!studentRes.ok) return;
-            const studentRaw = await studentRes.text();
+            const studentRaw = await readCappedText(studentRes);
             const studentJson = JSON.parse(studentRaw);
             const studentText =
               typeof studentJson?.choices?.[0]?.message?.content === 'string'
@@ -2979,17 +3077,27 @@ export class Eluvix {
       });
     };
 
+    // Audit M4: after an auth/balance failure (401/402/403) on a local/
+    // sovereign upstream, the prompt must not fail over to a non-local
+    // upstream — failover stays within the same egress/trust class.
+    let firstAttemptWasLocal: boolean | null = null;
+    let authOrBalanceFailure = false;
     // Attempt the highest priority upstream first with retry and budget guardrails
     for (const upstream of targetUpstreams) {
+      if (authOrBalanceFailure && firstAttemptWasLocal && !isLocalUpstream(upstream)) {
+        console.warn(`[Switchyard] Skipping non-local upstream ${upstream.name} after auth/balance failure on a local upstream (egress trust class).`);
+        continue;
+      }
+      if (firstAttemptWasLocal === null) firstAttemptWasLocal = isLocalUpstream(upstream);
       if (attemptsMade > 0 && Date.now() - routeStartTime >= failoverBudgetMs) {
         console.warn(`[Switchyard] Failover budget of ${failoverBudgetMs}ms exhausted after ${attemptsMade} attempt(s); not trying ${upstream.name} or any later candidate.`);
         budgetExhausted = true;
         break;
       }
       // Check max cost ceiling if configured
-      if (switchyardConfig.maxCostPerRequest != null && upstream.costPer1kTokens != null) {
-        const estimatedCost = (complexity.tokenEstimate / 1000) * upstream.costPer1kTokens;
-        if (estimatedCost > switchyardConfig.maxCostPerRequest && targetUpstreams.length > 1) {
+      if (switchyardConfig.maxCostPerRequest != null && Number.isFinite(switchyardConfig.maxCostPerRequest)) {
+        const estimatedCost = (complexity.tokenEstimate / 1000) * getEffectiveCostPer1kTokens(upstream);
+        if (estimatedCost > switchyardConfig.maxCostPerRequest) {
           console.warn(`[Switchyard] Upstream ${upstream.name} estimated cost ($${estimatedCost.toFixed(4)}) exceeds ceiling ($${switchyardConfig.maxCostPerRequest}). Skipping to cheaper candidate.`);
           continue;
         }
@@ -3073,7 +3181,7 @@ export class Eluvix {
 
             if (!effectiveRequest.stream && response.headers.get('content-type')?.includes('application/json')) {
               try {
-                let rawData = await response.text();
+                let rawData = await readCappedText(response);
                 let parsed = JSON.parse(rawData);
                 if (parsed.usage?.completion_tokens != null) {
                   completionTokens = parsed.usage.completion_tokens;
@@ -3242,6 +3350,46 @@ export class Eluvix {
                     }
                   } else if (!neuralGuardHeader) {
                     neuralGuardHeader = ncOut.headerValue;
+                  }
+                }
+
+                // Outbound tool-call scan (audit H10): a model-emitted
+                // destructive tool call must not reach the caller's
+                // executor unscanned. Non-streaming only — streamed
+                // tool calls cannot be un-sent (documented residual).
+                if (!schemaValidationFailed && this.config.ztAgent?.enabled) {
+                  const outboundToolCalls = (parsed.choices || []).flatMap(
+                    (choice: any) => choice?.message?.tool_calls || []
+                  );
+                  const outboundFunctionCall =
+                    parsed.choices?.[0]?.message?.function_call;
+                  if (outboundToolCalls.length > 0 || outboundFunctionCall) {
+                    const outbound = await evaluateZtAgentOutboundToolCalls({
+                      config: this.config.ztAgent,
+                      subject: ztSubject,
+                      role: ztRole,
+                      model: effectiveRequest.model,
+                      toolCalls: outboundToolCalls,
+                      functionCall: outboundFunctionCall,
+                      hops,
+                    });
+                    if (!outbound.allowed) {
+                      return new Response(
+                        JSON.stringify({
+                          error: {
+                            message: 'Response denied by security policy.',
+                            type: 'ztagent_security_denied',
+                            code: outbound.contained
+                              ? 'identity_contained'
+                              : 'ztagent_policy_denied',
+                          },
+                        }),
+                        {
+                          status: 403,
+                          headers: { 'Content-Type': 'application/json' },
+                        }
+                      );
+                    }
                   }
                 }
 
@@ -3543,11 +3691,13 @@ export class Eluvix {
             if (neuralGuardHeader) {
               newResponse.headers.set('x-eluvix-neural-guard', neuralGuardHeader);
             }
-            if (ztAgentResult) {
-              newResponse.headers.set('x-eluvix-ztagent-mode', ztAgentResult.mode);
-              newResponse.headers.set('x-eluvix-ztagent-decision', ztAgentResult.decision);
-              newResponse.headers.set('x-eluvix-ztagent-contained', String(ztAgentResult.contained));
-            }
+            // No x-eluvix-ztagent-* decision headers (audit M9): they
+            // disclosed gate mode/decision/containment to every caller,
+            // a policy oracle. Also strip any upstream-supplied copies
+            // so a peer cannot spoof them.
+            newResponse.headers.delete('x-eluvix-ztagent-mode');
+            newResponse.headers.delete('x-eluvix-ztagent-decision');
+            newResponse.headers.delete('x-eluvix-ztagent-contained');
             if (selection.ettcEstimateMs != null && (this.config.switchyard?.ettcRouting || selection.ettcHasTelemetry)) {
               newResponse.headers.set('x-eluvix-ettc-ms', String(selection.ettcEstimateMs));
             }
@@ -3919,13 +4069,14 @@ export class Eluvix {
             });
             console.warn(`Upstream ${upstream.name} failed with status ${response.status}${retryCount > 1 ? ` (attempt ${attempt}/${retryCount})` : ''}`);
             try {
-              await response.text();
+              await readCappedText(response);
             } catch {}
             if (response.status === 429 && activeChain?.retryOn429 !== false) {
               break; // Immediately advance to next upstream in fallback chain on 429
             }
             if (response.status === 402 || response.status === 401 || response.status === 403) {
-              break; // Immediately advance to next upstream on depleted balance (Billama 402) or auth failure
+              authOrBalanceFailure = true;
+              break; // Advance only within the same egress/trust class (M4)
             }
           }
         } catch (err) {
@@ -4531,7 +4682,11 @@ export class Eluvix {
       // used to trip maxDailySpendUsd for every user when one heavy user
       // spent through it (a cross-user DoS on paid upstreams). Unscoped
       // callers land in the shared 'default' partition, as elsewhere.
-      rolling24hSpendUsd = getRollingSpendUsd(24, options?.scope?.userId || 'default');
+      try {
+        rolling24hSpendUsd = getRollingSpendUsd(24, options?.scope?.userId || 'default');
+      } catch {
+        rolling24hSpendUsd = Number.POSITIVE_INFINITY;
+      }
       const capUsd = switchyardConfig.maxDailySpendUsd;
       if (rolling24hSpendUsd >= capUsd) {
         const action: BudgetExhaustedAction = switchyardConfig.budgetExhaustedAction || 'prefer-local';
@@ -4574,7 +4729,11 @@ export class Eluvix {
           budgetFallback = paidUpstreams.length > 0;
         } else {
           // 'prefer-local' (default): soft-failover to $0.00 local/CLI upstreams when available
-          if (zeroCostUpstreams.length > 0 && paidUpstreams.length > 0) {
+          if (zeroCostUpstreams.length === 0 && !Number.isFinite(rolling24hSpendUsd)) {
+            const err: any = new Error('Daily spend lookup failed and no $0.00 local upstream is available (failing closed).');
+            err.routeSteps = steps; err.budgetCapExceeded = true;
+            throw err;
+          } else if (zeroCostUpstreams.length > 0 && paidUpstreams.length > 0) {
             steps.push({
               stage: 'budget-guardrail',
               detail: `rolling 24h spend ($${rolling24hSpendUsd.toFixed(4)}) >= maxDailySpendUsd ($${capUsd.toFixed(2)}) with action=prefer-local: soft-failing over to $0.00 local/sovereign upstreams`,
@@ -5457,10 +5616,19 @@ export class Eluvix {
     };
 
     if (upstream.type === 'harness' || upstream.endpoint.startsWith('acp://')) {
+      // H19: HTTP harness endpoints get the same SSRF validation as chat
+      // upstreams before any prompt/credential is dispatched.
+      if (/^https?:\/\//i.test(upstream.endpoint.trim())) {
+        const harnessCheck = await validateUpstreamHttpEndpoint(upstream.endpoint, { allowLoopbackAndLan: true });
+        if (!harnessCheck.ok) {
+          throw new Error(`Refusing to forward to harness upstream "${upstream.name}": ${harnessCheck.reason || 'blocked SSRF target'}`);
+        }
+      }
+      const { metadata: _harnessMetadata, ...harnessRequest } = effectiveRequest as any;
       // Transcript ingestion deps (phase d): only the Multica adapter
       // reads them. The memory switch here mirrors canRemember minus
       // the last-user-query condition — ingestion has no user query.
-      return forwardHarnessRequest(upstream, effectiveRequest, timeoutMs, clientSignal, scope, hops, {
+      return forwardHarnessRequest(upstream, harnessRequest, timeoutMs, clientSignal, scope, hops, {
         getUpstreams: () => this.config.upstreams,
         getContextProvider: () => this.contextProvider ?? undefined,
         canRemember: () =>
@@ -5495,6 +5663,16 @@ export class Eluvix {
     // in a single pass via fetchWithPinnedDnsAndRedirects (closing DNS-rebinding
     // TOCTOU and avoiding double DNS resolution while keeping loopback/LAN permitted).
     // Harness/antigravity/comfyui upstreams returned above.
+    // Audit H6: peer credential/prompts never over plain HTTP non-loopback.
+    if (upstream.type === 'eluvix') {
+      const peerProblem = eluvixPeerEndpointProblem(upstream.endpoint);
+      if (peerProblem) {
+        throw new Error(`Refusing to forward chat to peer "${upstream.name}": ${peerProblem}`);
+      }
+      if ((upstream.eluvixPeer?.authMode as string) === 'admin-password') {
+        throw new Error(`Refusing peer "${upstream.name}": authMode 'admin-password' was removed; use a scoped elx_ key`);
+      }
+    }
     const endpointLexicalCheck = validateUpstreamHttpEndpointLexical(upstream.endpoint, {
       allowLoopbackAndLan: true,
     });
@@ -5513,16 +5691,15 @@ export class Eluvix {
       const out = new Headers();
       for (const [name, value] of src.entries()) {
         const lower = name.toLowerCase();
+        // L8: drop upstream x-eluvix-* (spoofable router metadata) and
+        // stale content-length/encoding (body is re-serialized/transformed).
         if (
           lower === 'content-type' ||
-          lower === 'content-length' ||
-          lower === 'content-encoding' ||
           lower === 'cache-control' ||
           lower === 'etag' ||
           lower === 'last-modified' ||
           lower === 'retry-after' ||
-          lower === 'x-request-id' ||
-          lower.startsWith('x-eluvix-')
+          lower === 'x-request-id'
         ) {
           out.set(name, value);
         }
@@ -5535,24 +5712,21 @@ export class Eluvix {
     };
     
     if (upstream.apiKey) {
-      const resolvedApiKey =
-        (await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: this.deps?.fetch })) ||
-        upstream.apiKey;
-      if (upstream.type === 'eluvix') {
-        Object.assign(
-          headers,
-          buildEluvixPeerAuthHeaders(resolvedApiKey, upstream.eluvixPeer?.authMode)
-        );
-      } else {
-        headers['Authorization'] = `Bearer ${resolvedApiKey}`;
-        if (upstream.type === 'anthropic' || upstream.endpoint.includes('anthropic.com')) {
-          headers['x-api-key'] = resolvedApiKey;
-          headers['anthropic-version'] = '2023-06-01';
+      const resolvedApiKey = await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: this.deps?.fetch });
+      if (resolvedApiKey) {
+        if (upstream.type === 'eluvix') {
+          Object.assign(headers, buildEluvixPeerAuthHeaders(resolvedApiKey, upstream.eluvixPeer?.authMode));
+        } else {
+          headers['Authorization'] = `Bearer ${resolvedApiKey}`;
+          if (upstream.type === 'anthropic' || upstream.endpoint.includes('anthropic.com')) {
+            headers['x-api-key'] = resolvedApiKey;
+            headers['anthropic-version'] = '2023-06-01';
+          }
         }
       }
     }
     if (upstream.type === 'eluvix') {
-      headers['x-eluvix-hops'] = String(Math.max(1, hops));
+      headers['x-eluvix-hops'] = String(hops + 1); // audit M2: increment
       headers['x-eluvix-peer-chain'] = nextPeerChain || this.instanceId;
     }
     if (
@@ -5582,10 +5756,16 @@ export class Eluvix {
       outboundRequest as unknown as Record<string, any>,
       upstream
     );
-    const normalizedPayload = normalizeReasoningControlsForUpstream(
+    const normalizedPayloadRaw = normalizeReasoningControlsForUpstream(
       structuredTranslation.payload,
       upstream.type
     );
+    const {
+      metadata: _outMetadata,
+      confidentialPolicy: _cp, quantizationPolicy: _qp, fabricPolicy: _fp,
+      crsPolicy: _crs, attentionPolicy: _ap,
+      ...normalizedPayload
+    } = normalizedPayloadRaw as Record<string, any>;
 
     // Clean trailing slashes and ensure OpenAI-compatible completion path
     const trimmed = upstream.endpoint.trim().replace(/\/+$/, '');
@@ -5624,6 +5804,19 @@ export class Eluvix {
 
     const releaseVramLease = await globalVramArbiter.acquireLease(upstream, this.config);
     let streamHoldsLease = false;
+    // Audit M5: cap concurrent in-flight requests per peer upstream.
+    let peerSlotHeld = false;
+    if (upstream.type === 'eluvix') {
+      const inFlight = this.peerInFlight.get(upstream.id) || 0;
+      if (inFlight >= 8) {
+        releaseVramLease();
+        const err = new Error(`Peer upstream "${upstream.name}" concurrency limit reached (8 in flight)`) as Error & { statusCode?: number };
+        err.statusCode = 429;
+        throw err;
+      }
+      this.peerInFlight.set(upstream.id, inFlight + 1);
+      peerSlotHeld = true;
+    }
 
     // Initial connection / TTFT timeout
     resetTimeout(timeoutMs, `Connection or first token timed out after ${timeoutMs}ms`);
@@ -5648,8 +5841,8 @@ export class Eluvix {
         : await fetchWithPinnedDnsAndRedirects(url, {
             ...fetchOptions,
             allowLoopbackAndLan: true,
-            ...(upstream.type === 'eluvix' && upstream.eluvixPeer
-              ? { tlsOptions: upstream.eluvixPeer }
+            ...(upstream.type === 'eluvix'
+              ? { tlsOptions: upstream.eluvixPeer || {} }
               : {}),
             signal: controller.signal,
           });
@@ -5750,6 +5943,11 @@ export class Eluvix {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       throw err;
     } finally {
+      if (peerSlotHeld) {
+        const cur = this.peerInFlight.get(upstream.id) || 1;
+        if (cur <= 1) this.peerInFlight.delete(upstream.id);
+        else this.peerInFlight.set(upstream.id, cur - 1);
+      }
       if (!streamHoldsLease) {
         releaseVramLease();
       }
@@ -6358,7 +6556,7 @@ export class Eluvix {
         signal
       );
       if (res.ok) {
-        const json = (await res.json()) as any;
+        const json = (await readCappedJson(res)) as any;
         const expanded = json?.choices?.[0]?.message?.content;
         if (typeof expanded === 'string' && expanded.trim().length > 0) {
           return expanded.trim();
@@ -6548,6 +6746,7 @@ export class Eluvix {
       hops?: number;
       peerChain?: string | null;
       userId?: string;
+      scope?: Partial<RequestScope>;
     }
   ): Promise<Response> {
     const hops = options?.hops ?? 0;
@@ -6577,6 +6776,18 @@ export class Eluvix {
       );
     }
 
+    const ztImageGate = await this.ztAgentGateOrDeny({
+      subject:
+        options?.scope?.credentialId || options?.scope?.userId || options?.userId || 'default',
+      role: options?.scope?.role || 'client',
+      model: request.model,
+      text: [request.prompt, request.negative_prompt].filter(Boolean).join('\n'),
+      action: 'images.generations',
+      route: '/v1/images/generations',
+      hops,
+    });
+    if (ztImageGate.denial) return ztImageGate.denial;
+
     if (!request.prompt || typeof request.prompt !== 'string' || !request.prompt.trim()) {
       return new Response(
         JSON.stringify({
@@ -6605,6 +6816,8 @@ export class Eluvix {
       );
     }
 
+    const rpmResponse = this.checkGatewayRpm(options?.userId || 'default');
+    if (rpmResponse) return rpmResponse;
     const startTime = Date.now();
 
     // Find matching ComfyUI or Remote Eluvix GPU Peer upstream
@@ -6638,20 +6851,24 @@ export class Eluvix {
       };
 
     if (chosen.type === 'eluvix') {
+      const peerProblem = eluvixPeerEndpointProblem(chosen.endpoint);
+      if (peerProblem) {
+        return new Response(JSON.stringify({ error: { message: peerProblem, type: 'invalid_peer_endpoint' } }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       const peerUrl = `${normalizeEluvixPeerEndpoint(chosen.endpoint).v1Base}/images/generations`;
       const peerHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        'x-eluvix-hops': String(Math.max(1, hops)),
+        'x-eluvix-hops': String(hops + 1), // audit M2: increment
         'x-eluvix-peer-chain': peerLoopCheck.nextHeader,
       };
       if (chosen.apiKey) {
-        const resolvedKey =
-          (await resolveUpstreamSecret(chosen.apiKey, { fetchImpl: this.deps?.fetch })) ||
-          chosen.apiKey;
-        Object.assign(
-          peerHeaders,
-          buildEluvixPeerAuthHeaders(resolvedKey, chosen.eluvixPeer?.authMode)
-        );
+        const resolvedKey = await resolveUpstreamSecret(chosen.apiKey, { fetchImpl: this.deps?.fetch });
+        if (resolvedKey) {
+          Object.assign(peerHeaders, buildEluvixPeerAuthHeaders(resolvedKey, chosen.eluvixPeer?.authMode));
+        }
       }
       const reqInit: RequestInit = {
         method: 'POST',
@@ -6665,10 +6882,10 @@ export class Eluvix {
           : await fetchWithPinnedDnsAndRedirects(peerUrl, {
               ...reqInit,
               allowLoopbackAndLan: true,
-              ...(chosen.eluvixPeer ? { tlsOptions: chosen.eluvixPeer } : {}),
+              tlsOptions: chosen.eluvixPeer || {},
             });
         const duration_ms = Date.now() - startTime;
-        const bodyText = await res.text();
+        const bodyText = await readCappedText(res, 50 * 1024 * 1024);
         if (res.ok) {
           globalCircuitBreaker.recordSuccess(chosen.id);
         } else {
@@ -6904,6 +7121,18 @@ export class Eluvix {
       peerChain?: string | null;
     }
   ): Promise<Response> {
+    const rpmResponse = this.checkGatewayRpm(options?.scope?.userId || 'default');
+    if (rpmResponse) return rpmResponse;
+    const ztGate = await this.ztAgentGateOrDeny({
+      subject: options?.scope?.credentialId || options?.scope?.userId || 'default',
+      role: options?.scope?.role || 'client',
+      model: request.model,
+      text: Array.isArray(request.input) ? request.input.join('\n') : request.input,
+      action: 'embeddings',
+      route: '/v1/embeddings',
+      hops: options?.hops ?? 0,
+    });
+    if (ztGate.denial) return ztGate.denial;
     return executeEmbeddingsForward(
       this.config,
       this.getUpstreams(),
@@ -6932,6 +7161,18 @@ export class Eluvix {
       peerChain?: string | null;
     }
   ): Promise<Response> {
+    const rpmResponse = this.checkGatewayRpm(options?.scope?.userId || 'default');
+    if (rpmResponse) return rpmResponse;
+    const ztGate = await this.ztAgentGateOrDeny({
+      subject: options?.scope?.credentialId || options?.scope?.userId || 'default',
+      role: options?.scope?.role || 'client',
+      model: request.model,
+      text: request.prompt || '',
+      action: 'audio.transcriptions',
+      route: '/v1/audio/transcriptions',
+      hops: options?.hops ?? 0,
+    });
+    if (ztGate.denial) return ztGate.denial;
     return executeAudioTranscriptionForward(
       this.config,
       this.getUpstreams(),
@@ -6957,6 +7198,18 @@ export class Eluvix {
       peerChain?: string | null;
     }
   ): Promise<Response> {
+    const rpmResponse = this.checkGatewayRpm(options?.scope?.userId || 'default');
+    if (rpmResponse) return rpmResponse;
+    const ztGate = await this.ztAgentGateOrDeny({
+      subject: options?.scope?.credentialId || options?.scope?.userId || 'default',
+      role: options?.scope?.role || 'client',
+      model: request.model,
+      text: request.input,
+      action: 'audio.speech',
+      route: '/v1/audio/speech',
+      hops: options?.hops ?? 0,
+    });
+    if (ztGate.denial) return ztGate.denial;
     return executeAudioSpeechForward(
       this.config,
       this.getUpstreams(),
@@ -6974,8 +7227,29 @@ export class Eluvix {
       userId?: string;
       hops?: number;
       peerChain?: string | null;
+      scope?: Partial<RequestScope>;
     }
   ): Promise<Response> {
+    const rpmResponse = this.checkGatewayRpm(options?.userId || 'default');
+    if (rpmResponse) return rpmResponse;
+    const ztGate = await this.ztAgentGateOrDeny({
+      subject:
+        options?.scope?.credentialId || options?.scope?.userId || options?.userId || 'default',
+      role: options?.scope?.role || 'client',
+      model: (request as any)?.model,
+      text: [
+        typeof (request as any)?.query === 'string' ? (request as any).query : '',
+        ...(Array.isArray((request as any)?.documents)
+          ? (request as any).documents.filter((d: unknown) => typeof d === 'string')
+          : []),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      action: 'rerank',
+      route: '/v1/rerank',
+      hops: options?.hops ?? 0,
+    });
+    if (ztGate.denial) return ztGate.denial;
     return executeRerankRequest(this.config, this.getUpstreams(), request, {
       fetchImpl: this.deps?.fetch,
       userId: options?.userId,

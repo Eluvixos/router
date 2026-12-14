@@ -15,11 +15,13 @@ import { applyPrivacyGuard, type PrivacyGuardConfig } from './guard.js';
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 import { resolveUpstreamSecret } from './secrets.js';
-import { logRequest } from './db.js';
-import { estimateUpstreamRequestCostUsd } from './cost.js';
+import { logRequest, getRollingSpendUsd } from './db.js';
+import { estimateUpstreamRequestCostUsd, getEffectiveCostPer1kTokens, isLocalUpstream } from './cost.js';
+import { readCappedJson } from './fetch-policy.js';
 import {
   buildEluvixPeerAuthHeaders,
   checkEluvixPeerChainLoop,
+  eluvixPeerEndpointProblem,
   normalizeEluvixPeerEndpoint,
 } from './eluvix-peer.js';
 import type { RouterConfig, UpstreamConfig } from './index.js';
@@ -227,7 +229,7 @@ export async function executeRerankRequest(
   );
 
   // Filter candidate HTTP upstreams that support rerank
-  const candidates = (upstreams || []).filter((u) => {
+  let candidates = (upstreams || []).filter((u) => {
     if (u.type === 'comfyui' || u.type === 'antigravity' || u.type === 'harness') return false;
     if (u.type === 'eluvix') {
       return u.eluvixPeer?.forwardModalities?.rerank !== false;
@@ -240,6 +242,26 @@ export async function executeRerankRequest(
       u.models?.some((m) => /rerank|bge-reranker|jina-reranker/i.test(m))
     );
   });
+
+  // H13: rerank obeys the same local-only egress + daily-spend rules as
+  // embeddings. Spend lookup failure fails closed (treated as cap hit).
+  if (config.egressPolicy === 'local-only') {
+    candidates = candidates.filter((u) => isLocalUpstream(u));
+  }
+  const maxDaily = config.switchyard?.maxDailySpendUsd;
+  if (typeof maxDaily === 'number' && Number.isFinite(maxDaily) && maxDaily > 0) {
+    let rolling = Number.POSITIVE_INFINITY;
+    try { rolling = getRollingSpendUsd(24, options?.userId || 'default'); } catch { rolling = Number.POSITIVE_INFINITY; }
+    if (rolling >= maxDaily) {
+      const action = config.switchyard?.budgetExhaustedAction || 'prefer-local';
+      const zeroCost = candidates.filter((u) => getEffectiveCostPer1kTokens(u) <= 0);
+      if (action === 'reject' || (action === 'strict-local' && zeroCost.length === 0)) {
+        return new Response(JSON.stringify({ error: { message: 'Daily cloud spend cap exceeded for rerank.', type: 'budget_exceeded', code: 'daily_spend_cap_exceeded' } }), { status: 429, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (zeroCost.length > 0) candidates = zeroCost;
+      else if (action === 'prefer-local') candidates = [];
+    }
+  }
 
   const secretFetch: typeof fetch =
     options?.fetchImpl ||
@@ -259,6 +281,7 @@ export async function executeRerankRequest(
             ? 'auto'
             : upstream.models?.find((m) => m !== '*' && m !== 'auto') || 'bge-reranker-v2-m3');
 
+    if (upstream.type === 'eluvix' && eluvixPeerEndpointProblem(upstream.endpoint)) continue;
     const trimmed = upstream.endpoint.trim().replace(/\/+$/, '');
     const url =
       upstream.type === 'eluvix'
@@ -268,19 +291,18 @@ export async function executeRerankRequest(
           : `${trimmed}/v1/rerank`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (upstream.apiKey) {
-      const resolvedKey =
-        (await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: secretFetch })) || upstream.apiKey;
-      if (upstream.type === 'eluvix') {
-        Object.assign(
-          headers,
-          buildEluvixPeerAuthHeaders(resolvedKey, upstream.eluvixPeer?.authMode)
-        );
-      } else {
-        headers['Authorization'] = `Bearer ${resolvedKey}`;
+      // H15: never fall back to the raw SecretRef literal.
+      const resolvedKey = await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: secretFetch });
+      if (resolvedKey) {
+        if (upstream.type === 'eluvix') {
+          Object.assign(headers, buildEluvixPeerAuthHeaders(resolvedKey, upstream.eluvixPeer?.authMode));
+        } else {
+          headers['Authorization'] = `Bearer ${resolvedKey}`;
+        }
       }
     }
     if (upstream.type === 'eluvix') {
-      headers['x-eluvix-hops'] = String(Math.max(1, hops));
+      headers['x-eluvix-hops'] = String(hops + 1) /* audit M2: hops must increment */;
       headers['x-eluvix-peer-chain'] = peerLoopCheck.nextHeader;
     }
 
@@ -303,13 +325,11 @@ export async function executeRerankRequest(
         : await fetchWithPinnedDnsAndRedirects(url, {
             ...reqInit,
             allowLoopbackAndLan: true,
-            ...(upstream.type === 'eluvix' && upstream.eluvixPeer
-              ? { tlsOptions: upstream.eluvixPeer }
-              : {}),
+            ...(upstream.type === 'eluvix' ? { tlsOptions: upstream.eluvixPeer || {} } : {}),
           });
 
       if (!res.ok) continue;
-      const json = (await res.json()) as Record<string, any>;
+      const json = (await readCappedJson(res)) as Record<string, any>;
       if (!Array.isArray(json.results)) continue;
 
       const formattedResults: RerankResultItem[] = json.results
@@ -326,7 +346,7 @@ export async function executeRerankRequest(
         .slice(0, topN);
 
       const duration_ms = Date.now() - startTime;
-      const totalTokens = Number(json?.usage?.total_tokens ?? estTokens);
+      const rawTok = Number(json?.usage?.total_tokens); const totalTokens = Number.isFinite(rawTok) && rawTok >= 0 ? Math.min(rawTok, estTokens * 4 + 1024) : estTokens;
       const costUsd = estimateUpstreamRequestCostUsd(upstream, totalTokens, 0);
 
       try {

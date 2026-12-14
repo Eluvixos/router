@@ -161,16 +161,29 @@ async function connectVerifiedTlsSocket(params: {
   }
 
   const caPem = tlsOptions?.caCertPem?.trim() || undefined;
+  if (caPem && (caPem.length > 16384 || !caPem.includes('BEGIN CERTIFICATE') || caPem.includes('PRIVATE KEY'))) {
+    throw new TlsPinMismatchError('Invalid caCertPem: expected a PEM certificate (max 16 KiB, no private key)');
+  }
   const resolvedIpIsPrivateLan = isPrivateLanOrTailscaleHost(connectHost);
+  // Audit C1: allowSelfSignedLan alone must never accept an arbitrary LAN
+  // certificate — a LAN MITM would receive the peer credential + prompts.
+  // Self-signed trust requires a fingerprint pin or an explicit CA.
+  if (tlsOptions?.allowSelfSignedLan && !expectedPinHex && !caPem) {
+    throw new TlsPinMismatchError(
+      'Refusing allowSelfSignedLan without a tlsFingerprintSha256 pin or caCertPem: ' +
+        'probe the peer certificate, verify its fingerprint out-of-band, and pin it before sending credentials.'
+    );
+  }
   if (tlsOptions?.allowSelfSignedLan && !resolvedIpIsPrivateLan && !expectedPinHex && !caPem) {
     throw new TlsPinMismatchError(
-      `Refusing allowSelfSignedLan for non-private IP "${connectHost}": self-signed LAN trust is restricted to private RFC1918 LAN, loopback, and Tailscale addresses.`
+      `Refusing allowSelfSignedLan for non-private IP "${connectHost}".`
     );
   }
 
-  const allowUnverifiedHandshakeForPinOrLan = Boolean(
-    expectedPinHex || (tlsOptions?.allowSelfSignedLan === true && resolvedIpIsPrivateLan)
-  );
+  // Unverified handshake only for pin-only mode (the pin check below is the
+  // identity proof). With a CA configured, Node verifies chain/expiry/SAN
+  // against it (audit M1: caCertPem was previously ignored in pin/LAN mode).
+  const allowUnverifiedHandshakeForPinOrLan = Boolean(expectedPinHex && !caPem);
 
   return new Promise<tls.TLSSocket>((resolve, reject) => {
     if (signal?.aborted) {
@@ -218,6 +231,37 @@ async function connectVerifiedTlsSocket(params: {
 
     const onSecureConnect = () => {
       if (settled) return;
+      // Audit M1: pin/LAN mode used rejectUnauthorized:false, so expired
+      // certificates passed. Enforce validity window always; enforce SAN
+      // hostname/IP when a CA is configured (Node also checks it then).
+      {
+        const cert = sock.getPeerCertificate(true);
+        if (!cert || !Buffer.isBuffer(cert.raw) || cert.raw.length === 0) {
+          finishReject(new TlsPinMismatchError('Peer did not present an X.509 certificate during TLS handshake'));
+          return;
+        }
+        try {
+          const x509 = new X509Certificate(cert.raw);
+          const now = Date.now();
+          const from = Date.parse(x509.validFrom);
+          const to = Date.parse(x509.validTo);
+          if (!Number.isFinite(from) || !Number.isFinite(to) || now < from || now > to) {
+            finishReject(new TlsPinMismatchError(`Peer TLS certificate is expired or not yet valid (valid ${x509.validFrom} to ${x509.validTo})`));
+            return;
+          }
+          if (caPem) {
+            const sanError = net.isIP(servername) !== 0 ? x509.checkIP(servername) : x509.checkHost(servername);
+            if (sanError) {
+              finishReject(new TlsPinMismatchError(`Peer TLS certificate SAN does not match ${servername}: ${sanError.message}`));
+              return;
+            }
+          }
+        } catch (err) {
+          if (err instanceof TlsPinMismatchError) throw err;
+          finishReject(new TlsPinMismatchError('Peer TLS certificate could not be parsed for validity checks'));
+          return;
+        }
+      }
       if (expectedPinHex) {
         const peerCert = sock.getPeerCertificate(true);
         const digests = computePeerCertFingerprints(peerCert);
@@ -388,6 +432,7 @@ async function sendPinnedSingleRequest(
     };
 
     const transport = isHttps ? https : http;
+    let settled = false;
     const req = transport.request(requestOptions, (res) => {
       const status = res.statusCode || 500;
       const respHeaders = new Headers();
@@ -405,7 +450,13 @@ async function sendPinnedSingleRequest(
           ? null
           : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
 
-      cleanupAbort();
+      // H16: keep the abort listener armed until the body is consumed,
+      // cancelled, or errors — removing it at headers left stream/body
+      // idle timeouts with no way to kill the socket.
+      res.on('end', cleanupAbort);
+      res.on('close', cleanupAbort);
+      res.on('error', cleanupAbort);
+      settled = true;
       resolve(
         new Response(webStream, {
           status,
@@ -419,7 +470,7 @@ async function sendPinnedSingleRequest(
       const reason = init.signal?.reason || new DOMException('The operation was aborted', 'AbortError');
       req.destroy(reason instanceof Error ? reason : new Error(String(reason)));
       cleanupAbort();
-      reject(reason);
+      if (!settled) reject(reason);
     };
 
     const cleanupAbort = () => {
@@ -434,7 +485,7 @@ async function sendPinnedSingleRequest(
 
     req.on('error', (err) => {
       cleanupAbort();
-      reject(err);
+      if (!settled) reject(err);
     });
 
     if (bodyBuf && bodyBuf.byteLength > 0) {
@@ -616,8 +667,14 @@ export async function fetchWithPinnedDnsAndRedirects(
       : input instanceof URL
         ? input.toString()
         : input.url;
-  const mustUseSocketPin = forceSocketPin || hasCustomTlsOptions(tlsOptions);
+  const mustUseSocketPin = forceSocketPin || hasCustomTlsOptions(tlsOptions) || tlsOptions !== undefined;
+  // Audit S1 (confirmed): mock detection disabled DNS/TLS pinning whenever
+  // globalThis.fetch was wrapped — including production instrumentation.
+  // Only honor it under a test runner.
+  const inTestRunner =
+    process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST) || Boolean(process.env.JEST_WORKER_ID);
   const isFetchMocked =
+    inTestRunner &&
     !mustUseSocketPin &&
     (Boolean((globalThis.fetch as any)?.mock) ||
       (INITIAL_GLOBAL_FETCH !== undefined && globalThis.fetch !== INITIAL_GLOBAL_FETCH));
@@ -673,8 +730,11 @@ export async function fetchWithPinnedDnsAndRedirects(
 
     const nextHeaders = new Headers(currentInit.headers);
     if (nextUrl.origin !== parsedCurrent.origin) {
+      // Audit L4: strip every credential header, incl. the desktop token.
       nextHeaders.delete('authorization');
       nextHeaders.delete('x-api-key');
+      nextHeaders.delete('x-eluvix-desktop-token');
+      nextHeaders.delete('cookie');
       throw new SsrfBlockedError(
         `Refused cross-origin redirect from ${parsedCurrent.origin} to ${nextUrl.origin}: ` +
           'configured-endpoint fetches never follow a redirect to a different origin'

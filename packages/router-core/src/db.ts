@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { getAppPaths } from './paths.js';
+import { isBlockedSsrfHost } from './ssrf-guard.js';
 import type { BanditArmStats } from './cascade.js';
 
 const require = createRequire(import.meta.url);
@@ -334,6 +335,7 @@ function initSchema(db: SqliteDb) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_ztagent_anomaly_subject_ts ON ztagent_anomaly_events(subject, timestamp_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_ztagent_anomaly_ts ON ztagent_anomaly_events(timestamp_ms);
   `);
 
   // Migration for databases created before chat_history carried a user
@@ -527,6 +529,19 @@ function restrictDbFileModes(dbPath: string): void {
 }
 
 export function logRequest(log: RequestLog) {
+  // H18: clamp negative/non-finite tokens and cost at the ledger boundary
+  // so upstream-reported values can never create negative spend.
+  const clampNonNeg = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+  log = {
+    ...log,
+    prompt_tokens: clampNonNeg(log.prompt_tokens),
+    completion_tokens: clampNonNeg(log.completion_tokens),
+    cache_read_tokens: clampNonNeg(log.cache_read_tokens),
+    cache_write_tokens: clampNonNeg(log.cache_write_tokens),
+    cost_usd: clampNonNeg(log.cost_usd),
+    duration_ms: clampNonNeg(log.duration_ms),
+  };
   try {
     const db = getDb();
     const stmt = db.prepare(`
@@ -739,15 +754,17 @@ export function getRollingSpendUsd(windowHours = 24, userId?: string): number {
           "SELECT COALESCE(SUM(cost_usd), 0) AS total FROM request_logs WHERE user_id = ? AND timestamp >= datetime('now', ?)"
         )
         .get(userId, modifier) as { total?: number } | undefined;
-      return Number(Number(row?.total || 0).toFixed(6));
+      return Math.max(0, Number(Number(row?.total || 0).toFixed(6)) || 0);
     }
     const row = db
       .prepare("SELECT COALESCE(SUM(cost_usd), 0) AS total FROM request_logs WHERE timestamp >= datetime('now', ?)")
       .get(modifier) as { total?: number } | undefined;
-    return Number(Number(row?.total || 0).toFixed(6));
+    return Math.max(0, Number(Number(row?.total || 0).toFixed(6)) || 0);
   } catch (err: any) {
+    // H18: fail closed — callers enforcing a spend cap must not read a
+    // DB failure as $0 spent. Budget call sites catch and treat as cap hit.
     console.error('Failed to query rolling spend from DB:', err.message);
-    return 0;
+    throw err;
   }
 }
 
@@ -1061,7 +1078,14 @@ export function validateProviderServerUrl(serverUrl: string): string | null {
   try {
     url = new URL(serverUrl);
   } catch {
-    return `provider server URL is not a valid URL: ${serverUrl}`;
+    return 'provider server URL is not a valid URL';
+  }
+  if (url.username || url.password) {
+    return 'provider server URL must not embed credentials';
+  }
+  // Audit M3: https to a metadata/link-local/NAT64 host is still SSRF.
+  if (isBlockedSsrfHost(url.hostname, { allowLoopbackAndLan: true })) {
+    return 'provider server URL host is blocked (cloud metadata / link-local / unspecified)';
   }
   if (url.protocol === 'https:') return null;
   if (url.protocol === 'http:') {
@@ -1070,9 +1094,9 @@ export function validateProviderServerUrl(serverUrl: string): string | null {
     if (host === 'localhost' || host === '::1' || host.startsWith('127.')) {
       return null;
     }
-    return `provider server URL must use https (plain http is allowed only for loopback): ${serverUrl}`;
+    return 'provider server URL must use https (plain http is allowed only for loopback)';
   }
-  return `provider server URL must use https (or loopback http): ${serverUrl}`;
+  return 'provider server URL must use https (or loopback http)';
 }
 
 export interface ProviderDbSettings {

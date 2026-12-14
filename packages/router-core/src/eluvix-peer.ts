@@ -6,7 +6,12 @@
  * Keep ZERO `node:*` imports in this file.
  */
 
-export type EluvixPeerAuthMode = 'api-key' | 'admin-password' | 'desktop-token';
+export type EluvixPeerAuthMode = 'api-key' | 'desktop-token';
+
+/** Legacy mode removed (audit C1): the peer's full admin password must never
+ * be used as a federation credential. Old configs carrying it are rejected
+ * at config validation / header-build time; use a scoped `elx_` key. */
+export const REMOVED_ELUVIX_PEER_AUTH_MODE = 'admin-password';
 
 export interface EluvixPeerModalities {
   chat?: boolean;
@@ -20,7 +25,6 @@ export interface EluvixPeerConfig {
   /**
    * Authentication header convention expected by the remote Eluvix instance:
    * - `'api-key'` (default): `Authorization: Bearer elx_...` (Next.js `:3588` or Desktop `:3001`)
-   * - `'admin-password'`: `Authorization: Bearer <ADMIN_PASSWORD>` (Next.js `:3588`)
    * - `'desktop-token'`: `x-eluvix-desktop-token: <token>` + `Authorization: Bearer <token>` (Desktop `:3001`)
    */
   authMode?: EluvixPeerAuthMode;
@@ -36,10 +40,10 @@ export interface EluvixPeerConfig {
    */
   caCertPem?: string;
   /**
-   * When `true`, trusts self-signed/mkcert certificates ONLY when the resolved
-   * target IP is verified private/loopback/RFC1918 LAN/Tailscale CGNAT (`100.64.0.0/10`
-   * excluding `100.100.100.200`) or IPv6 ULA (`fc00::/7` excluding `fd00:ec2::254`).
-   * Strictly ignored/refused for public internet IPs.
+   * When `true`, permits a self-signed/mkcert certificate ONLY in combination
+   * with a `tlsFingerprintSha256` pin or a `caCertPem` CA, and only when the
+   * resolved target IP is private LAN/loopback/Tailscale. On its own it never
+   * trusts an arbitrary LAN certificate (audit C1). Defaults to `false`.
    */
   allowSelfSignedLan?: boolean;
   /**
@@ -131,6 +135,11 @@ export function buildEluvixPeerAuthHeaders(
   secret?: string,
   authMode: EluvixPeerAuthMode = 'api-key'
 ): Record<string, string> {
+  if ((authMode as string) === REMOVED_ELUVIX_PEER_AUTH_MODE) {
+    throw new Error(
+      "eluvixPeer.authMode 'admin-password' was removed: use a scoped elx_ API key for peer federation"
+    );
+  }
   const headers: Record<string, string> = {};
   const token = (secret || '').trim();
   if (!token) return headers;
@@ -149,7 +158,8 @@ export function parseEluvixPeerChain(headerValue?: string | null): string[] {
   return headerValue
     .split(',')
     .map((part) => part.trim())
-    .filter((part) => part.length > 0 && /^[A-Za-z0-9._:-]{1,96}$/.test(part));
+    .filter((part) => part.length > 0 && /^[A-Za-z0-9._:-]{1,96}$/.test(part))
+    .slice(0, 32);
 }
 
 /**
@@ -249,6 +259,40 @@ export function isPrivateLanOrTailscaleHost(rawHost: string): boolean {
   }
 
   return false;
+}
+
+
+/** True for loopback host literals / localhost (plain HTTP is only OK here). */
+export function isLoopbackHost(rawHost: string): boolean {
+  const host = (rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/**
+ * Audit H6: a peer credential + prompts must never ride plain HTTP to a
+ * non-loopback host (the first request leaks before any HTTPS upgrade).
+ * Returns an error string, or null when the endpoint is acceptable:
+ * https anywhere, http only to loopback.
+ */
+export function eluvixPeerEndpointProblem(endpoint: string): string | null {
+  let url: URL;
+  try {
+    url = new URL((endpoint || '').trim());
+  } catch {
+    return 'eluvix peer endpoint is not a valid URL';
+  }
+  if (url.username || url.password) return 'eluvix peer endpoint must not embed credentials';
+  if (!url.hostname) return 'eluvix peer endpoint must include a host';
+  if (url.protocol === 'https:') return null;
+  if (url.protocol === 'http:' && isLoopbackHost(url.hostname)) return null;
+  return 'eluvix peer endpoint must use https:// (http:// is only allowed to loopback)';
+}
+
+/** Next x-eluvix-hops value (audit M2): always increments, clamped. */
+export function nextEluvixPeerHops(current: string | null | undefined): number {
+  const parsed = Number.parseInt(String(current ?? ''), 10);
+  const base = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 1000) : 0;
+  return base + 1;
 }
 
 /**
