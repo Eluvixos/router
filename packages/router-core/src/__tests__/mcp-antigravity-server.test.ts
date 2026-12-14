@@ -706,8 +706,8 @@ describe('Eluvix Antigravity MCP Server Hardening, Tools & Plugin Bundle', () =>
     stdin.end();
     await serverPromise;
 
-    // 4. ELUVIX_HOPS=2 blocks nested tool calls
-    process.env.ELUVIX_HOPS = '2';
+    // 4. ELUVIX_HOPS=3 blocks nested tool calls
+    process.env.ELUVIX_HOPS = '3';
     const stdinHops = new PassThrough();
     const stdoutHops = new PassThrough();
     const stderrHops = new PassThrough();

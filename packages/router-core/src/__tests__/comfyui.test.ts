@@ -189,7 +189,7 @@ describe('ComfyUI 4-Pillar Integration (@eluvix/router-core)', () => {
     });
     expect(dag['5'].inputs.batch_size).toBe(4);
 
-    // Loop guard rejects hops >= 2 with HTTP 429
+    // Loop guard rejects hops >= 3 with HTTP 429
     const router = new Eluvix({
       strategy: 'priority',
       upstreams: [
@@ -215,7 +215,7 @@ describe('ComfyUI 4-Pillar Integration (@eluvix/router-core)', () => {
 
     const loopRes = await router.routeImageGeneration(
       { prompt: 'recursive loop test' },
-      { hops: 2 }
+      { hops: 3 }
     );
     expect(loopRes.status).toBe(429);
 

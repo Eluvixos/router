@@ -1797,7 +1797,7 @@ export class DesktopRouterServer extends EventEmitter {
           const rawHops = req.headers['x-eluvix-hops'];
           const hopsHeader = Array.isArray(rawHops) ? rawHops[0] : rawHops;
           const incomingHops = Math.max(0, parseInt(hopsHeader || '0', 10) || 0);
-          if (incomingHops >= 2) {
+          if (incomingHops >= 3) {
             res.writeHead(429, {
               'Content-Type': 'application/json',
               'mcp-protocol-version': ELUVIX_MCP_PROTOCOL_VERSION,
@@ -1808,7 +1808,7 @@ export class DesktopRouterServer extends EventEmitter {
                 id: null,
                 error: {
                   code: -32000,
-                  message: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 2).`,
+                  message: `MCP recursion loop blocked (x-eluvix-hops=${incomingHops} >= 3).`,
                 },
               })
             );
