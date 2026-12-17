@@ -52,6 +52,11 @@ import {
   type ConnectorsConfig,
   type ProgressReport,
 } from './connectors.js';
+import {
+  buildDomainConnectorsFromConfig,
+  filterConnectorsByDomainScope,
+  type DomainConnectorsConfig,
+} from './domain-connectors.js';
 
 function paperclipLogFields(paperclip?: PaperclipRequestContext) {
   if (!paperclip) return {};
@@ -295,7 +300,7 @@ export interface RouterConfig {
   /** Custom personas (override built-ins by id). See docs/personas.md. */
   personas?: Persona[];
   /** Domain connectors for the secretary progress report. */
-  connectors?: ConnectorsConfig;
+  connectors?: ConnectorsConfig & DomainConnectorsConfig;
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
 }
@@ -349,6 +354,7 @@ export * from './prompt-registry.js';
 export * from './webhooks.js';
 export * from './personas.js';
 export * from './connectors.js';
+export * from './domain-connectors.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -1509,11 +1515,19 @@ export class Eluvix {
     userId: string;
     since?: string | null;
     timeoutMs?: number;
+    /** Key scopes for domain gating; admin/session callers pass ['*']. */
+    scopes?: string[];
   }): Promise<ProgressReport> {
     const since =
       opts.since !== undefined ? opts.since : dbModule.getLastReportAt(opts.userId);
     const report = await composeProgressReport({
-      connectors: buildConnectorsFromConfig(this.config.connectors),
+      connectors: filterConnectorsByDomainScope(
+        [
+          ...buildConnectorsFromConfig(this.config.connectors),
+          ...buildDomainConnectorsFromConfig(this.config.connectors),
+        ],
+        opts.scopes
+      ),
       userId: opts.userId,
       since,
       timeoutMs: opts.timeoutMs ?? this.config.connectors?.timeoutMs,

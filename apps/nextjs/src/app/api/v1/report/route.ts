@@ -120,7 +120,7 @@ export async function POST(req: Request) {
         ? body.since
         : null
       : undefined;
-  const report = await router.progressReport({ userId: identity.userId, since });
+  const report = await router.progressReport({ userId: identity.userId, since, scopes: identity.scopes });
   return NextResponse.json(report, {
     headers: { 'x-eluvix-persona': 'secretary' },
   });

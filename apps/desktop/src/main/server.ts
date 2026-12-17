@@ -2406,7 +2406,7 @@ export class DesktopRouterServer extends EventEmitter {
               ? body.since
               : null
             : undefined;
-        const report = await this.router.progressReport({ userId: 'default', since });
+        const report = await this.router.progressReport({ userId: 'default', since, scopes: ['*'] });
         res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
         res.end(JSON.stringify(report));
         return;

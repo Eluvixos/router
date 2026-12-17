@@ -648,6 +648,13 @@ export function redactConfigForApi(config: RouterConfig): any {
         redactSecretField(clone.connectors.github, 'token', 'tokenConfigured') ??
         clone.connectors.github;
     }
+    for (const name of ['fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'openproject']) {
+      if (clone.connectors[name]) {
+        clone.connectors[name] =
+          redactSecretField(clone.connectors[name], 'apiKey', 'apiKeyConfigured') ??
+          clone.connectors[name];
+      }
+    }
   }
   if (clone.ztAgent && typeof clone.ztAgent === 'object') {
     clone.ztAgent = redactZtAgentConfigForApi(clone.ztAgent);
@@ -752,6 +759,9 @@ function preserveStoredApiKeys(newConfig: RouterConfig): void {
     };
     preserveConn(incomingConn.paperclip, storedConn.paperclip, 'apiKey', 'apiKeyConfigured');
     preserveConn(incomingConn.github, storedConn.github, 'token', 'tokenConfigured');
+    for (const name of ['fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'openproject']) {
+      preserveConn(incomingConn[name], storedConn[name], 'apiKey', 'apiKeyConfigured');
+    }
   }
   // Hunt-3 C-M5 companion: redactConfigForApi strips the observability
   // secrets, so a redacted config posted back must inherit the stored
@@ -802,6 +812,11 @@ export function saveConfig(newConfig: RouterConfig): RouterConfig {
   }
   if ((newConfig as any).connectors?.github?.token === '[REDACTED]') {
     delete (newConfig as any).connectors.github.token;
+  }
+  for (const name of ['fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'openproject']) {
+    if ((newConfig as any).connectors?.[name]?.apiKey === '[REDACTED]') {
+      delete (newConfig as any).connectors[name].apiKey;
+    }
   }
   preserveStoredApiKeys(newConfig);
   validateConfig(newConfig);
