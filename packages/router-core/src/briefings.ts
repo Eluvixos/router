@@ -1,0 +1,583 @@
+/**
+ * Phase 4: persona tool-allowlist enforcement, designer tool manifest +
+ * preference memory, and proactive secretary briefings.
+ *
+ * Tool allowlists in personas.ts are families ('image', 'github', ...).
+ * Enforcement here is fail-closed for any named persona: a tool survives
+ * only when its name equals an allowlist entry or is namespaced under one
+ * (`image_generate`, `image.generate`, `github.create-issue`, ...).
+ * No persona (legacy callers) = pass-through, unchanged.
+ *
+ * Briefings are composed deterministically from the progress report plus
+ * delegated-work / calendar sections. There is no scheduler daemon in
+ * this repo (no cron pattern exists), so briefings are pull-based
+ * (GET /api/v1/briefing) or pushed by an external scheduler hitting that
+ * route / deliverBriefingWebhook. nextBriefingTime only computes when
+ * the next configured time falls.
+ */
+
+import { personaMemoryPartition, type Persona } from './personas.js';
+import type { ConnectorFetch, ProgressReport } from './connectors.js';
+import { computeWebhookHmacSignature } from './webhooks.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
+import { resolveUpstreamSecret } from './secrets.js';
+
+// ---------------------------------------------------------------------------
+// Tool allowlist enforcement
+// ---------------------------------------------------------------------------
+
+export class ToolNotAllowedError extends Error {
+  readonly code = 'tool_not_allowed' as const;
+  readonly personaId: string;
+  readonly toolName: string;
+  constructor(personaId: string, toolName: string) {
+    super(`Tool "${toolName}" is not in the ${personaId} persona tool allowlist.`);
+    this.name = 'ToolNotAllowedError';
+    this.personaId = personaId;
+    this.toolName = toolName;
+  }
+}
+
+/** Extract a tool name from OpenAI ({function:{name}}), MCP ({name}), or string shapes. */
+export function toolNameOf(tool: unknown): string | null {
+  if (typeof tool === 'string') return tool.trim() || null;
+  if (!tool || typeof tool !== 'object') return null;
+  const record = tool as Record<string, unknown>;
+  if (typeof record.name === 'string' && record.name.trim()) return record.name.trim();
+  const fn = record.function;
+  if (fn && typeof fn === 'object') {
+    const name = (fn as Record<string, unknown>).name;
+    if (typeof name === 'string' && name.trim()) return name.trim();
+  }
+  return null;
+}
+
+function normalizeToolName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/**
+ * Whether `toolName` is allowed for `persona`. Null/undefined persona
+ * (legacy, no persona selected) allows everything — existing callers are
+ * unchanged. A named persona allows only its allowlist families; unknown
+ * or unparseable tool names are denied.
+ */
+export function isToolAllowed(
+  persona: Persona | null | undefined,
+  toolName: string | null | undefined
+): boolean {
+  if (!persona) return true;
+  if (!toolName || !toolName.trim()) return false;
+  const name = normalizeToolName(toolName);
+  return (persona.toolAllowlist ?? []).some((raw) => {
+    const family = normalizeToolName(String(raw));
+    if (!family) return false;
+    return (
+      name === family ||
+      name.startsWith(`${family}_`) ||
+      name.startsWith(`${family}.`) ||
+      name.startsWith(`${family}-`) ||
+      name.startsWith(`${family}:`)
+    );
+  });
+}
+
+/**
+ * Filter a request's tools down to what the persona may use. Legacy
+ * (no persona) returns the input array unchanged (same reference).
+ * Persona present: only allowlisted tools survive, order preserved.
+ */
+export function filterToolsForPersona<T>(
+  persona: Persona | null | undefined,
+  tools: T[] | null | undefined
+): T[] | null | undefined {
+  if (!persona) return tools;
+  if (!Array.isArray(tools)) return tools;
+  return tools.filter((tool) => isToolAllowed(persona, toolNameOf(tool)));
+}
+
+/** Throw ToolNotAllowedError unless the persona may use `toolName`. */
+export function assertToolAllowed(
+  persona: Persona | null | undefined,
+  toolName: string
+): void {
+  if (!persona) return;
+  if (!isToolAllowed(persona, toolName)) {
+    throw new ToolNotAllowedError(persona.id, toolName);
+  }
+}
+
+/**
+ * Sanitize an OpenAI `tool_choice` against the filtered tool set: a
+ * forced choice naming a tool the persona may not use degrades to
+ * 'auto' (never silently forwards a denied forced call). Legacy
+ * pass-through. String choices ('auto'/'none'/'required') pass through,
+ * except 'required' with no surviving tools degrades to 'none'.
+ */
+export function filterToolChoiceForPersona(
+  persona: Persona | null | undefined,
+  toolChoice: unknown,
+  survivingTools: unknown[] | null | undefined
+): unknown {
+  if (!persona || toolChoice == null) return toolChoice;
+  const surviving = Array.isArray(survivingTools) ? survivingTools : [];
+  if (typeof toolChoice === 'string') {
+    if (toolChoice === 'required' && surviving.length === 0) return 'none';
+    return toolChoice;
+  }
+  const name = toolNameOf(toolChoice);
+  if (name && isToolAllowed(persona, name)) return toolChoice;
+  return surviving.length > 0 ? 'auto' : 'none';
+}
+
+// ---------------------------------------------------------------------------
+// Designer tool manifest (allowlist family -> real repo capability)
+// ---------------------------------------------------------------------------
+
+export interface DesignerToolManifestEntry {
+  /** Allowlist family from the designer persona. */
+  family: string;
+  /** Concrete tool names a caller may offer under this family. */
+  toolNames: string[];
+  /** True only when a real route/capability exists in the repo today. */
+  available: boolean;
+  /** Where it lives, or why it is a stub. */
+  capability: string;
+  /** Approval rule that applies before externalising output, if any. */
+  approval?: string;
+}
+
+/**
+ * Honest mapping of the designer allowlist to what exists:
+ * - `image`: REAL. POST /api/v1/images/generations (Next.js) and
+ *   POST /v1/images/generations (desktop), ComfyUI-backed. Availability
+ *   still depends on a configured ComfyUI/media upstream at runtime.
+ * - `mockup`: STUB. The only mockup code in the repo is
+ *   apps/githubio MockupConfigurator/MockupPlayground (marketing site
+ *   components) — no router API or tool. Do not offer mockup tools
+ *   until a real endpoint lands.
+ * VectorCraft/ArtCraft MCP prompt-injection exists in router-core but
+ * is NOT in the designer allowlist, so those tools stay denied for the
+ * designer until the allowlist is deliberately extended.
+ */
+export const DESIGNER_TOOL_MANIFEST: DesignerToolManifestEntry[] = [
+  {
+    family: 'image',
+    toolNames: ['image_generate'],
+    available: true,
+    capability:
+      'POST /api/v1/images/generations (desktop: /v1/images/generations), ComfyUI-backed; requires a configured media upstream.',
+    approval: 'publish',
+  },
+  {
+    family: 'mockup',
+    toolNames: ['mockup_create'],
+    available: false,
+    capability:
+      'Stub: no router mockup API exists (only githubio marketing MockupConfigurator components).',
+    approval: 'publish',
+  },
+];
+
+/** Manifest entries for a persona's allowlist families (designer by default). */
+export function designerToolManifest(
+  persona?: Persona | null
+): DesignerToolManifestEntry[] {
+  if (!persona) return DESIGNER_TOOL_MANIFEST.map((e) => ({ ...e, toolNames: [...e.toolNames] }));
+  const families = new Set((persona.toolAllowlist ?? []).map(normalizeToolName));
+  return DESIGNER_TOOL_MANIFEST.filter((e) => families.has(e.family)).map((e) => ({
+    ...e,
+    toolNames: [...e.toolNames],
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Designer preference memory (persona:designer partition)
+// ---------------------------------------------------------------------------
+
+export interface DesignerPreferenceInput {
+  userId: string;
+  kind: 'preference' | 'rejection';
+  /** What the preference is about, e.g. 'logo direction' / 'palette'. */
+  subject: string;
+  /** The preference itself, in the user's words where possible. */
+  detail: string;
+  now?: Date;
+}
+
+export interface DesignerPreferenceMemory {
+  /** Storage partition: `<user>::persona:designer`. */
+  partition: string;
+  scope: 'persona:designer';
+  /** Turn shape ContextProvider.remember() accepts. */
+  turn: { user: { role: 'user'; content: string }; assistant: string };
+  /** RequestScope-shaped scope for remember(); userId is the partition. */
+  requestScope: { userId: string; origin: 'client'; personaId: 'designer' };
+  text: string;
+}
+
+function cleanMemoryText(text: string, maxChars: number): string {
+  const cleaned = String(text ?? '')
+    .replace(/<\/?eluvix-(?:memory|knowledge)[^>]*>/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > maxChars ? cleaned.slice(0, maxChars).trimEnd() : cleaned;
+}
+
+/**
+ * Pure builder for a designer preference/rejection memory record.
+ * Throws on empty subject/detail (fail closed — never store noise).
+ * Wiring: pass `turn` + `requestScope` to the context provider's
+ * remember() exactly as the chat write-back path does (see C.md).
+ */
+export function buildDesignerPreferenceMemory(
+  input: DesignerPreferenceInput
+): DesignerPreferenceMemory {
+  const subject = cleanMemoryText(input.subject, 200);
+  const detail = cleanMemoryText(input.detail, 1000);
+  if (!subject || !detail) {
+    throw new Error('Designer preference memory requires a non-empty subject and detail.');
+  }
+  const partition = personaMemoryPartition(input.userId, 'designer');
+  const verb = input.kind === 'rejection' ? 'Rejected' : 'Prefers';
+  const text = `Design ${input.kind} — ${subject}: ${detail}`;
+  return {
+    partition,
+    scope: 'persona:designer',
+    turn: {
+      user: { role: 'user', content: `${verb} (${subject}): ${detail}` },
+      assistant: `Noted. I'll remember this design ${input.kind} for ${subject}.`,
+    },
+    requestScope: { userId: partition, origin: 'client', personaId: 'designer' },
+    text,
+  };
+}
+
+/**
+ * Record a designer preference via an injected remember() (the context
+ * provider's, in the integrator's wiring). No provider = explicit
+ * {stored:false}, never a silent pretend-write.
+ */
+export async function recordDesignerPreference(
+  input: DesignerPreferenceInput,
+  deps: {
+    remember?: (
+      turn: DesignerPreferenceMemory['turn'],
+      scope: DesignerPreferenceMemory['requestScope']
+    ) => Promise<void>;
+  } = {}
+): Promise<{ stored: boolean; partition: string; reason?: string }> {
+  const memory = buildDesignerPreferenceMemory(input);
+  if (!deps.remember) {
+    return { stored: false, partition: memory.partition, reason: 'no memory provider wired' };
+  }
+  await deps.remember(memory.turn, memory.requestScope);
+  return { stored: true, partition: memory.partition };
+}
+
+// ---------------------------------------------------------------------------
+// Briefings
+// ---------------------------------------------------------------------------
+
+export interface BriefingsConfig {
+  enabled?: boolean;
+  /** Local wall-clock times 'HH:MM' (24h). Interpreted in `timezone`. */
+  times?: string[];
+  /** IANA timezone for `times`. Default 'UTC'. */
+  timezone?: string;
+  /** Persona that owns briefings. Default 'secretary'. */
+  persona?: string;
+  webhookUrl?: string;
+  /** Literal secret or SecretRef (`env:BRIEFING_WEBHOOK_SECRET`, ...). */
+  webhookSecret?: string;
+}
+
+export interface BriefingSection {
+  id: 'progress' | 'delegated-work' | 'calendar';
+  status: 'ok' | 'unavailable';
+  headline: string;
+  items: string[];
+}
+
+export interface Briefing {
+  generatedAt: string;
+  persona: string;
+  enabled: boolean;
+  /** ISO time of the next configured briefing, or null if none/disabled. */
+  nextScheduledAt: string | null;
+  sections: BriefingSection[];
+  spokenSummary: string;
+  needsUser: string[];
+  report?: ProgressReport;
+}
+
+function parseBriefingTime(raw: string): { hour: number; minute: number } | null {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(raw ?? '').trim());
+  if (!match) return null;
+  return { hour: Number(match[1]), minute: Number(match[2]) };
+}
+
+/** UTC offset (ms) of `timeZone` at instant `date`, via Intl parts. */
+function timeZoneOffsetMs(timeZone: string, date: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(date);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'));
+  return asUtc - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+/**
+ * Next instant strictly after `now` matching one of `times` ('HH:MM')
+ * in `timeZone` (default UTC). Invalid entries are ignored; no valid
+ * times = null. Pure.
+ */
+export function nextBriefingTime(
+  times: string[] | null | undefined,
+  now: Date = new Date(),
+  timeZone = 'UTC'
+): Date | null {
+  const parsed = (times ?? [])
+    .map(parseBriefingTime)
+    .filter((t): t is { hour: number; minute: number } => t !== null);
+  if (parsed.length === 0 || !Number.isFinite(now.getTime())) return null;
+  let tz = timeZone || 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+  } catch {
+    tz = 'UTC';
+  }
+  let best: number | null = null;
+  // Check today and tomorrow in the target zone (offset may shift at DST;
+  // recomputing per candidate keeps the wall-clock time right).
+  for (const dayOffset of [0, 1]) {
+    const probe = new Date(now.getTime() + dayOffset * 86_400_000);
+    const offset = tz === 'UTC' ? 0 : timeZoneOffsetMs(tz, probe);
+    const local = new Date(probe.getTime() + offset);
+    for (const { hour, minute } of parsed) {
+      const candidateLocal = Date.UTC(
+        local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), hour, minute, 0, 0
+      );
+      const candidate = candidateLocal - offset;
+      if (candidate > now.getTime() && (best === null || candidate < best)) {
+        best = candidate;
+      }
+    }
+  }
+  return best === null ? null : new Date(best);
+}
+
+export interface BriefingDeps {
+  config?: BriefingsConfig;
+  now?: Date;
+  /** Progress report value, or a thunk producing one. */
+  progressReport?: ProgressReport | (() => Promise<ProgressReport>);
+  /** Slice A delegated-work section provider; absent = honest stub. */
+  delegatedWork?: () => Promise<BriefingSection>;
+  /** Calendar section provider; absent = honest stub (no calendar connector yet). */
+  calendar?: () => Promise<BriefingSection>;
+}
+
+const DELEGATED_STUB: BriefingSection = {
+  id: 'delegated-work',
+  status: 'unavailable',
+  headline: 'Delegated work is not wired into briefings yet.',
+  items: [],
+};
+const CALENDAR_STUB: BriefingSection = {
+  id: 'calendar',
+  status: 'unavailable',
+  headline: 'Calendar is not connected yet, so no calendar section is available.',
+  items: [],
+};
+
+/**
+ * Compose a briefing: progress report + delegated-work + calendar.
+ * Provider failures degrade to an unavailable section, never throw.
+ */
+export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing> {
+  const now =
+    deps.now instanceof Date && Number.isFinite(deps.now.getTime()) ? deps.now : new Date();
+  const config = deps.config ?? {};
+  const enabled = config.enabled === true;
+  const persona = (config.persona ?? 'secretary').trim().toLowerCase() || 'secretary';
+  const next = enabled
+    ? nextBriefingTime(config.times, now, config.timezone ?? 'UTC')
+    : null;
+
+  let report: ProgressReport | undefined;
+  let progressSection: BriefingSection;
+  try {
+    report =
+      typeof deps.progressReport === 'function'
+        ? await deps.progressReport()
+        : deps.progressReport;
+  } catch {
+    report = undefined;
+  }
+  if (report) {
+    progressSection = {
+      id: 'progress',
+      status: 'ok',
+      headline: report.spokenSummary,
+      items: report.sections.map((s) => s.headline),
+    };
+  } else {
+    progressSection = {
+      id: 'progress',
+      status: 'unavailable',
+      headline: 'Progress report is unavailable right now.',
+      items: [],
+    };
+  }
+
+  const safeSection = async (
+    provider: (() => Promise<BriefingSection>) | undefined,
+    stub: BriefingSection
+  ): Promise<BriefingSection> => {
+    if (!provider) return { ...stub, items: [] };
+    try {
+      const section = await provider();
+      return { ...section, id: stub.id };
+    } catch {
+      return { ...stub, items: [] };
+    }
+  };
+  const [delegated, calendar] = await Promise.all([
+    safeSection(deps.delegatedWork, DELEGATED_STUB),
+    safeSection(deps.calendar, CALENDAR_STUB),
+  ]);
+
+  const needsUser = report?.needsUser ?? [];
+  const spoken = [progressSection.headline];
+  if (delegated.status === 'ok') spoken.push(delegated.headline);
+  if (calendar.status === 'ok') spoken.push(calendar.headline);
+
+  return {
+    generatedAt: now.toISOString(),
+    persona,
+    enabled,
+    nextScheduledAt: next ? next.toISOString() : null,
+    sections: [progressSection, delegated, calendar],
+    spokenSummary: spoken.join(' ').replace(/\s+/g, ' ').trim(),
+    needsUser,
+    ...(report ? { report } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Signed webhook delivery (reuses webhooks.ts HMAC signing)
+// ---------------------------------------------------------------------------
+
+/**
+ * Sign a briefing webhook body with the existing alert-webhook scheme:
+ * `X-Eluvix-Signature: sha256=<HMAC-SHA256(secret,
+ * "<timestamp>.<event>.<deliveryId>.<rawBody>")>`, event 'briefing.ready'.
+ */
+export function signBriefingWebhook(
+  rawBody: string,
+  secret: string,
+  context: { timestamp: string; deliveryId: string }
+): string {
+  return computeWebhookHmacSignature(rawBody, secret, {
+    timestamp: context.timestamp,
+    event: 'briefing.ready',
+    deliveryId: context.deliveryId,
+  });
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+const defaultBriefingFetch: ConnectorFetch = (input, init) =>
+  fetchWithPinnedDnsAndRedirects(input, init ?? {});
+
+/**
+ * POST a briefing to config.webhookUrl, signed when a secret is set.
+ * Fail-closed: no URL = refused; non-loopback http = refused;
+ * non-loopback without a resolvable secret = refused (briefings carry
+ * progress data). Never throws for delivery failures.
+ */
+export async function deliverBriefingWebhook(
+  briefing: Briefing,
+  config: BriefingsConfig = {},
+  fetchImpl: ConnectorFetch = defaultBriefingFetch,
+  opts: { deliveryId?: string; timeoutMs?: number } = {}
+): Promise<{ delivered: boolean; signed: boolean; status?: number; reason?: string }> {
+  const url = (config.webhookUrl ?? '').trim();
+  if (!url) return { delivered: false, signed: false, reason: 'no webhookUrl configured' };
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { delivered: false, signed: false, reason: 'webhookUrl does not parse' };
+  }
+  if (parsed.username || parsed.password) {
+    return { delivered: false, signed: false, reason: 'credentials embedded in webhookUrl are not allowed' };
+  }
+  const loopback = isLoopbackHost(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
+    return { delivered: false, signed: false, reason: 'webhookUrl must be https (http only for loopback)' };
+  }
+
+  let secret: string | undefined;
+  if (typeof config.webhookSecret === 'string' && config.webhookSecret.trim()) {
+    secret = (await resolveUpstreamSecret(config.webhookSecret)) ?? undefined;
+    if (!secret) {
+      return { delivered: false, signed: false, reason: 'webhook secret could not be resolved' };
+    }
+  }
+  if (!secret && !loopback) {
+    return { delivered: false, signed: false, reason: 'webhookSecret is required for non-loopback delivery' };
+  }
+
+  const timestamp = new Date().toISOString();
+  const deliveryId =
+    opts.deliveryId ?? `brief_${Math.random().toString(16).slice(2, 10)}${Date.now().toString(16)}`;
+  const rawBody = JSON.stringify({
+    event: 'briefing.ready',
+    timestamp,
+    briefing,
+  });
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Eluvix-Event': 'briefing.ready',
+    'X-Eluvix-Delivery': deliveryId,
+    'X-Eluvix-Timestamp': timestamp,
+  };
+  if (secret) {
+    headers['X-Eluvix-Signature'] = signBriefingWebhook(rawBody, secret, {
+      timestamp,
+      deliveryId,
+    });
+  }
+  const timeoutMs = Math.min(Math.max(opts.timeoutMs ?? 8000, 100), 60_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('webhook timed out')), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: rawBody,
+      signal: controller.signal,
+      allowLoopbackAndLan: loopback,
+    });
+    try { await res.body?.cancel(); } catch {}
+    return res.ok
+      ? { delivered: true, signed: Boolean(secret), status: res.status }
+      : { delivered: false, signed: Boolean(secret), status: res.status, reason: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      delivered: false,
+      signed: Boolean(secret),
+      reason: err instanceof Error ? err.message : 'delivery failed',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

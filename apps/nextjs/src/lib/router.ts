@@ -656,6 +656,23 @@ export function redactConfigForApi(config: RouterConfig): any {
       }
     }
   }
+  // Delegation Multica token + briefing webhook secret/URL (Phases 2/4).
+  const redactField = (obj: any, field: string, flag: string) => {
+    if (!obj || typeof obj !== 'object' || !(field in obj)) return obj;
+    const value = obj[field];
+    const configured = typeof value === 'string' && value.trim().length > 0;
+    const isRef = configured && isSecretReference(value.trim());
+    const { [field]: _dropped, ...rest } = obj;
+    return { ...rest, ...(isRef ? { [field]: value.trim() } : {}), [flag]: configured };
+  };
+  if (clone.delegation?.multica) {
+    clone.delegation.multica = redactField(clone.delegation.multica, 'token', 'tokenConfigured');
+    clone.delegation.multica = redactField(clone.delegation.multica, 'apiKey', 'apiKeyConfigured');
+  }
+  if (clone.briefings) {
+    clone.briefings = redactField(clone.briefings, 'webhookSecret', 'webhookSecretConfigured');
+    clone.briefings = redactField(clone.briefings, 'webhookUrl', 'webhookUrlConfigured');
+  }
   if (clone.ztAgent && typeof clone.ztAgent === 'object') {
     clone.ztAgent = redactZtAgentConfigForApi(clone.ztAgent);
   }
@@ -767,6 +784,21 @@ function preserveStoredApiKeys(newConfig: RouterConfig): void {
   // secrets, so a redacted config posted back must inherit the stored
   // values — otherwise the first editor save after the redaction would
   // silently drop the Langfuse secret and the Authorization header.
+  const preserveExtra = (incoming: any, stored: any, field: string, flag: string) => {
+    if (!incoming || typeof incoming !== 'object') return;
+    if (typeof incoming[field] !== 'string' || incoming[field].trim().length === 0) {
+      if (stored && typeof stored[field] === 'string' && stored[field].trim()) {
+        incoming[field] = stored[field];
+      } else if (field in incoming) {
+        delete incoming[field];
+      }
+    }
+    delete incoming[flag];
+  };
+  preserveExtra((newConfig as any).delegation?.multica, (activeConfig as any).delegation?.multica, 'token', 'tokenConfigured');
+  preserveExtra((newConfig as any).delegation?.multica, (activeConfig as any).delegation?.multica, 'apiKey', 'apiKeyConfigured');
+  preserveExtra((newConfig as any).briefings, (activeConfig as any).briefings, 'webhookSecret', 'webhookSecretConfigured');
+  preserveExtra((newConfig as any).briefings, (activeConfig as any).briefings, 'webhookUrl', 'webhookUrlConfigured');
   const incomingObs = (newConfig as any).observability;
   const storedObs = (activeConfig as any).observability;
   if (incomingObs && typeof incomingObs === 'object' && storedObs && typeof storedObs === 'object') {
@@ -817,6 +849,14 @@ export function saveConfig(newConfig: RouterConfig): RouterConfig {
     if ((newConfig as any).connectors?.[name]?.apiKey === '[REDACTED]') {
       delete (newConfig as any).connectors[name].apiKey;
     }
+  }
+  for (const [obj, field] of [
+    [(newConfig as any).delegation?.multica, 'token'],
+    [(newConfig as any).delegation?.multica, 'apiKey'],
+    [(newConfig as any).briefings, 'webhookSecret'],
+    [(newConfig as any).briefings, 'webhookUrl'],
+  ] as const) {
+    if (obj && obj[field] === '[REDACTED]') delete obj[field];
   }
   preserveStoredApiKeys(newConfig);
   validateConfig(newConfig);

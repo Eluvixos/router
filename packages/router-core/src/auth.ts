@@ -30,6 +30,7 @@ export type ApiKeyScope =
   | 'webhooks'
   | 'paperclip'
   | 'report'
+  | 'delegate'
   // Persona/domain scopes (personas Phase 1): `persona:<id>` restricts a
   // key to the listed personas; `domain:<name>` grants read access to a
   // memory/report domain (health/finance/farm/grants/...). Keys without

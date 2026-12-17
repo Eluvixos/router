@@ -57,6 +57,19 @@ import {
   filterConnectorsByDomainScope,
   type DomainConnectorsConfig,
 } from './domain-connectors.js';
+import {
+  createDelegationConnector,
+  createDbDelegationStore,
+  type DelegationConfig,
+} from './delegation.js';
+import { createOpenProjectConnector, type OpenProjectConnectorConfig } from './openproject.js';
+import {
+  filterToolsForPersona,
+  filterToolChoiceForPersona,
+  recordDesignerPreference as recordDesignerPreferenceImpl,
+  type BriefingsConfig,
+  type DesignerPreferenceInput,
+} from './briefings.js';
 
 function paperclipLogFields(paperclip?: PaperclipRequestContext) {
   if (!paperclip) return {};
@@ -300,7 +313,11 @@ export interface RouterConfig {
   /** Custom personas (override built-ins by id). See docs/personas.md. */
   personas?: Persona[];
   /** Domain connectors for the secretary progress report. */
-  connectors?: ConnectorsConfig & DomainConnectorsConfig;
+  connectors?: ConnectorsConfig & DomainConnectorsConfig & { openproject?: OpenProjectConnectorConfig };
+  /** Secretary -> coder/designer delegation via Multica (Phase 2). */
+  delegation?: DelegationConfig;
+  /** Proactive secretary briefings (Phase 4). */
+  briefings?: BriefingsConfig;
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
 }
@@ -355,6 +372,9 @@ export * from './webhooks.js';
 export * from './personas.js';
 export * from './connectors.js';
 export * from './domain-connectors.js';
+export * from './delegation.js';
+export * from './openproject.js';
+export * from './briefings.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -1479,9 +1499,12 @@ export class Eluvix {
     const { persona } = resolved;
     const modelIsAuto =
       !request.model || request.model === 'auto' || request.model === this.config.defaultModel;
+    const personaTools = filterToolsForPersona(persona, request.tools);
     const personaRequest: ChatRequest = {
       ...request,
       ...(modelIsAuto ? { model: persona.modelTier.virtualModel } : {}),
+      tools: personaTools,
+      tool_choice: filterToolChoiceForPersona(persona, request.tool_choice, personaTools),
       messages: [
         { role: 'system', content: persona.systemPrompt },
         ...(request.messages || []),
@@ -1525,6 +1548,18 @@ export class Eluvix {
         [
           ...buildConnectorsFromConfig(this.config.connectors),
           ...buildDomainConnectorsFromConfig(this.config.connectors),
+          ...(this.config.connectors?.openproject?.baseUrl &&
+          this.config.connectors.openproject.enabled !== false
+            ? [createOpenProjectConnector(this.config.connectors.openproject)]
+            : []),
+          ...(this.config.delegation?.multica
+            ? [
+                createDelegationConnector({
+                  config: this.config.delegation,
+                  store: createDbDelegationStore(dbModule.getDb()),
+                }),
+              ]
+            : []),
         ],
         opts.scopes
       ),
@@ -1534,6 +1569,16 @@ export class Eluvix {
     });
     dbModule.setLastReportAt(opts.userId, report.generatedAt);
     return report;
+  }
+
+  /** Record a designer preference/rejection into persona:designer memory. */
+  public async recordDesignerPreference(input: DesignerPreferenceInput) {
+    return recordDesignerPreferenceImpl(input, {
+      remember:
+        (this as any).contextProvider && this.config.memory?.enabled
+          ? (turn: any, scope: any) => (this as any).contextProvider.remember(turn, { ...scope })
+          : undefined,
+    });
   }
 
   private async routeChatCompletionInner(

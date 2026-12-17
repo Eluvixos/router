@@ -149,17 +149,77 @@ per domain, blockers, and what needs the user (or that nothing does).
   are never voice-approved; they go to the phone as a tap-to-approve
   card. Phase 1 implements no voice approval at all.
 
-## What Phase 1 does not do
+## Phase 2: secretary delegation (coder/designer via Multica)
 
-- No coder delegation yet (secretary → Multica issue → coder run is
-  Phase 2), no domain write connectors (Fitdjinn/BoltBooks/BokBot/
-  IroncladGrants read connectors are Phase 3), designer tools are an
-  allowlist stub, calendar/reminders are allowlist stubs.
-- No LLM polish of the spoken summary (deterministic composition only).
-- Persona budgets are declared, not yet enforced beyond existing key
-  spend caps. Tool allowlists are declared policy; enforcement at each
-  tool surface lands with the Phase 2 delegation work.
-- OpenProject is intentionally not integrated yet: Paperclip is the
-  company layer, Multica the work layer; OpenProject would be a
-  read-mostly mirror for human stakeholders, not a third source of
-  truth.
+`POST /api/v1/delegate` (key needs BOTH `delegate` and
+`persona:secretary` scopes; readonly blocked) creates a Multica issue
+assigned to the configured coder or designer agent
+(`delegation.multica = { serverUrl?, token (SecretRef, mul_ PAT only),
+coderAgentId, designerAgentId }`, reusing the existing Multica harness
+hardening: `--flag=value` argv, stdin description, PAT in child env
+only, `--pr-auto-complete=off`). `GET /api/v1/delegate/:id` returns
+queued/running/in_review/blocked/done/failed. A completed run is
+`in_review`, never `done` — only a human closing the issue is `done`.
+Delegation has no merge/deploy/close surface at all. In-review and
+blocked delegations surface in the secretary report's `needsUser`.
+Unconfigured Multica fails closed with 503; success is never faked.
+Desktop parity: same routes, admin-token.
+
+## Phase 3: domain connectors
+
+Read-only, same contract: **Fitdjinn** (`health` — time-in-range,
+weight trend, streaks, estimates only, no medical claims),
+**BoltBooks** (`finance` — unpaid/overdue invoices, balance, recent
+transactions), **BokBot** (`farm` — flock, eggs, alerts, game state),
+**IroncladGrants** (`grants` — active/submitted/pending, deadlines
+within 30 days as blockers). Config per connector:
+`connectors.<name> = { baseUrl, apiKey (SecretRef), summaryPath? }`,
+reading `GET {baseUrl}/api/summary`. No default base URL and no
+unauthenticated mode: without both, `unavailable` and no call. http
+loopback-only, https otherwise. These summary endpoints are assumed,
+not verified — BoltBooks needs a summary endpoint/RPC built on its
+side; until then connectors correctly report `unavailable`.
+
+Report sections are gated by `domain:<name>` key scopes; ungranted
+domains are omitted entirely. Secretary keys need `domain:companies`,
+`domain:code`, and any of `domain:health|finance|farm|grants|projects`
+they should report on (`*` grants all; admin/session pass `*`).
+
+## Phase 4: designer tools, OpenProject, briefings
+
+Tool allowlists are enforced on the chat path: with a persona
+selected, only allowlist-family tools reach the upstream; unknown
+tools are dropped and a forced `tool_choice` naming a denied tool
+degrades to auto. No persona = legacy pass-through. Designer:
+`image` is real (`POST /api/v1/images/generations`, ComfyUI-backed);
+`mockup` is still a stub (no router mockup API). Design
+preferences/rejections store in the `persona:designer` memory
+partition.
+
+OpenProject (`projects`, read-only) reports open/overdue/due-soon/
+blocked work packages: `connectors.openproject = { baseUrl, apiKey,
+mirrorEnabled?, mirrorProjectId? }` (API v3, basic auth user
+`apikey`). The optional one-way mirror
+(`POST /api/v1/mirror/openproject`, dry-run default true, refused
+unless `mirrorEnabled`) copies Paperclip goals to OpenProject work
+packages with subject-prefix idempotency; never updates/deletes,
+never auto-syncs.
+
+Briefings: `GET /api/v1/briefing` composes report + delegated-work +
+calendar-placeholder sections with next scheduled time from
+`briefings = { enabled, times, timezone, persona, webhookUrl?,
+webhookSecret? }`. No internal scheduler — an external scheduler
+(Paperclip routine, Multica autopilot, cron) pulls the endpoint or
+receives the signed `briefing.ready` webhook (existing HMAC scheme;
+unsigned non-loopback delivery refused).
+
+## What this does not do (yet)
+
+- No domain writes anywhere; no voice approval of merges, payments,
+  or health/finance writes; no LLM polish of spoken summaries.
+- Persona budgets declared, enforced only via existing key spend caps.
+- Calendar/reminders and designer mockup remain stubs; delegation has
+  no cancel/steer or polling daemon (status on GET/report).
+- Connector summary endpoints (Phase 3) and OpenProject/Paperclip/
+  Multica live shapes need operator verification against real
+  deployments; fixture-tested only.
