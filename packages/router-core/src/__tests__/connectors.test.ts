@@ -151,7 +151,11 @@ describe('Paperclip connector', () => {
   it('tolerates a missing per-company endpoint as a partial read', async () => {
     const { fetchImpl } = routedFetch([
       ['/api/companies/c1/issues', () => jsonResponse([{ id: 'i1', title: 'A', status: 'open' }])],
-      // goals route absent -> 404
+      // Goals endpoint missing -> 404. Must be listed explicitly:
+      // routedFetch matches by substring, so without this route the goals
+      // URL would match the '/api/companies' route below and return the
+      // company list as if it were goals (no partial failure recorded).
+      ['/api/companies/c1/goals', () => jsonResponse({ error: 'not found' }, 404)],
       ['/api/companies', () => jsonResponse([{ id: 'c1', name: 'Solo' }])],
     ]);
     const summary = await createPaperclipConnector({}, fetchImpl).summary(CTX);
@@ -275,10 +279,12 @@ describe('runConnector', () => {
       domain: 'slow-domain',
       summary: () => new Promise<ConnectorSummary>(() => {}),
     };
-    const summary = await runConnector(hanging, CTX, 50);
+    // 150ms: above clampTimeoutMs' 100ms floor, which would otherwise
+    // raise the budget (and the headline) to 100ms.
+    const summary = await runConnector(hanging, CTX, 150);
     expect(summary.status).toBe('error');
     expect(summary.connectorId).toBe('slow');
-    expect(summary.headline).toContain('timed out after 50ms');
+    expect(summary.headline).toContain('timed out after 150ms');
     expect(summary.error).toContain('timed out');
   });
 

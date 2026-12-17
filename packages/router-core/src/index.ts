@@ -959,6 +959,44 @@ export type ResolvedChatRequest = ChatRequest & { model: string };
 export const MAX_RESPONSE_CACHE_ENTRIES = 500;
 
 /**
+ * Options for `Eluvix.routeChatCompletion`. A named exported interface —
+ * not `Parameters<Eluvix['routeChatCompletionInner']>[1]` — because the
+ * inner method is private: declaration emit drops it, so consumers of the
+ * built .d.ts (desktop, Next.js) saw only the persona fields and every
+ * other option (`signal`, `scope`, `hops`, …) failed excess-property
+ * checks (TS2353 in the desktop build).
+ */
+export interface RouteChatCompletionOptions {
+  signal?: AbortSignal;
+  scope?: Partial<RequestScope>;
+  hops?: number;
+  peerChain?: string | null;
+  paperclip?: PaperclipRequestContext;
+  silent?: boolean;
+  /**
+   * Skip memory write-back for this call. Internal probes (e.g. the
+   * observability health ping) must not pollute any partition's memory
+   * with a fixed probe exchange — see hunt-2 suspect S-C2.
+   */
+  skipMemoryWriteBack?: boolean;
+  /**
+   * Bypass response/semantic cache lookup and do not store this response
+   * back into the cache. Used by benchmark/eval runners via
+   * `X-Eluvix-Cache-Bypass: 1` or `Cache-Control: no-store`.
+   */
+  bypassCache?: boolean;
+  /**
+   * Skip both memory recall and memory write-back for isolated benchmark
+   * runs via `X-Eluvix-Skip-Memory: 1`.
+   */
+  skipMemory?: boolean;
+  /** Persona id from the HTTP layer (x-eluvix-persona header). */
+  persona?: string;
+  /** Persona bound to the caller's API key, if any. */
+  keyPersona?: string;
+}
+
+/**
  * Live router instances, for process-wide per-user cache invalidation
  * (see invalidateUserCache). WeakRefs so short-lived instances — tests,
  * preview routers — are not retained by the registry.
@@ -1421,12 +1459,7 @@ export class Eluvix {
    */
   public async routeChatCompletion(
     request: ChatRequest,
-    options?: Parameters<Eluvix['routeChatCompletionInner']>[1] & {
-      /** Persona id from the HTTP layer (x-eluvix-persona header). */
-      persona?: string;
-      /** Persona bound to the caller's API key, if any. */
-      keyPersona?: string;
-    }
+    options?: RouteChatCompletionOptions
   ): Promise<Response> {
     const resolved = resolvePersona({
       requestedId: options?.persona ?? request.persona ?? null,
@@ -1491,31 +1524,7 @@ export class Eluvix {
 
   private async routeChatCompletionInner(
     request: ChatRequest,
-    options?: {
-      signal?: AbortSignal;
-      scope?: Partial<RequestScope>;
-      hops?: number;
-      peerChain?: string | null;
-      paperclip?: PaperclipRequestContext;
-      silent?: boolean;
-      /**
-       * Skip memory write-back for this call. Internal probes (e.g. the
-       * observability health ping) must not pollute any partition's memory
-       * with a fixed probe exchange — see hunt-2 suspect S-C2.
-       */
-      skipMemoryWriteBack?: boolean;
-      /**
-       * Bypass response/semantic cache lookup and do not store this response
-       * back into the cache. Used by benchmark/eval runners via
-       * `X-Eluvix-Cache-Bypass: 1` or `Cache-Control: no-store`.
-       */
-      bypassCache?: boolean;
-      /**
-       * Skip both memory recall and memory write-back for isolated benchmark
-       * runs via `X-Eluvix-Skip-Memory: 1`.
-       */
-      skipMemory?: boolean;
-    }
+    options?: RouteChatCompletionOptions
   ): Promise<Response> {
     const hops = mergeEffectiveHops(options?.hops ?? 0, options?.paperclip);
     // Cap is 3, not 2: audit M2 made hops actually increment on peer
