@@ -29,6 +29,13 @@ export type ApiKeyScope =
   | 'prompts'
   | 'webhooks'
   | 'paperclip'
+  | 'report'
+  // Persona/domain scopes (personas Phase 1): `persona:<id>` restricts a
+  // key to the listed personas; `domain:<name>` grants read access to a
+  // memory/report domain (health/finance/farm/grants/...). Keys without
+  // any persona: entry keep legacy behaviour (any persona).
+  | `persona:${string}`
+  | `domain:${string}`
   | '*';
 
 export interface AuthConfig {
@@ -165,6 +172,8 @@ export interface NamedApiKey {
   maxDailySpendUsd?: number;
   rpm?: number;
   paperclip?: PaperclipKeyPolicy;
+  /** Persona this key defaults to when a request names none. */
+  persona?: string;
   createdAt: string;
 }
 
@@ -305,6 +314,7 @@ export function createNamedApiKey(
     maxDailySpendUsd?: number;
     rpm?: number;
     paperclip?: PaperclipKeyPolicy;
+    persona?: string;
     actorId?: string;
   },
   appName = 'eluvix'
@@ -355,6 +365,7 @@ export function createNamedApiKey(
       : {}),
     ...(typeof input.rpm === 'number' && input.rpm > 0 ? { rpm: input.rpm } : {}),
     ...(input.paperclip ? { paperclip: input.paperclip } : {}),
+    ...(input.persona?.trim() ? { persona: input.persona.trim().toLowerCase() } : {}),
     createdAt,
   };
 
@@ -477,6 +488,7 @@ export function resolveBearerToken(
   maxDailySpendUsd?: number;
   rpm?: number;
   paperclip?: PaperclipKeyPolicy;
+  persona?: string;
 } {
   if (!token) {
     return { valid: false, reason: 'invalid-key', userId: 'default', origin: 'client' };
@@ -645,6 +657,7 @@ export function resolveBearerToken(
         maxDailySpendUsd: entry.maxDailySpendUsd,
         rpm: entry.rpm,
         ...(entry.paperclip ? { paperclip: entry.paperclip } : {}),
+        ...(entry.persona ? { persona: entry.persona } : {}),
       };
     }
   }
