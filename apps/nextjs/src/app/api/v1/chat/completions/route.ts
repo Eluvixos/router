@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       { status: keyAuth.status }
     );
   }
-  const { rawToken, userId: keyUserId, role: keyRole, credentialId: keyCredentialId, origin: keyOrigin, hasPaperclipScope: keyHasPaperclipScope, paperclipPolicy: keyPaperclipPolicy } = keyAuth;
+  const { rawToken, userId: keyUserId, role: keyRole, credentialId: keyCredentialId, origin: keyOrigin, hasPaperclipScope: keyHasPaperclipScope, paperclipPolicy: keyPaperclipPolicy, scopes: keyScopes, persona: keyPersona } = keyAuth;
 
   let body: any;
   try {
@@ -129,7 +129,8 @@ export async function POST(req: Request) {
       sessionId:
         req.headers.get('x-eluvix-session') ||
         (typeof body.metadata?.sessionId === 'string' ? body.metadata.sessionId : undefined),
-      origin
+      origin,
+      scopes: keyScopes || (sessionIdentity ? ['*'] : undefined)
     };
     const hops = Math.max(0, parseInt(req.headers.get('x-eluvix-hops') || '0', 10) || 0);
     const headerPromptRef = req.headers.get('x-eluvix-prompt');
@@ -237,6 +238,8 @@ export async function POST(req: Request) {
     // Use the core routing logic
     const response = await router.routeChatCompletion(body, {
       signal: req.signal,
+      persona: req.headers.get('x-eluvix-persona') || undefined,
+      keyPersona,
       scope,
       hops: effectiveHops,
       peerChain,
@@ -435,8 +438,14 @@ export async function POST(req: Request) {
       headers: traceHeaders
     });
   } catch (error) {
-    const err = error as Error;
+    const err = error as Error & { code?: string };
     const msg = err.message || 'Internal server error';
+    if (err.code === 'unknown_persona' || err.code === 'persona_forbidden') {
+      return NextResponse.json(
+        { error: { message: msg, type: 'invalid_request_error', param: 'persona', code: err.code } },
+        { status: err.code === 'persona_forbidden' ? 403 : 400 }
+      );
+    }
     const kind = classifyChatError(err);
 
     if (kind === 'loop-detected') {

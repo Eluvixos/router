@@ -92,7 +92,8 @@ export function isProtectedMutationPath(pathname: string): boolean {
     // (audit M29) — the handlers re-check readonly as defense in depth.
     pathname.startsWith('/api/v1/vllm') ||
     pathname.startsWith('/api/v1/distillation') ||
-    pathname.startsWith('/api/v1/keys')
+    pathname.startsWith('/api/v1/keys') ||
+    pathname.startsWith('/api/v1/report')
   );
 }
 
@@ -170,6 +171,8 @@ export async function middleware(req: NextRequest) {
           normalizedApiPath.startsWith('/api/v1/webhooks') ||
           normalizedApiPath.startsWith('/api/v1/keys') ||
           normalizedApiPath.startsWith('/api/v1/vllm') ||
+          normalizedApiPath.startsWith('/api/v1/report') ||
+          normalizedApiPath.startsWith('/api/v1/personas') ||
           normalizedApiPath.startsWith('/api/v1/paperclip'))
       ) {
         return NextResponse.next();

@@ -627,6 +627,28 @@ export function redactConfigForApi(config: RouterConfig): any {
   // webhook secret/URL (audits H8/S6): same redaction as the dedicated
   // /api/v1/ztagent route, so GET /api/v1/config cannot leak them to
   // operator/readonly sessions.
+  // Connector credentials (personas Phase 1): Paperclip API key and
+  // GitHub token — SecretRef pointers stay visible, literals never do.
+  if (clone.connectors && typeof clone.connectors === 'object') {
+    const redactSecretField = (obj: any, field: string, flag: string) => {
+      if (!obj || typeof obj !== 'object' || !(field in obj)) return;
+      const value = obj[field];
+      const configured = typeof value === 'string' && value.trim().length > 0;
+      const isRef = configured && isSecretReference(value.trim());
+      const { [field]: _dropped, ...rest } = obj;
+      return { ...rest, ...(isRef ? { [field]: value.trim() } : {}), [flag]: configured };
+    };
+    if (clone.connectors.paperclip) {
+      clone.connectors.paperclip =
+        redactSecretField(clone.connectors.paperclip, 'apiKey', 'apiKeyConfigured') ??
+        clone.connectors.paperclip;
+    }
+    if (clone.connectors.github) {
+      clone.connectors.github =
+        redactSecretField(clone.connectors.github, 'token', 'tokenConfigured') ??
+        clone.connectors.github;
+    }
+  }
   if (clone.ztAgent && typeof clone.ztAgent === 'object') {
     clone.ztAgent = redactZtAgentConfigForApi(clone.ztAgent);
   }
@@ -714,6 +736,23 @@ function preserveStoredApiKeys(newConfig: RouterConfig): void {
       }
     }
   }
+  const incomingConn = (newConfig as any).connectors;
+  const storedConn = (activeConfig as any).connectors;
+  if (incomingConn && typeof incomingConn === 'object' && storedConn && typeof storedConn === 'object') {
+    const preserveConn = (incoming: any, stored: any, field: string, flag: string) => {
+      if (!incoming || typeof incoming !== 'object') return;
+      if (typeof incoming[field] !== 'string' || incoming[field].trim().length === 0) {
+        if (stored && typeof stored[field] === 'string' && stored[field].trim()) {
+          incoming[field] = stored[field];
+        } else if (field in incoming) {
+          delete incoming[field];
+        }
+      }
+      delete incoming[flag];
+    };
+    preserveConn(incomingConn.paperclip, storedConn.paperclip, 'apiKey', 'apiKeyConfigured');
+    preserveConn(incomingConn.github, storedConn.github, 'token', 'tokenConfigured');
+  }
   // Hunt-3 C-M5 companion: redactConfigForApi strips the observability
   // secrets, so a redacted config posted back must inherit the stored
   // values — otherwise the first editor save after the redaction would
@@ -757,6 +796,12 @@ export function saveConfig(newConfig: RouterConfig): RouterConfig {
   }
   if ((newConfig as any).integrations?.paperclip?.hmacSecret === '[REDACTED]') {
     delete (newConfig as any).integrations.paperclip.hmacSecret;
+  }
+  if ((newConfig as any).connectors?.paperclip?.apiKey === '[REDACTED]') {
+    delete (newConfig as any).connectors.paperclip.apiKey;
+  }
+  if ((newConfig as any).connectors?.github?.token === '[REDACTED]') {
+    delete (newConfig as any).connectors.github.token;
   }
   preserveStoredApiKeys(newConfig);
   validateConfig(newConfig);

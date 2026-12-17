@@ -111,6 +111,8 @@ export type NamedChatKeyResolution =
       origin?: RequestScope['origin'];
       hasPaperclipScope: boolean;
       paperclipPolicy?: PaperclipKeyPolicy;
+      scopes?: ApiKeyScope[];
+      persona?: string;
     }
   | {
       ok: false;
@@ -179,6 +181,8 @@ export function resolveNamedScopedApiKey(
       resolved.scopes.includes('*') ||
       resolved.scopes.includes('paperclip'),
     paperclipPolicy: resolved.paperclip,
+    scopes: resolved.scopes,
+    persona: resolved.persona,
   };
 }
 

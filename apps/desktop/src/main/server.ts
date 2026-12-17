@@ -38,6 +38,9 @@ import {
   sanitizePaperclipIntegrationForDisplay,
   sanitizePaperclipKeyPolicyForDisplay,
   mergeEffectiveHops,
+  listPersonas,
+  resolvePersona,
+  PersonaError,
   listNamedApiKeys,
   createNamedApiKey,
   revokeNamedApiKey,
@@ -943,9 +946,11 @@ export class DesktopRouterServer extends EventEmitter {
 
         const upstreamResponse = await (async () => {
           try {
+            const personaHeader = req.headers['x-eluvix-persona'];
             return await this.router.routeChatCompletion(chatReq, {
               signal: abortController.signal,
-              scope: { userId: 'default', origin: 'client' },
+              persona: Array.isArray(personaHeader) ? personaHeader[0] : personaHeader,
+              scope: { userId: 'default', origin: 'client', scopes: ['*'] },
               hops: effectiveHops,
               paperclip,
               bypassCache,
@@ -2357,6 +2362,70 @@ export class DesktopRouterServer extends EventEmitter {
           res.end(JSON.stringify({ id, deleted: true }));
           return;
         }
+      }
+
+      // Personas Phase 1: secretary progress report + persona list.
+      // Admin-token routes by default (isDesktopAdminRoute fail-closed).
+      if ((pathname === '/v1/report' || pathname === '/api/v1/report') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+          return;
+        }
+        const personaHeader = req.headers['x-eluvix-persona'];
+        const requestedPersona =
+          (Array.isArray(personaHeader) ? personaHeader[0] : personaHeader) ||
+          (typeof body?.persona === 'string' ? body.persona : null) ||
+          'secretary';
+        try {
+          const resolved = resolvePersona({
+            requestedId: requestedPersona,
+            scopes: ['*'],
+            custom: this.router.getConfig()?.personas,
+          });
+          if (!resolved || resolved.persona.id !== 'secretary') {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Progress reports are a secretary-persona function.', code: 'persona_forbidden' } }));
+            return;
+          }
+        } catch (err) {
+          if (err instanceof PersonaError) {
+            res.writeHead(err.code === 'persona_forbidden' ? 403 : 400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        const since =
+          body && 'since' in body
+            ? typeof body.since === 'string'
+              ? body.since
+              : null
+            : undefined;
+        const report = await this.router.progressReport({ userId: 'default', since });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify(report));
+        return;
+      }
+
+      if ((pathname === '/v1/personas' || pathname === '/api/v1/personas') && req.method === 'GET') {
+        const personas = listPersonas(this.router.getConfig()?.personas).map((persona) => ({
+          id: persona.id,
+          name: persona.name,
+          description: persona.description,
+          voice: persona.voice,
+          modelTier: persona.modelTier,
+          toolAllowlist: persona.toolAllowlist,
+          memoryScopes: persona.memoryScopes,
+          readOnly: Boolean(persona.readOnly),
+        }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ personas }));
+        return;
       }
 
       // Paperclip Integration Routes (`/v1/paperclip/*` & `/api/v1/paperclip/*`)
