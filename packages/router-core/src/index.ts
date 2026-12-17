@@ -1503,7 +1503,7 @@ export class Eluvix {
     const personaRequest: ChatRequest = {
       ...request,
       ...(modelIsAuto ? { model: persona.modelTier.virtualModel } : {}),
-      tools: personaTools,
+      tools: personaTools ?? undefined,
       tool_choice: filterToolChoiceForPersona(persona, request.tool_choice, personaTools),
       messages: [
         { role: 'system', content: persona.systemPrompt },
