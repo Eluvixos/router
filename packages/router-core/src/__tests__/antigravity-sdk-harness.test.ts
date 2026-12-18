@@ -115,7 +115,12 @@ function writeStub(scenario: Record<string, unknown> = {}): Stub {
   const scenarioPath = path.join(dir, 'scenario.json');
   fs.writeFileSync(script, STUB_RUNNER, 'utf-8');
   fs.writeFileSync(scenarioPath, JSON.stringify(scenario), 'utf-8');
-  return { command: ['node', script, recordPath, scenarioPath], recordPath };
+  // process.execPath, not bare 'node': findOnPath skips group/world-writable
+  // PATH dirs, so on GitHub-hosted runners the toolcache node dir is skipped
+  // and bare 'node' is "not found on PATH" (17 CI failures on PR #68). The
+  // explicit interpreter path hits resolveCliExecutable's own-interpreter
+  // exemption, like the multica/ACP stub agents.
+  return { command: [process.execPath, script, recordPath, scenarioPath], recordPath };
 }
 
 function readRecords(recordPath: string): any[] {
