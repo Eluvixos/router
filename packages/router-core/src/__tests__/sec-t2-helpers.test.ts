@@ -21,6 +21,7 @@ const PC_HMAC_B = 'ELUVIX_PAPERCLIP_HMAC' + '_SECRET';
 const PC_TEST_HMAC = 'ELUVIX_PC_TEST_HMAC' + '_SECRET';
 const TEST_UPSTREAM = 'ELUVIX_TEST_UPSTREAM' + '_SECRET';
 const CLAUDEMEM = 'CLAUDE_MEM_LOCAL_API' + '_TOKEN';
+const ELUVIX_KEY = 'ELUVIX' + '_API_KEY';
 // Non-ELUVIX_* name: buildChildEnv strips every ELUVIX_* var except
 // ELUVIX_ORIGIN/ELUVIX_HOPS (router config/secrets must not reach agents).
 const KEEP = 'OPERATOR_KEEP_ME';
@@ -39,6 +40,7 @@ describe('H-1: buildChildEnv denylist scrub (D3)', () => {
     delete process.env[PC_TEST_HMAC];
     delete process.env[TEST_UPSTREAM];
     delete process.env[CLAUDEMEM];
+    delete process.env[ELUVIX_KEY];
     delete process.env[KEEP];
   });
 
@@ -55,6 +57,7 @@ describe('H-1: buildChildEnv denylist scrub (D3)', () => {
     process.env[PC_TEST_HMAC] = 'dummy-pc-test';
     process.env[TEST_UPSTREAM] = 'dummy-upstream';
     process.env[CLAUDEMEM] = 'dummy-claudemem';
+    process.env[ELUVIX_KEY] = 'elx_dummy';
     process.env[KEEP] = 'keep-me';
 
     const env = buildChildEnv({ ELUVIX_ORIGIN: 'harness' });
@@ -80,12 +83,16 @@ describe('H-1: buildChildEnv denylist scrub (D3)', () => {
     // a spawned agent holding it could call the local ClaudeMem worker
     // as the router.
     expect(env[CLAUDEMEM]).toBeUndefined();
+    // ELUVIX_API_KEY is denylisted like MULTICA_TOKEN: the harness2
+    // adapter is the single spawn site that may carry the chat-scoped
+    // gateway key, via direct assignment after buildChildEnv returns.
+    expect(env[ELUVIX_KEY]).toBeUndefined();
     expect(env[KEEP]).toBe('keep-me');
     expect(env.ELUVIX_ORIGIN).toBe('harness');
     expect(typeof env.PATH).toBe('string');
     // The denylist constant itself names exactly the scrubbed keys.
     expect([...CHILD_ENV_DENYLIST].sort()).toEqual(
-      [ADMIN_PW, MEM0, MULTICA, NEXTAUTH, OVK, BAO, VAULT, PC_HMAC_A, PC_HMAC_B, PC_TEST_HMAC, TEST_UPSTREAM, CLAUDEMEM].sort()
+      [ADMIN_PW, MEM0, MULTICA, NEXTAUTH, OVK, BAO, VAULT, PC_HMAC_A, PC_HMAC_B, PC_TEST_HMAC, TEST_UPSTREAM, CLAUDEMEM, ELUVIX_KEY].sort()
     );
   });
 

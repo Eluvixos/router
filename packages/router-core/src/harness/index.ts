@@ -15,6 +15,7 @@ export * from './a2a.js';
 export * from './multica.js';
 export * from './multica-ingestion.js';
 export * from './antigravity-sdk.js';
+export * from './harness2.js';
 
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
@@ -25,6 +26,7 @@ import { forwardLettaHarness } from './letta.js';
 import { forwardMastraHarness } from './mastra.js';
 import { forwardMulticaHarness } from './multica.js';
 import { forwardAntigravitySdkHarness } from './antigravity-sdk.js';
+import { forwardHarness2Harness } from './harness2.js';
 import type { MulticaIngestionDeps } from './multica-ingestion.js';
 import { forwardOpencodeHarness } from './opencode.js';
 import { forwardOpenHandsHarness } from './openhands.js';
@@ -66,6 +68,9 @@ export function resolveHarnessKind(upstream: UpstreamConfig): HarnessKind {
   }
   if (endpoint.startsWith('antigravity-sdk://')) {
     return 'antigravity-sdk';
+  }
+  if (endpoint.startsWith('harness2://')) {
+    return 'harness2';
   }
   return 'trueforge';
 }
@@ -115,6 +120,9 @@ export async function forwardHarnessRequest(
   }
   if (kind === 'antigravity-sdk') {
     return forwardAntigravitySdkHarness(upstream, request, timeoutMs, clientSignal, scope, hops);
+  }
+  if (kind === 'harness2') {
+    return forwardHarness2Harness(upstream, request, timeoutMs, clientSignal, scope, hops);
   }
 
   // kind === 'hermes': OpenAI-compatible HTTP endpoint with origin + hop headers

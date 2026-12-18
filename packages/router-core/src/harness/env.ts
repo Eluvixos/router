@@ -41,6 +41,16 @@ export const CHILD_ENV_DENYLIST: readonly string[] = [
   // subprocesses, so no grandchild of an Eluvix dispatch can inherit it
   // through the CLI — see harness/multica.ts.
   'MULTICA_TOKEN',
+  // ELUVIX_API_KEY: the chat-scoped gateway key a harness dispatch hands
+  // its executor/improver so they can call back into Eluvix. The
+  // harness2 adapter is the ONE spawn site that may carry it, injected by
+  // direct assignment AFTER buildChildEnv returns (same pattern as
+  // MULTICA_TOKEN above). The ^ELUVIX_ deny pattern already strips it
+  // everywhere; the explicit entry documents the single intended
+  // injection point. Upstream Harness² does not scrub this name, so it
+  // reaches the agent shell — the key must be chat-scoped/capped/
+  // revocable (see harness/harness2.ts).
+  'ELUVIX_API_KEY',
   // BAO_TOKEN / VAULT_TOKEN: the router uses them (secrets.ts) to fetch
   // upstream API keys from a Vault/Bao server. A spawned agent holding
   // one can read every SecretRef-stored upstream key (hunt-3 B-M5).

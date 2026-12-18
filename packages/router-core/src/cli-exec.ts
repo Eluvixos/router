@@ -54,11 +54,13 @@ export const ACP_CLI_BINARIES: readonly string[] = [
 export const MULTICA_CLI_BINARIES: readonly string[] = ['multica'];
 
 /**
- * Python interpreters for the Antigravity SDK harness runner. The operator
- * installs `google-antigravity` into their own Python (system or venv);
- * Eluvix never bundles the SDK. A venv interpreter resolves through its
- * symlink to the real python binary — the versioned-suffix rule in
- * resolveCliExecutable accepts `python3.12`-style targets.
+ * Python interpreters for shipped-runner harnesses (antigravity-sdk,
+ * harness2). The runner scripts are Eluvix's own assets; the interpreter
+ * is the operator's, where they installed the third-party framework
+ * (google-antigravity / Harness²) — Eluvix never bundles either. A venv
+ * interpreter resolves through its symlink to the real python binary;
+ * versioned names (`python3.12`) pass via the resolver's versioned-suffix
+ * rule.
  */
 export const PYTHON_CLI_BINARIES: readonly string[] = ['python3', 'python'];
 

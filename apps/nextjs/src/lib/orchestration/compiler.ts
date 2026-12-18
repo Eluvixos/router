@@ -1219,6 +1219,8 @@ function generateEluvixConfig(
         ? 'http://localhost:8080'
         : kind === 'antigravity-sdk'
         ? 'antigravity-sdk://local'
+        : kind === 'harness2'
+        ? 'harness2://deep'
         : 'http://localhost:8642/v1';
     const tierInfo = tierMap.get(node.id) || {
       tierId: 'tier-3',
@@ -1368,6 +1370,44 @@ function generateEluvixConfig(
             : {})
         }
       : null;
+    // Harness² deep/batch options (kind 'harness2' only). Emitted only
+    // when set and non-default, so existing graphs compile identically
+    // (snapshot stability): k=1, mode parallel, executor opencode, and
+    // the 30m timeout are the adapter defaults and stay out of config.
+    const harness2Opts =
+      node.data?.harness2 && typeof node.data.harness2 === 'object'
+        ? (node.data.harness2 as Record<string, any>)
+        : null;
+    const harness2Cfg = harness2Opts
+      ? {
+          ...(harness2Opts.home ? { home: String(harness2Opts.home) } : {}),
+          ...(harness2Opts.pythonPath ? { pythonPath: String(harness2Opts.pythonPath) } : {}),
+          ...(harness2Opts.runnerPath ? { runnerPath: String(harness2Opts.runnerPath) } : {}),
+          ...(harness2Opts.executor && harness2Opts.executor !== 'opencode'
+            ? { executor: String(harness2Opts.executor) }
+            : {}),
+          ...(harness2Opts.solverModel ? { solverModel: String(harness2Opts.solverModel) } : {}),
+          ...(harness2Opts.improverModel
+            ? { improverModel: String(harness2Opts.improverModel) }
+            : {}),
+          ...(harness2Opts.codexModel ? { codexModel: String(harness2Opts.codexModel) } : {}),
+          ...(harness2Opts.gatewayUrl ? { gatewayUrl: String(harness2Opts.gatewayUrl) } : {}),
+          ...(harness2Opts.k !== undefined && Number(harness2Opts.k) !== 1
+            ? { k: Number(harness2Opts.k) }
+            : {}),
+          ...(harness2Opts.mode && harness2Opts.mode !== 'parallel'
+            ? { mode: String(harness2Opts.mode) }
+            : {}),
+          ...(harness2Opts.workspaceDir
+            ? { workspaceDir: String(harness2Opts.workspaceDir) }
+            : {}),
+          ...(harness2Opts.runsDir ? { runsDir: String(harness2Opts.runsDir) } : {}),
+          ...(harness2Opts.timeoutMs !== undefined &&
+          Number(harness2Opts.timeoutMs) !== 30 * 60 * 1000
+            ? { timeoutMs: Number(harness2Opts.timeoutMs) }
+            : {})
+        }
+      : null;
     const vcApproveTools = harnessAc
       ? resolveArtCraftAutoApproveTools(harnessAc)
       : harnessVc
@@ -1423,6 +1463,7 @@ function generateEluvixConfig(
         ...(node.data?.editorModel ? { editorModel: String(node.data.editorModel) } : {}),
         ...(multicaCfg ? { multica: multicaCfg } : {}),
         ...(sdkCfg ? { antigravitySdk: sdkCfg } : {}),
+        ...(harness2Cfg && Object.keys(harness2Cfg).length > 0 ? { harness2: harness2Cfg } : {}),
         ...(node.data?.repoMapTokens !== undefined ? { repoMapTokens: Number(node.data.repoMapTokens) } : {}),
         ...(node.data?.editFormat ? { editFormat: String(node.data.editFormat) } : {}),
         ...(node.data?.aciProfile ? { aciProfile: String(node.data.aciProfile) } : {}),
@@ -2143,7 +2184,7 @@ function generateBifrostYaml(
 
   harnessNodes.forEach(node => {
     const kind = String(node.data?.kind || 'trueforge');
-    const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : kind === 'antigravity-sdk' ? 'antigravity-sdk://local' : 'acp://goose'));
+    const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : kind === 'antigravity-sdk' ? 'antigravity-sdk://local' : kind === 'harness2' ? 'harness2://deep' : 'acp://goose'));
     const agentId = String(node.data?.agentId || 'default');
     const approvalPolicy = String(node.data?.approvals || node.data?.approvalPolicy || 'auto-approve-readonly');
     yaml += `  - id: ${yamlScalar(node.id)}\n`;

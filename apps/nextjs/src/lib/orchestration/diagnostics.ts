@@ -36,7 +36,8 @@ export interface GraphDiagnostic {
     | 'ELUVIX_PEER_SELF_LOOP'
     | 'ZTAGENT_INVALID_URL'
     | 'ZTAGENT_WEAK_ENFORCEMENT'
-    | 'ANTIGRAVITY_SDK_MISCONFIGURED';
+    | 'ANTIGRAVITY_SDK_MISCONFIGURED'
+    | 'HARNESS2_UNRESTRICTED_EXECUTOR';
   message: string;
   nodeIds: string[];
   details?: Record<string, any>;
@@ -491,6 +492,29 @@ export function analyzeGraphDiagnostics(
         code: 'ZTAGENT_WEAK_ENFORCEMENT',
         message: `ZTAgent node "${ztNode.id}" is in enforced mode with both containment blocklist and OPA disabled.`,
         nodeIds: [ztNode.id],
+      });
+    }
+  }
+
+  for (const harnessNode of nodes.filter((n) => n.type === 'harnessNode')) {
+    const d = (harnessNode.data || {}) as Record<string, any>;
+    if (d.kind === 'harness2') {
+      const executor = String(d.harness2?.executor || 'opencode');
+      diagnostics.push({
+        id: `harness2-unrestricted-executor-${harnessNode.id}`,
+        severity: 'warning',
+        code: 'HARNESS2_UNRESTRICTED_EXECUTOR',
+        message:
+          `Harness² node "${String(d.label || harnessNode.id)}" runs an autonomous ` +
+          `executor (${executor}) with unrestricted network access` +
+          (executor === 'codex'
+            ? ' and Codex approvals/sandbox disabled upstream'
+            : '') +
+          `. It is cloud-classified for egress unless you assert locality, ` +
+          `and the gateway key it holds reaches the agent shell — use a ` +
+          `chat-scoped, spend-capped elx_ key and an isolated workspace.`,
+        nodeIds: [harnessNode.id],
+        details: { executor },
       });
     }
   }

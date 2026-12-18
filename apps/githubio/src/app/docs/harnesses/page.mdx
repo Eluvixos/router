@@ -32,6 +32,7 @@ Eluvix natively integrates 10 self-hosted and federated agent harness paradigms:
 | **Hermes** | OpenAI-Compatible | `http://127.0.0.1:8642` | Generalized agent proxying, function calling loops |
 | **Multica** | Operator CLI dispatch | `http://localhost:8080` (server) | Dispatch coding work to Multica agents, review-gated |
 | **Antigravity SDK** | Python runner (stdio JSON-lines) | `antigravity-sdk://local` | Google Antigravity SDK agent on LiteRT / local OpenAI / Gemini models |
+| **Harness²** | Shipped Python runner (stdio JSON) | `harness2://deep` | Deep/batch tier: recursive harness refinement of one ad-hoc task |
 
 ---
 
@@ -406,3 +407,61 @@ What works today:
 - Run the SDK agent on local models directly (Path 1 or 2 above), outside Eluvix routing.
 - Route other clients through Eluvix to a `litert` upstream (Local Engines docs) for Switchyard policy, spend caps, and observability over the same on-device models.
 - Use the `agy` CLI upstream (`type: "antigravity"`) when the agent should run on cloud Gemini models through Eluvix.
+
+---
+
+## 8. Harness² Harness — Deep/Batch Recursive Refinement
+
+[Harness²](https://github.com/google-research/harness2) (google-research, Apache-2.0) is recursive harness refinement: an executor agent attempts the task while an improver model proposes, probes, and composes edits to the harness around it — system prompt, guardrails, memory, tool guidance, subagents, skills, scripts, and plugins — then a selector picks the final deliverable. The Harness² harness (`model: harness/harness2`) wraps it as a deep/batch-tier node for work that is worth minutes of compute, not an interactive turn.
+
+This integration is built on Harness²: Eluvix spawns a shipped Python runner under the operator's own Python, where the operator installed Harness² at the pinned commit `6868817518876de8fd170c6a8354daca273b6191` (upstream has no releases or tags). Eluvix never bundles or vendors Harness² or any benchmark. For the reverse direction — Eluvix serving solver/improver models to a benchmark sweep you run yourself — see the configurator recipe, "Eluvix as a Harness² Model Backend".
+
+### How a dispatch works
+
+Harness² ships no single-task prompt CLI; it is benchmark-shaped. The runner uses the programmatic path the pinned source exposes: it implements the `BenchmarkAdapter` protocol (`harness2/core/spec.py`) for one ad-hoc task and drives `core.schedule.run_task` — `k` base rollouts, one recursion mode, blind selection, `summary.json` artifacts. No judge is involved; selection is proposer-based upstream, so no Vertex judge credentials are needed for this node.
+
+1. The adapter resolves the operator's Python through the spawn gate (`PYTHON_CLI_BINARIES`) and spawns the shipped runner (`assets/harness2-runner.py`) as its own process group, JSON job spec on stdin, JSON-lines events on stdout.
+2. Each rollout works on an isolated copy of the workspace (per-request under the XDG data dir unless `workspaceDir` is configured; the source directory is never mutated). The executor is instructed to write its deliverable under `output/` (`output/answer.md` for text).
+3. The selected run's deliverable is returned as the chat completion, with a provenance footer naming the run id and the `summary.json` artifact path. Response headers carry `X-Eluvix-Harness2-Run` and `X-Eluvix-Harness2-Usage` (`reported` when run artifacts expose cost, otherwise `unknown` — token counts are not exposed by the artifacts and are never invented). Extraction reads `output/*` text files from the selected run directory; if none exist it falls back to the executor's final message from the captured event stream. That fallback is heuristic.
+4. Batch tier: the dispatch timeout is the harness's own budget (`timeoutMs`, default 30 minutes, bounded 1 minute to 4 hours), replacing the router's interactive timeout for this upstream. Abort or timeout kills the whole process group, executor grandchildren included. Tool-bearing requests are refused rather than silently stripped, and approval policy `never` refuses dispatch.
+
+### Executors and models
+
+- **OpenCode (default)** — Harness²'s pinned OpenCode checkout launched via bun. Solver and improver models use `provider/model` syntax and default to `eluvix/qwen2.5-coder`, so model traffic routes back through this gateway (declare the model id in the `eluvix` provider block; see the configurator recipe). The improver defaults to the solver. The improver/selector channel is OpenCode even when the executor is Codex — upstream proposer channels are independent of the solver substrate.
+- **Codex (`executor: "codex"`)** — codex-cli against the Eluvix Responses API (`gatewayUrl`, default `http://127.0.0.1:3588/api/v1`; bare model id via `codexModel` or the solver id minus its provider prefix). Only function tools are translated by the Responses adapter and reasoning items are not round-tripped; validate tool behavior on a single task first.
+
+Recursion budget `k` (default 1, bounded 1–5) and `mode` (`parallel` default, or `sequential`) trade spend for refinement depth: each task is roughly `4k` executor rollouts plus `3k` improver sessions upstream.
+
+### Auth, locality, and guardrails
+
+- Auth is a chat-scoped, spend-capped, revocable `elx_...` key on the upstream `apiKey` (literal or SecretRef), resolved per call and injected into the direct child's environment only — never in argv, never in `process.env`. Upstream, `ELUVIX_API_KEY` is not on Harness²'s credential scrub list (`SCRUB_ENV`), so it reaches the executor/improver processes and the agent shell. That is what makes the gateway callback work, and exactly why the key must be chat-scoped and capped: recursion multiplies model calls, and the cap is the hard spend bound. The adapter refuses anonymous dispatch and non-`elx_` credentials.
+- **Locality is cloud by default, fail closed.** Nothing derives locality from the endpoint or the loopback gateway URL. Setting `providerIsLocal: true` is the operator's assertion that every model this node can reach is local; only then does the node satisfy `egressPolicy: local-only`. The Eluvix Visual Node Routing Editor raises a diagnostics warning on every Harness² node for the posture below.
+- **Executor network access is unrestricted upstream**, and Codex runs with approvals and sandbox disabled (`--dangerously-bypass-approvals-and-sandbox`). The OpenCode executor gets an `external_directory` permission fence around its workspace, but its shell tools still run as the operator user. Run this node on a machine and account you would hand to an autonomous agent, restrict executor egress at the network level after setup, and keep the key cap low until a first task proves out.
+- The gateway URL is validated with the SSRF guard (loopback/LAN carve-out) before it reaches the runner. Nested dispatch forwards and increments the hop count (`ELUVIX_HOPS` in the child environment).
+
+### Upstream config
+
+```json
+{
+  "id": "harness2-deep",
+  "name": "Harness² Deep Tier",
+  "type": "harness",
+  "endpoint": "harness2://deep",
+  "models": ["harness/harness2"],
+  "apiKey": "env:ELUVIX_HARNESS2_KEY",
+  "harness": {
+    "kind": "harness2",
+    "approvals": "surface",
+    "sessionMode": "per-request",
+    "harness2": {
+      "home": "/home/operator/harness2",
+      "executor": "opencode",
+      "solverModel": "eluvix/qwen2.5-coder",
+      "k": 1,
+      "mode": "parallel"
+    }
+  }
+}
+```
+
+Install Harness² first (pinned commit, Python 3.12, uv — see the configurator recipe §1), including the benchmark dependencies that fetch the pinned OpenCode checkout and bun under `dependencies/`; `home` points at that checkout and the interpreter defaults to its `.venv/bin/python` (`pythonPath` overrides). The node is opt-in: it is not in the shipped default configs. A live Harness² run against an Eluvix gateway has not been executed yet; treat the first dispatch as the proof and keep the key cap low until it passes.

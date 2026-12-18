@@ -142,6 +142,16 @@ export function isLocalUpstream(upstream: UpstreamConfig): boolean {
     }
     return upstream.harness.providerIsLocal;
   }
+  // Harness² (kind 'harness2') is cloud by default, fail closed: the
+  // executor's network is unrestricted upstream and its models may be
+  // anywhere the operator wired them, so locality is never derived from
+  // the endpoint scheme (harness2://…), an embedded flag, or a loopback
+  // gateway URL. The only way in is the operator's explicit
+  // providerIsLocal assertion, handled by the branch above (and, for
+  // HTTP(S) endpoints, still gated on a loopback/LAN host there).
+  if (upstream.type === 'harness' && upstream.harness?.kind === 'harness2') {
+    return false;
+  }
   const endpoint = (upstream.endpoint || '').trim().toLowerCase();
   if (
     (upstream.harness?.embedded === true &&

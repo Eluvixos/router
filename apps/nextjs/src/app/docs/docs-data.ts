@@ -405,6 +405,35 @@ asyncio.run(main())
           },
         },
         {
+          title: 'Harness² Harness — Deep/Batch Recursive Refinement (Eluvix → Harness²)',
+          body: 'Harness² (google-research/harness2, Apache-2.0, pinned commit 6868817518876de8fd170c6a8354daca273b6191 — upstream has no releases) is recursive harness refinement: an executor agent attempts the task while an improver model proposes, probes, and composes edits to the harness around it, then a selector picks the final deliverable. The harness2 kind (model harness/harness2) wraps it as a deep/batch-tier node. Harness² ships no single-task prompt CLI, so Eluvix ships a Python runner (assets/harness2-runner.py, JSON spec on stdin, JSON-lines events on stdout) that implements the upstream BenchmarkAdapter protocol for one ad-hoc task and drives core.schedule.run_task — k base rollouts, one recursion mode, blind selection, summary.json artifacts, no judge (selection is proposer-based, so no Vertex judge credentials are needed). The runner executes under the operator\'s own Python where the operator installed Harness²; Eluvix never bundles or vendors Harness² or any benchmark. This integration is built on Harness². Executor: OpenCode by default (pinned checkout via bun; solver/improver in provider/model syntax, default eluvix/qwen2.5-coder routed back through this gateway, improver defaults to solver), or Codex against the Eluvix Responses API (gatewayUrl, default http://127.0.0.1:3588/api/v1; only function tools translated, reasoning items not round-tripped). Recursion k defaults to 1 (bounded 1–5), mode parallel (default) or sequential; each task is roughly 4k executor rollouts plus 3k improver sessions. Each rollout works on an isolated workspace copy (per-request under the XDG data dir unless workspaceDir is configured; the source is never mutated) and writes its deliverable under output/; extraction reads output/* text files from the selected run, falling back heuristically to the executor final message. Response headers X-Eluvix-Harness2-Run and X-Eluvix-Harness2-Usage (reported when artifacts expose cost, otherwise unknown — token counts are not exposed and never invented). Batch timeout timeoutMs defaults to 30m (bounded 1m–4h) and replaces the interactive router timeout; abort/timeout kills the whole process group. Tool-bearing requests are refused, approval policy never refuses dispatch. Auth is a chat-scoped, spend-capped, revocable elx_ key on the upstream apiKey (literal or SecretRef), injected into the direct child environment only, never argv; upstream ELUVIX_API_KEY is not scrubbed, so it reaches the executor/improver and the agent shell — the cap is the hard spend bound. Locality is cloud by default, fail closed: providerIsLocal true is the operator assertion that every reachable model is local, and only then does the node satisfy local-only egress. Executor network access is unrestricted upstream and Codex runs with approvals/sandbox disabled; the editor diagnostics warn on every Harness² node. Opt-in only — not in shipped default configs. A live Harness² run against an Eluvix gateway has not been executed yet; keep the key cap low until the first dispatch proves out. For the reverse direction (Eluvix serving solver/improver to a benchmark sweep), see the Configurator recipe.',
+          code: {
+            language: 'json',
+            content: `// Upstream entry (model: "harness/harness2"). The apiKey is a
+// chat-scoped, spend-capped elx_ key — a SecretRef is preferred.
+{
+  "id": "harness2-deep",
+  "name": "Harness² Deep Tier",
+  "type": "harness",
+  "endpoint": "harness2://deep",
+  "models": ["harness/harness2"],
+  "apiKey": "env:ELUVIX_HARNESS2_KEY",
+  "harness": {
+    "kind": "harness2",
+    "approvals": "surface",
+    "sessionMode": "per-request",
+    "harness2": {
+      "home": "/home/operator/harness2",
+      "executor": "opencode",
+      "solverModel": "eluvix/qwen2.5-coder",
+      "k": 1,
+      "mode": "parallel"
+    }
+  }
+}`,
+          },
+        },
+        {
           title: 'Infinite Loop Guard & Hop Limiter (x-eluvix-hops)',
           body: 'When autonomous agents call tools that query gateways, recursive routing loops can burn millions of tokens in minutes. Eluvix tags harness requests with origin: "harness" and increments x-eluvix-hops. If hops >= threshold (default 2), Eluvix rejects the request with HTTP 429 Loop Detected and code agent_recursion_limit_exceeded.',
           code: {
