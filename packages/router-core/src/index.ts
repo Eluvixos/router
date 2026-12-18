@@ -40,6 +40,36 @@ import {
   resolveVirtualTierAlias,
 } from './paperclip-context.js';
 import { dispatchAlertWebhooks } from './webhooks.js';
+import {
+  resolvePersona,
+  personaMemoryPartition,
+  grantedDomainScopes,
+  type Persona,
+} from './personas.js';
+import {
+  buildConnectorsFromConfig,
+  composeProgressReport,
+  type ConnectorsConfig,
+  type ProgressReport,
+} from './connectors.js';
+import {
+  buildDomainConnectorsFromConfig,
+  filterConnectorsByDomainScope,
+  type DomainConnectorsConfig,
+} from './domain-connectors.js';
+import {
+  createDelegationConnector,
+  createDbDelegationStore,
+  type DelegationConfig,
+} from './delegation.js';
+import { createOpenProjectConnector, type OpenProjectConnectorConfig } from './openproject.js';
+import {
+  filterToolsForPersona,
+  filterToolChoiceForPersona,
+  recordDesignerPreference as recordDesignerPreferenceImpl,
+  type BriefingsConfig,
+  type DesignerPreferenceInput,
+} from './briefings.js';
 
 function paperclipLogFields(paperclip?: PaperclipRequestContext) {
   if (!paperclip) return {};
@@ -280,6 +310,14 @@ export interface RouterConfig {
   integrations?: {
     paperclip?: PaperclipIntegrationConfig;
   };
+  /** Custom personas (override built-ins by id). See docs/personas.md. */
+  personas?: Persona[];
+  /** Domain connectors for the secretary progress report. */
+  connectors?: ConnectorsConfig & DomainConnectorsConfig & { openproject?: OpenProjectConnectorConfig };
+  /** Secretary -> coder/designer delegation via Multica (Phase 2). */
+  delegation?: DelegationConfig;
+  /** Proactive secretary briefings (Phase 4). */
+  briefings?: BriefingsConfig;
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
 }
@@ -331,6 +369,12 @@ export * from './batches.js';
 export * from './rerank.js';
 export * from './prompt-registry.js';
 export * from './webhooks.js';
+export * from './personas.js';
+export * from './connectors.js';
+export * from './domain-connectors.js';
+export * from './delegation.js';
+export * from './openproject.js';
+export * from './briefings.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -915,6 +959,13 @@ export interface ChatRequest {
   fabricPolicy?: FabricRoutingPolicy;
   crsPolicy?: CrsPolicy;
   attentionPolicy?: AttentionRoutingPolicy;
+  /**
+   * Persona selection (personas Phase 1): 'coder' | 'designer' |
+   * 'secretary' | custom id. Also accepted via x-eluvix-persona header
+   * at the HTTP layer. Validated against the credential's persona
+   * scopes; unknown/forbidden personas fail closed.
+   */
+  persona?: string;
 }
 
 /**
@@ -932,6 +983,44 @@ export type ResolvedChatRequest = ChatRequest & { model: string };
  * Oldest entries (Map insertion order) are evicted on insert.
  */
 export const MAX_RESPONSE_CACHE_ENTRIES = 500;
+
+/**
+ * Options for `Eluvix.routeChatCompletion`. A named exported interface —
+ * not `Parameters<Eluvix['routeChatCompletionInner']>[1]` — because the
+ * inner method is private: declaration emit drops it, so consumers of the
+ * built .d.ts (desktop, Next.js) saw only the persona fields and every
+ * other option (`signal`, `scope`, `hops`, …) failed excess-property
+ * checks (TS2353 in the desktop build).
+ */
+export interface RouteChatCompletionOptions {
+  signal?: AbortSignal;
+  scope?: Partial<RequestScope>;
+  hops?: number;
+  peerChain?: string | null;
+  paperclip?: PaperclipRequestContext;
+  silent?: boolean;
+  /**
+   * Skip memory write-back for this call. Internal probes (e.g. the
+   * observability health ping) must not pollute any partition's memory
+   * with a fixed probe exchange — see hunt-2 suspect S-C2.
+   */
+  skipMemoryWriteBack?: boolean;
+  /**
+   * Bypass response/semantic cache lookup and do not store this response
+   * back into the cache. Used by benchmark/eval runners via
+   * `X-Eluvix-Cache-Bypass: 1` or `Cache-Control: no-store`.
+   */
+  bypassCache?: boolean;
+  /**
+   * Skip both memory recall and memory write-back for isolated benchmark
+   * runs via `X-Eluvix-Skip-Memory: 1`.
+   */
+  skipMemory?: boolean;
+  /** Persona id from the HTTP layer (x-eluvix-persona header). */
+  persona?: string;
+  /** Persona bound to the caller's API key, if any. */
+  keyPersona?: string;
+}
 
 /**
  * Live router instances, for process-wide per-user cache invalidation
@@ -1386,33 +1475,115 @@ export class Eluvix {
     };
   }
 
+  /**
+   * Persona-aware entry point. Resolves the persona (explicit request
+   * field / options.persona > key-bound persona > none = legacy
+   * behaviour), validates it against the credential scopes proved by
+   * the caller (options.scope.scopes), applies the persona system
+   * prompt + tier policy, and stamps x-eluvix-persona on the response.
+   * Unknown or forbidden personas fail closed with a 403 error.
+   */
   public async routeChatCompletion(
     request: ChatRequest,
-    options?: {
-      signal?: AbortSignal;
-      scope?: Partial<RequestScope>;
-      hops?: number;
-      peerChain?: string | null;
-      paperclip?: PaperclipRequestContext;
-      silent?: boolean;
-      /**
-       * Skip memory write-back for this call. Internal probes (e.g. the
-       * observability health ping) must not pollute any partition's memory
-       * with a fixed probe exchange — see hunt-2 suspect S-C2.
-       */
-      skipMemoryWriteBack?: boolean;
-      /**
-       * Bypass response/semantic cache lookup and do not store this response
-       * back into the cache. Used by benchmark/eval runners via
-       * `X-Eluvix-Cache-Bypass: 1` or `Cache-Control: no-store`.
-       */
-      bypassCache?: boolean;
-      /**
-       * Skip both memory recall and memory write-back for isolated benchmark
-       * runs via `X-Eluvix-Skip-Memory: 1`.
-       */
-      skipMemory?: boolean;
+    options?: RouteChatCompletionOptions
+  ): Promise<Response> {
+    const resolved = resolvePersona({
+      requestedId: options?.persona ?? request.persona ?? null,
+      keyPersonaId: options?.keyPersona ?? null,
+      scopes: options?.scope?.scopes,
+      custom: this.config.personas,
+    });
+    if (!resolved) {
+      return this.routeChatCompletionInner(request, options);
     }
+    const { persona } = resolved;
+    const modelIsAuto =
+      !request.model || request.model === 'auto' || request.model === this.config.defaultModel;
+    const personaTools = filterToolsForPersona(persona, request.tools);
+    const personaRequest: ChatRequest = {
+      ...request,
+      ...(modelIsAuto ? { model: persona.modelTier.virtualModel } : {}),
+      tools: personaTools ?? undefined,
+      tool_choice: filterToolChoiceForPersona(persona, request.tool_choice, personaTools),
+      messages: [
+        { role: 'system', content: persona.systemPrompt },
+        ...(request.messages || []),
+      ],
+    };
+    const response = await this.routeChatCompletionInner(personaRequest, {
+      ...options,
+      scope: {
+        ...options?.scope,
+        personaId: persona.id,
+      },
+    });
+    const headers = new Headers(response.headers);
+    headers.set('x-eluvix-persona', persona.id);
+    headers.set('x-eluvix-persona-voice', persona.voice);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+
+  /**
+   * Secretary progress report: aggregates enabled domain connectors
+   * (Paperclip, GitHub, ...) in parallel with per-connector timeout and
+   * error isolation, tracks last-report time per user for deltas, and
+   * returns structured sections plus a voice-ready spoken summary.
+   * Deterministic composition; no LLM call.
+   */
+  public async progressReport(opts: {
+    userId: string;
+    since?: string | null;
+    timeoutMs?: number;
+    /** Key scopes for domain gating; admin/session callers pass ['*']. */
+    scopes?: string[];
+  }): Promise<ProgressReport> {
+    const since =
+      opts.since !== undefined ? opts.since : dbModule.getLastReportAt(opts.userId);
+    const report = await composeProgressReport({
+      connectors: filterConnectorsByDomainScope(
+        [
+          ...buildConnectorsFromConfig(this.config.connectors),
+          ...buildDomainConnectorsFromConfig(this.config.connectors),
+          ...(this.config.connectors?.openproject?.baseUrl &&
+          this.config.connectors.openproject.enabled !== false
+            ? [createOpenProjectConnector(this.config.connectors.openproject)]
+            : []),
+          ...(this.config.delegation?.multica
+            ? [
+                createDelegationConnector({
+                  config: this.config.delegation,
+                  store: createDbDelegationStore(dbModule.getDb()),
+                }),
+              ]
+            : []),
+        ],
+        opts.scopes
+      ),
+      userId: opts.userId,
+      since,
+      timeoutMs: opts.timeoutMs ?? this.config.connectors?.timeoutMs,
+    });
+    dbModule.setLastReportAt(opts.userId, report.generatedAt);
+    return report;
+  }
+
+  /** Record a designer preference/rejection into persona:designer memory. */
+  public async recordDesignerPreference(input: DesignerPreferenceInput) {
+    return recordDesignerPreferenceImpl(input, {
+      remember:
+        (this as any).contextProvider && this.config.memory?.enabled
+          ? (turn: any, scope: any) => (this as any).contextProvider.remember(turn, { ...scope })
+          : undefined,
+    });
+  }
+
+  private async routeChatCompletionInner(
+    request: ChatRequest,
+    options?: RouteChatCompletionOptions
   ): Promise<Response> {
     const hops = mergeEffectiveHops(options?.hops ?? 0, options?.paperclip);
     // Cap is 3, not 2: audit M2 made hops actually increment on peer
@@ -1460,15 +1631,26 @@ export class Eluvix {
         (typeof request.metadata?.agentId === 'string' ? request.metadata.agentId : undefined),
       companyId: options?.paperclip?.companyId || options?.scope?.companyId,
       issueId: options?.paperclip?.issueId || options?.scope?.issueId,
-      origin: options?.scope?.origin || 'client'
+      origin: options?.scope?.origin || 'client',
+      // Persona id/scopes come only from the wrapper's validated
+      // resolution + proved credential, never request body/metadata.
+      personaId: options?.scope?.personaId,
+      scopes: options?.scope?.scopes
     };
     const rawPcCompany = (scope.companyId || '').trim();
     const sanitizedPcCompany = rawPcCompany
       ? rawPcCompany.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64)
       : '';
-    const memoryScope: RequestScope = sanitizedPcCompany
+    const pcMemoryScope: RequestScope = sanitizedPcCompany
       ? { ...scope, userId: `${scope.userId}::pc:${sanitizedPcCompany}` }
       : scope;
+    // Personas Phase 1: writes land in the persona partition
+    // (`<user>::persona:<id>`); recall merges that partition with the
+    // shared partition and any granted domain partitions (below).
+    // No persona = legacy partition, unchanged.
+    const memoryScope: RequestScope = scope.personaId
+      ? { ...pcMemoryScope, userId: personaMemoryPartition(pcMemoryScope.userId, scope.personaId) }
+      : pcMemoryScope;
     // Audit H5: federated inbound traffic arrives under a single peer
     // credential, so every remote user collapses to that key's identity
     // (often 'default'). Until signed per-request user assertions exist,
@@ -1757,12 +1939,42 @@ export class Eluvix {
     ) {
       try {
         const budgetTokens = this.config.memory.recallBudgetTokens ?? 600;
-        const recallResult = await this.contextProvider.recall(
-          lastUserQuery,
-          memoryScope,
-          budgetTokens,
-          options?.signal
+        // Persona recall merges partitions: persona (own) + shared +
+        // granted domain partitions. Ungranted domains and other
+        // personas' partitions are never queried. Provider-level
+        // enforcement beyond partition selection is a documented gap.
+        const recallScopes: RequestScope[] = [memoryScope];
+        if (scope.personaId) {
+          recallScopes.push(pcMemoryScope);
+          for (const domain of grantedDomainScopes(scope.scopes)) {
+            if (domain === '*') continue;
+            recallScopes.push({
+              ...pcMemoryScope,
+              userId: `${pcMemoryScope.userId}::domain:${domain}`,
+            });
+          }
+        }
+        const recallResults = await Promise.all(
+          recallScopes.map((rs) =>
+            this.contextProvider!.recall(lastUserQuery, rs, budgetTokens, options?.signal)
+              .catch(() => null)
+          )
         );
+        const seenBlockText = new Set<string>();
+        const mergedBlocks = recallResults
+          .flatMap((r) => r?.blocks || [])
+          .filter((b) => {
+            const key = b.text.trim();
+            if (!key || seenBlockText.has(key)) return false;
+            seenBlockText.add(key);
+            return true;
+          });
+        const recallResult = {
+          blocks: mergedBlocks,
+          tokenEstimate: Math.ceil(mergedBlocks.reduce((acc, b) => acc + b.text.length, 0) / 4),
+          provider: this.contextProvider.id,
+          latencyMs: Math.max(0, ...recallResults.map((r) => r?.latencyMs || 0)),
+        };
 
         let usableBlocks = recallResult.blocks;
         if (usableBlocks.length > 0 && this.config.privacyGuard?.enabled) {

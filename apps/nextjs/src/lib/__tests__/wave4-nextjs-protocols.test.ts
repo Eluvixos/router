@@ -85,6 +85,8 @@ describe('Wave 1 Next.js: x-api-key Auth, /v1/messages, /v1/responses, /v1/embed
       userId: 'alice',
       role: 'operator',
       via: 'api-key',
+      // Personas Phase 1: legacy keys carry the '*' scope.
+      scopes: ['*'],
     });
   });
 

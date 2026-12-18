@@ -20,6 +20,18 @@ export interface RequestScope {
   companyId?: string;
   issueId?: string;
   origin: 'client' | 'harness' | 'playground';
+  /**
+   * Resolved persona id for this request (personas Phase 1), set only by
+   * server-side code after resolvePersona validated it against the
+   * credential's scopes — never trusted from request body/metadata alone.
+   * Drives the persona memory partition.
+   */
+  personaId?: string;
+  /**
+   * Credential scopes (persona:<id> / domain:<name> / *) proved by the
+   * caller's key, for persona + memory-domain enforcement in the router.
+   */
+  scopes?: string[];
 }
 
 export interface RecallBlock {

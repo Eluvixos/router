@@ -459,6 +459,11 @@ function initSchema(db: SqliteDb) {
     );
     CREATE INDEX IF NOT EXISTS idx_telemetry_rollups_day_user
       ON telemetry_daily_rollups(day_utc DESC, user_id);
+
+    CREATE TABLE IF NOT EXISTS report_state (
+      user_id TEXT PRIMARY KEY,
+      last_report_at TEXT NOT NULL
+    );
   `);
 }
 
@@ -1823,3 +1828,29 @@ export function listDistillationPairs(
 }
 
 
+
+
+/** Last secretary progress-report timestamp per user (delta tracking). */
+export function getLastReportAt(userId = 'default'): string | null {
+  try {
+    const row = getDb()
+      .prepare('SELECT last_report_at FROM report_state WHERE user_id = ?')
+      .get(userId) as { last_report_at?: string } | undefined;
+    return typeof row?.last_report_at === 'string' ? row.last_report_at : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLastReportAt(userId: string, isoTimestamp: string): void {
+  try {
+    getDb()
+      .prepare(
+        'INSERT INTO report_state (user_id, last_report_at) VALUES (?, ?) ' +
+          'ON CONFLICT(user_id) DO UPDATE SET last_report_at = excluded.last_report_at'
+      )
+      .run(userId, isoTimestamp);
+  } catch {
+    // Delta tracking is best-effort; a failed write must not fail the report.
+  }
+}

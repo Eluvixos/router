@@ -38,6 +38,14 @@ import {
   sanitizePaperclipIntegrationForDisplay,
   sanitizePaperclipKeyPolicyForDisplay,
   mergeEffectiveHops,
+  listPersonas,
+  resolvePersona,
+  PersonaError,
+  createDelegationService,
+  createDbDelegationStore,
+  DelegationError,
+  composeBriefing,
+  mirrorPaperclipGoalsToOpenProject,
   listNamedApiKeys,
   createNamedApiKey,
   revokeNamedApiKey,
@@ -943,9 +951,11 @@ export class DesktopRouterServer extends EventEmitter {
 
         const upstreamResponse = await (async () => {
           try {
+            const personaHeader = req.headers['x-eluvix-persona'];
             return await this.router.routeChatCompletion(chatReq, {
               signal: abortController.signal,
-              scope: { userId: 'default', origin: 'client' },
+              persona: Array.isArray(personaHeader) ? personaHeader[0] : personaHeader,
+              scope: { userId: 'default', origin: 'client', scopes: ['*'] },
               hops: effectiveHops,
               paperclip,
               bypassCache,
@@ -2357,6 +2367,163 @@ export class DesktopRouterServer extends EventEmitter {
           res.end(JSON.stringify({ id, deleted: true }));
           return;
         }
+      }
+
+      // Personas Phase 1: secretary progress report + persona list.
+      // Admin-token routes by default (isDesktopAdminRoute fail-closed).
+      if ((pathname === '/v1/report' || pathname === '/api/v1/report') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+          return;
+        }
+        const personaHeader = req.headers['x-eluvix-persona'];
+        const requestedPersona =
+          (Array.isArray(personaHeader) ? personaHeader[0] : personaHeader) ||
+          (typeof body?.persona === 'string' ? body.persona : null) ||
+          'secretary';
+        try {
+          const resolved = resolvePersona({
+            requestedId: requestedPersona,
+            scopes: ['*'],
+            custom: this.router.getConfig()?.personas,
+          });
+          if (!resolved || resolved.persona.id !== 'secretary') {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Progress reports are a secretary-persona function.', code: 'persona_forbidden' } }));
+            return;
+          }
+        } catch (err) {
+          if (err instanceof PersonaError) {
+            res.writeHead(err.code === 'persona_forbidden' ? 403 : 400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        const since =
+          body && 'since' in body
+            ? typeof body.since === 'string'
+              ? body.since
+              : null
+            : undefined;
+        const report = await this.router.progressReport({ userId: 'default', since, scopes: ['*'] });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify(report));
+        return;
+      }
+
+      if ((pathname === '/v1/personas' || pathname === '/api/v1/personas') && req.method === 'GET') {
+        const personas = listPersonas(this.router.getConfig()?.personas).map((persona) => ({
+          id: persona.id,
+          name: persona.name,
+          description: persona.description,
+          voice: persona.voice,
+          modelTier: persona.modelTier,
+          toolAllowlist: persona.toolAllowlist,
+          memoryScopes: persona.memoryScopes,
+          readOnly: Boolean(persona.readOnly),
+        }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ personas }));
+        return;
+      }
+
+      // Personas Phase 2/4: delegation, briefing, OpenProject mirror.
+      // Admin-token routes by default (isDesktopAdminRoute fail-closed).
+      if ((pathname === '/v1/delegate' || pathname === '/api/v1/delegate') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+          return;
+        }
+        try {
+          const service = createDelegationService({
+            config: (this.router.getConfig() as any)?.delegation,
+            store: createDbDelegationStore(getDb()),
+          });
+          const delegation = await service.createDelegation({
+            persona: body?.persona, title: body?.title, body: body?.body,
+            repo: typeof body?.repo === 'string' ? body.repo : undefined,
+            context: typeof body?.context === 'string' ? body.context : undefined,
+            userId: 'default',
+          });
+          res.writeHead(201, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+          res.end(JSON.stringify(delegation));
+        } catch (err) {
+          if (err instanceof DelegationError) {
+            const status = err.code === 'invalid_input' ? 400
+              : err.code === 'not_found' ? 404
+              : err.code === 'unconfigured' ? 503 : 502;
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code,
+              ...((err as any).delegationId ? { delegationId: (err as any).delegationId } : {}) } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      const delegateGet = pathname.match(/^\/(?:api\/)?v1\/delegate\/([^/]+)$/);
+      if (delegateGet && req.method === 'GET') {
+        try {
+          const service = createDelegationService({
+            config: (this.router.getConfig() as any)?.delegation,
+            store: createDbDelegationStore(getDb()),
+          });
+          const delegation = await service.getDelegation(
+            decodeURIComponent(delegateGet[1]), { userId: 'default', allowUnrecorded: true } as any);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+          res.end(JSON.stringify(delegation));
+        } catch (err) {
+          if (err instanceof DelegationError) {
+            const status = err.code === 'invalid_input' ? 400
+              : err.code === 'not_found' ? 404
+              : err.code === 'unconfigured' ? 503 : 502;
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/briefing' || pathname === '/api/v1/briefing') && req.method === 'GET') {
+        const briefing = await composeBriefing({
+          config: (this.router.getConfig() as any)?.briefings,
+          progressReport: () => this.router.progressReport({ userId: 'default', scopes: ['*'] }),
+        } as any);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': (briefing as any).persona ?? 'secretary' });
+        res.end(JSON.stringify(briefing));
+        return;
+      }
+      if ((pathname === '/v1/mirror/openproject' || pathname === '/api/v1/mirror/openproject') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const result = await mirrorPaperclipGoalsToOpenProject({
+          config: cfg?.connectors?.openproject ?? {},
+          paperclip: cfg?.connectors?.paperclip,
+          dryRun: body?.dryRun !== false,
+        } as any);
+        res.writeHead((result as any).refused ? 409 : 200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+        return;
       }
 
       // Paperclip Integration Routes (`/v1/paperclip/*` & `/api/v1/paperclip/*`)

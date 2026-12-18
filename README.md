@@ -154,6 +154,7 @@ docker compose --profile core --profile inference --profile harnesses --profile 
 - [**Zero-Trust Confidential Silicon (TEE)**](docs/confidential-computing-tee.md): AMD SEV-SNP RMP, Intel TDX S-EPT, NVIDIA H100 `SWIOTLB` vs. B200 `TEE-I/O`, and IETF RATS Dual-Attestation.
 - [**Disaggregated Serving & RDMA Fabrics**](docs/disaggregated-serving-rdma.md): Roofline math, DeepSeek MLA compression, NIXL/Mooncake pipelining, and RoCEv2 tuning.
 - [**Next-Gen Routing Nodes & Agent Mesh**](docs/next-gen-nodes.md): Harness, Memory, Sandbox, KnowledgeBase, Consensus, and Fallback nodes.
+- [**Personas & Secretary Progress Report**](docs/personas.md): Coder/designer/secretary personas with memory scopes, domain connectors (Paperclip, GitHub), and the voice-ready progress report for WatchTalk.
 - [**Paperclip Integration & E2E Runbook**](docs/paperclip/e2e.md): `eluvix/*` virtual Switchyard models, `eluvix_local` OpenCode adapter, `@eluvix/paperclip-plugin`, HMAC context signing, and offline E2E harness.
 - [**Modular Docker Compose Guide**](docs/docker-modular-compose.md): Pick-and-choose deployment recipes and profile management.
 - [**Interactive Web Docs**](apps/nextjs/src/app/docs/docs-data.ts): Built-in in-app documentation at `https://127.0.0.1:3588/docs`.
@@ -165,7 +166,7 @@ docker compose --profile core --profile inference --profile harnesses --profile 
 Eluvix maintains a comprehensive test suite across the monorepo:
 
 ```bash
-# Test router core (67 active test files, 711 passing tests; 1 opt-in live-ollama smoke skip)
+# Test router core (72 active test files, 814 passing tests; 1 opt-in live-ollama smoke skip)
 npm --prefix packages/router-core test
 
 # Test Paperclip plugin & adapter packages (3 test files, 30 tests)
@@ -183,7 +184,7 @@ npm --prefix apps/desktop test
 # Run Golden Routing & Security Regression Eval Suite from CLI
 npx eluvix-eval run suite.json
 
-# Run full monorepo production build (builds only — run the test commands above to verify the suites; 107 passing Vitest files / 1064 tests + offline E2E)
+# Run full monorepo production build (builds only — run the test commands above to verify the suites; 112 passing Vitest files / 1167 tests + offline E2E)
 pnpm build
 ```
 

@@ -627,6 +627,52 @@ export function redactConfigForApi(config: RouterConfig): any {
   // webhook secret/URL (audits H8/S6): same redaction as the dedicated
   // /api/v1/ztagent route, so GET /api/v1/config cannot leak them to
   // operator/readonly sessions.
+  // Connector credentials (personas Phase 1): Paperclip API key and
+  // GitHub token — SecretRef pointers stay visible, literals never do.
+  if (clone.connectors && typeof clone.connectors === 'object') {
+    const redactSecretField = (obj: any, field: string, flag: string) => {
+      if (!obj || typeof obj !== 'object' || !(field in obj)) return;
+      const value = obj[field];
+      const configured = typeof value === 'string' && value.trim().length > 0;
+      const isRef = configured && isSecretReference(value.trim());
+      const { [field]: _dropped, ...rest } = obj;
+      return { ...rest, ...(isRef ? { [field]: value.trim() } : {}), [flag]: configured };
+    };
+    if (clone.connectors.paperclip) {
+      clone.connectors.paperclip =
+        redactSecretField(clone.connectors.paperclip, 'apiKey', 'apiKeyConfigured') ??
+        clone.connectors.paperclip;
+    }
+    if (clone.connectors.github) {
+      clone.connectors.github =
+        redactSecretField(clone.connectors.github, 'token', 'tokenConfigured') ??
+        clone.connectors.github;
+    }
+    for (const name of ['fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'openproject']) {
+      if (clone.connectors[name]) {
+        clone.connectors[name] =
+          redactSecretField(clone.connectors[name], 'apiKey', 'apiKeyConfigured') ??
+          clone.connectors[name];
+      }
+    }
+  }
+  // Delegation Multica token + briefing webhook secret/URL (Phases 2/4).
+  const redactField = (obj: any, field: string, flag: string) => {
+    if (!obj || typeof obj !== 'object' || !(field in obj)) return obj;
+    const value = obj[field];
+    const configured = typeof value === 'string' && value.trim().length > 0;
+    const isRef = configured && isSecretReference(value.trim());
+    const { [field]: _dropped, ...rest } = obj;
+    return { ...rest, ...(isRef ? { [field]: value.trim() } : {}), [flag]: configured };
+  };
+  if (clone.delegation?.multica) {
+    clone.delegation.multica = redactField(clone.delegation.multica, 'token', 'tokenConfigured');
+    clone.delegation.multica = redactField(clone.delegation.multica, 'apiKey', 'apiKeyConfigured');
+  }
+  if (clone.briefings) {
+    clone.briefings = redactField(clone.briefings, 'webhookSecret', 'webhookSecretConfigured');
+    clone.briefings = redactField(clone.briefings, 'webhookUrl', 'webhookUrlConfigured');
+  }
   if (clone.ztAgent && typeof clone.ztAgent === 'object') {
     clone.ztAgent = redactZtAgentConfigForApi(clone.ztAgent);
   }
@@ -714,10 +760,45 @@ function preserveStoredApiKeys(newConfig: RouterConfig): void {
       }
     }
   }
+  const incomingConn = (newConfig as any).connectors;
+  const storedConn = (activeConfig as any).connectors;
+  if (incomingConn && typeof incomingConn === 'object' && storedConn && typeof storedConn === 'object') {
+    const preserveConn = (incoming: any, stored: any, field: string, flag: string) => {
+      if (!incoming || typeof incoming !== 'object') return;
+      if (typeof incoming[field] !== 'string' || incoming[field].trim().length === 0) {
+        if (stored && typeof stored[field] === 'string' && stored[field].trim()) {
+          incoming[field] = stored[field];
+        } else if (field in incoming) {
+          delete incoming[field];
+        }
+      }
+      delete incoming[flag];
+    };
+    preserveConn(incomingConn.paperclip, storedConn.paperclip, 'apiKey', 'apiKeyConfigured');
+    preserveConn(incomingConn.github, storedConn.github, 'token', 'tokenConfigured');
+    for (const name of ['fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'openproject']) {
+      preserveConn(incomingConn[name], storedConn[name], 'apiKey', 'apiKeyConfigured');
+    }
+  }
   // Hunt-3 C-M5 companion: redactConfigForApi strips the observability
   // secrets, so a redacted config posted back must inherit the stored
   // values — otherwise the first editor save after the redaction would
   // silently drop the Langfuse secret and the Authorization header.
+  const preserveExtra = (incoming: any, stored: any, field: string, flag: string) => {
+    if (!incoming || typeof incoming !== 'object') return;
+    if (typeof incoming[field] !== 'string' || incoming[field].trim().length === 0) {
+      if (stored && typeof stored[field] === 'string' && stored[field].trim()) {
+        incoming[field] = stored[field];
+      } else if (field in incoming) {
+        delete incoming[field];
+      }
+    }
+    delete incoming[flag];
+  };
+  preserveExtra((newConfig as any).delegation?.multica, (activeConfig as any).delegation?.multica, 'token', 'tokenConfigured');
+  preserveExtra((newConfig as any).delegation?.multica, (activeConfig as any).delegation?.multica, 'apiKey', 'apiKeyConfigured');
+  preserveExtra((newConfig as any).briefings, (activeConfig as any).briefings, 'webhookSecret', 'webhookSecretConfigured');
+  preserveExtra((newConfig as any).briefings, (activeConfig as any).briefings, 'webhookUrl', 'webhookUrlConfigured');
   const incomingObs = (newConfig as any).observability;
   const storedObs = (activeConfig as any).observability;
   if (incomingObs && typeof incomingObs === 'object' && storedObs && typeof storedObs === 'object') {
@@ -757,6 +838,25 @@ export function saveConfig(newConfig: RouterConfig): RouterConfig {
   }
   if ((newConfig as any).integrations?.paperclip?.hmacSecret === '[REDACTED]') {
     delete (newConfig as any).integrations.paperclip.hmacSecret;
+  }
+  if ((newConfig as any).connectors?.paperclip?.apiKey === '[REDACTED]') {
+    delete (newConfig as any).connectors.paperclip.apiKey;
+  }
+  if ((newConfig as any).connectors?.github?.token === '[REDACTED]') {
+    delete (newConfig as any).connectors.github.token;
+  }
+  for (const name of ['fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'openproject']) {
+    if ((newConfig as any).connectors?.[name]?.apiKey === '[REDACTED]') {
+      delete (newConfig as any).connectors[name].apiKey;
+    }
+  }
+  for (const [obj, field] of [
+    [(newConfig as any).delegation?.multica, 'token'],
+    [(newConfig as any).delegation?.multica, 'apiKey'],
+    [(newConfig as any).briefings, 'webhookSecret'],
+    [(newConfig as any).briefings, 'webhookUrl'],
+  ] as const) {
+    if (obj && obj[field] === '[REDACTED]') delete obj[field];
   }
   preserveStoredApiKeys(newConfig);
   validateConfig(newConfig);

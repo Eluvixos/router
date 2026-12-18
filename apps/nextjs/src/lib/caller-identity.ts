@@ -25,6 +25,8 @@ export type CallerIdentityResult =
       authSource?: 'ldap' | 'local';
       via: 'api-key' | 'admin' | 'session';
       paperclip?: PaperclipKeyPolicy;
+      scopes?: ApiKeyScope[];
+      persona?: string;
     }
   | {
       ok: false;
@@ -155,6 +157,8 @@ export async function resolveCallerIdentity(
             role: resolved.role || 'operator',
             via: 'api-key',
             ...(resolved.paperclip ? { paperclip: resolved.paperclip } : {}),
+            ...(resolved.scopes ? { scopes: resolved.scopes } : {}),
+            ...(resolved.persona ? { persona: resolved.persona } : {}),
           }
         : { ok: false, reason: resolved.reason || 'invalid-key' };
     }
@@ -167,6 +171,7 @@ export async function resolveCallerIdentity(
           username: 'admin',
           role: 'admin',
           via: 'admin',
+          scopes: ['*'],
         };
       }
       for (const expected of [process.env.ADMIN_PASSWORD, process.env.LEGACY_ADMIN_PASSWORD]) {
@@ -177,6 +182,7 @@ export async function resolveCallerIdentity(
             username: 'admin',
             role: 'admin',
             via: 'admin',
+            scopes: ['*'],
           };
         }
       }
@@ -194,6 +200,7 @@ export async function resolveCallerIdentity(
       groups: session.groups,
       authSource: session.authSource,
       via: 'session',
+      scopes: ['*'],
     };
   }
 
