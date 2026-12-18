@@ -1052,7 +1052,7 @@ OPENAI_API_KEY="sk-eluvix-local"`}
                           <select
                             value={upstream.harness?.kind || 'trueforge'}
                             onChange={(e) => {
-                              const nextKind = e.target.value as 'trueforge' | 'opencode' | 'acp' | 'hermes' | 'multica';
+                              const nextKind = e.target.value as 'trueforge' | 'opencode' | 'acp' | 'hermes' | 'multica' | 'antigravity-sdk';
                               const updated = [...config.upstreams];
                               updated[index] = {
                                 ...upstream,
@@ -1070,6 +1070,7 @@ OPENAI_API_KEY="sk-eluvix-local"`}
                             <option value="acp">ACP Agent (stdio)</option>
                             <option value="hermes">Hermes (:8642)</option>
                             <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
+                            <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
                           </select>
                         </div>
                         <div>

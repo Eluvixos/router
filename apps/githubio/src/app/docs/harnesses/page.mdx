@@ -18,7 +18,7 @@ Eluvix acts as both an **intelligent LLM upstream provider** to external harness
 
 ## Supported Harness Backends
 
-Eluvix natively integrates 8 self-hosted and federated agent harness paradigms:
+Eluvix natively integrates 10 self-hosted and federated agent harness paradigms:
 
 | Harness | Protocol | Default Port / Transport | Best Suited For |
 | :--- | :--- | :--- | :--- |
@@ -30,6 +30,8 @@ Eluvix natively integrates 8 self-hosted and federated agent harness paradigms:
 | **A2A (Agent2Agent)** | JSON-RPC 2.0 HTTP | `http://127.0.0.1:8900` | Linux Foundation / Google Agent2Agent federated peer task delegation |
 | **ACP (Agent Client Protocol)** | stdio JSON-RPC 2.0 | Process Stdio | IDE integration, Zed/VSCode/Goose editor protocols, desktop agents |
 | **Hermes** | OpenAI-Compatible | `http://127.0.0.1:8642` | Generalized agent proxying, function calling loops |
+| **Multica** | Operator CLI dispatch | `http://localhost:8080` (server) | Dispatch coding work to Multica agents, review-gated |
+| **Antigravity SDK** | Python runner (stdio JSON-lines) | `antigravity-sdk://local` | Google Antigravity SDK agent on LiteRT / local OpenAI / Gemini models |
 
 ---
 
@@ -175,6 +177,7 @@ In the Eluvix Visual Routing Editor (`/editor`), you can add and wire a **Harnes
    - `acp` (Stdio JSON-RPC)
    - `hermes` (Port 8080)
    - `multica` (Multica server, default `http://localhost:8080`)
+   - `antigravity-sdk` (Python Antigravity SDK agent; mode + model fields on the node, see §7)
 4. Configure the **Tool Approval Policy** (`auto-approve-readonly`, `auto-deny`, `surface`).
 5. Set the **Max Hops Limit** (`1` to `5`).
 6. Connect the harness node to an upstream model or intent port. When compiled, the router automatically applies loop guarding and turn orchestration.
@@ -287,9 +290,51 @@ Live verification status: the Eluvix side of this handshake is proven (the stdio
 
 ---
 
-## 7. Google Antigravity SDK — Local Models (LiteRT & Local OpenAI Servers)
+## 7. Google Antigravity SDK — Harness & Local Models (LiteRT & Local OpenAI Servers)
 
-The Python Antigravity SDK (`google-antigravity`, pinned here to `0.1.24`) can run agents entirely on-device with local models, no API key required. There are two supported paths today, plus one important limitation when Eluvix itself is the intended model backend. This is separate from the `antigravity` upstream type, which spawns the `agy` CLI for cloud Gemini models.
+The Python Antigravity SDK (`google-antigravity`, pinned here to `0.1.24`, Research Preview/Alpha) can run agents entirely on-device with local models, no API key required. Eluvix hosts it as the `antigravity-sdk` harness kind (below), and the same SDK configs work standalone in your own Python. This is separate from the `antigravity` upstream type, which spawns the `agy` CLI for cloud Gemini models. Eluvix never bundles or vendors the SDK or any model — you install `google-antigravity==0.1.24` into your own Python.
+
+### The `antigravity-sdk` harness (Eluvix-hosted)
+
+Route to `model: "harness/antigravity-sdk"` and Eluvix spawns its shipped runner script (`packages/router-core/assets/antigravity-sdk-runner.py`) under your Python (`harness.antigravitySdk.pythonPath`, default `python3`, resolved through the same CLI spawn gate as other harness binaries). The runner receives one JSON job spec on stdin and streams JSON-lines events back; Eluvix maps them to the standard chat completion / SSE shape, including SDK usage metadata in token accounting and the `x-eluvix-antigravity-sdk-conversation` response header. Per-session harnesses (`sessionMode: "per-eluvix-session"`) persist the SDK `conversation_id` per (upstream, user, session) and resume it on follow-up turns.
+
+Three modes (`harness.antigravitySdk.mode`, required):
+
+| Mode | SDK config | Locality | Required fields |
+| :--- | :--- | :--- | :--- |
+| `litert` | `LiteRTAgentConfig` | Local | `modelPath` (absolute `.litertlm` path; `~/` expanded), `backend: "gpu" \| "npu"` (no CPU backend), optional `enableSpeculativeDecoding`, `cacheDir` |
+| `openai` | `LocalOpenAIAgentConfig` | Local when `baseUrl` is loopback/LAN | `model`, `baseUrl` (SSRF-validated; unauthenticated local servers such as Ollama `http://localhost:11434/v1` or LM Studio `http://localhost:1234/v1`) |
+| `gemini` | `LocalAgentConfig` | Cloud | `model`, plus the Gemini API key on the upstream `apiKey` (literal or SecretRef) |
+
+Locality follows the mode, not a config boolean: under `egressPolicy: "local-only"`, `litert` and local `openai` upstreams are eligible and `gemini` is refused. The Gemini key is resolved per call and delivered to the runner inside the stdin job spec only — never in argv, never in the child environment.
+
+Safety posture: SDK policies are deny-by-default (`deny_all()` plus allow for the read-only builtins `view_file`, `list_directory`, `find_file`, `search_directory`, `finish`, extensible via `readonlyTools`); mutating tools are denied headlessly because interactive `ask_user` approval IPC is deferred. Tool-bearing client requests are refused rather than silently dropping tools, approval policy `never` refuses dispatch, and workspaces are granted only when listed in `antigravitySdk.workspaces`.
+
+With `antigravitySdk.mcpEnabled: true`, the agent also gets the Eluvix MCP stdio server (`node <eluvix>/packages/router-core/dist/mcp-stdio.js --user <userId>`, identity-scoped to the requesting user, no admin tools) with a read-only default tool allowlist (`eluvix_list_models`, `eluvix_explain_route`, `eluvix_memory_query`, and the `switchyard_*` explain/classify/capabilities tools), overridable via `mcpEnabledTools`.
+
+```json
+{
+  "id": "agysdk-litert",
+  "name": "Antigravity SDK (LiteRT)",
+  "type": "harness",
+  "endpoint": "antigravity-sdk://local",
+  "priority": 30,
+  "models": ["harness/antigravity-sdk"],
+  "harness": {
+    "kind": "antigravity-sdk",
+    "sessionMode": "per-eluvix-session",
+    "antigravitySdk": {
+      "mode": "litert",
+      "modelPath": "~/.litert-lm/models/gemma4-26b/model.litertlm",
+      "backend": "gpu",
+      "enableSpeculativeDecoding": true,
+      "mcpEnabled": true
+    }
+  }
+}
+```
+
+In the Eluvix Visual Node Routing Editor, pick **Antigravity SDK** as the harness kind on a Harness Node and set the mode fields on the node; diagnostics flag a misconfigured node (missing per-mode fields, or a `baseUrl` pointing back at Eluvix) before you compile.
 
 ### Path 1: `LiteRTAgentConfig` — LiteRT models directly (recommended for Gemma 4)
 
@@ -349,16 +394,15 @@ async def main():
 asyncio.run(main())
 ```
 
-### Limitation: the SDK cannot authenticate to the Eluvix gateway (yet)
+### Limitation: the SDK cannot authenticate to the Eluvix gateway
 
-Verified against the SDK source (`google-antigravity/antigravity-sdk-python`): `LocalOpenAIAgentConfig` has **no way to send an `Authorization` header or API key**. Its connection surface is `model` + `base_url` only — the underlying endpoint config carries just the base URL, and the HTTP calls happen inside the SDK's compiled harness binary, so there is no header hook to configure.
+Verified against the SDK source (`google-antigravity/antigravity-sdk-python`): `LocalOpenAIAgentConfig` has **no way to send an `Authorization` header or API key**. Its connection surface is `model` + `base_url` only — the underlying endpoint config carries just the base URL, and the HTTP calls happen inside the SDK's compiled harness binary, so there is no header hook to configure. It also cannot forward `x-eluvix-hops`.
 
-That means an SDK agent **cannot call the Eluvix gateway (`:3588`) or the desktop daemon directly today**: chat on the gateway requires a named `elx_` key, and the desktop daemon requires its per-install token, and the SDK cannot present either. Pointing `base_url` at Eluvix will fail authentication — do not document or deploy that recipe as working, and do not work around it by weakening gateway auth.
+That means an SDK agent **cannot call the Eluvix gateway (`:3588`) or the desktop daemon (`:3001`) as its model backend**: chat on the gateway requires a named `elx_` key, and the desktop daemon requires its per-install token, and the SDK cannot present either. The `antigravity-sdk` harness therefore refuses an `openai`-mode `baseUrl` pointing at Eluvix itself with an explicit error — nested dispatch back into the gateway is not supported in v1, and weakening gateway auth to accommodate it is not supported either. The supported routed path from inside an SDK agent is the Eluvix MCP tools (`mcpEnabled`, above), which are identity-scoped and hop-guarded.
 
 What works today:
 
+- Route Eluvix traffic to the `antigravity-sdk` harness (above) on LiteRT, local OpenAI, or Gemini models.
 - Run the SDK agent on local models directly (Path 1 or 2 above), outside Eluvix routing.
 - Route other clients through Eluvix to a `litert` upstream (Local Engines docs) for Switchyard policy, spend caps, and observability over the same on-device models.
 - Use the `agy` CLI upstream (`type: "antigravity"`) when the agent should run on cloud Gemini models through Eluvix.
-
-An Eluvix-side Antigravity SDK harness — Eluvix hosting the SDK agent and injecting gateway auth itself, so SDK agents get routed models with keys, caps, and telemetry — is the planned next phase of this integration. It is not available yet; this page will be updated when it lands.

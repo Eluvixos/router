@@ -10,7 +10,8 @@ export type HarnessKind =
   | 'mastra'
   | 'letta'
   | 'a2a'
-  | 'multica';
+  | 'multica'
+  | 'antigravity-sdk';
 
 export type HarnessApprovalPolicy = 'auto-deny' | 'auto-approve-readonly' | 'read-only' | 'surface' | 'never';
 
@@ -87,6 +88,80 @@ export interface MulticaHarnessConfig {
    * module.
    */
   ingestPollIntervalMs?: number;
+}
+
+/**
+ * Antigravity SDK harness options (kind 'antigravity-sdk').
+ *
+ * Eluvix hosts a Google Antigravity SDK agent (Python `google-antigravity`,
+ * pinned in docs to 0.1.24 — Research Preview/Alpha) by spawning the
+ * shipped runner script (`packages/router-core/assets/
+ * antigravity-sdk-runner.py`) under the operator's own Python, where the
+ * operator installed the SDK. Eluvix never bundles/vendors the SDK or any
+ * model. This is distinct from the `antigravity` upstream type, which
+ * spawns the `agy` CLI for cloud Gemini.
+ *
+ * Modes map to the SDK config classes:
+ * - `litert`: `LiteRTAgentConfig` over an imported `.litertlm` checkpoint
+ *   (local; backend gpu/npu only — the SDK has no CPU backend here).
+ * - `openai`: `LocalOpenAIAgentConfig(model, base_url)` against an
+ *   unauthenticated local OpenAI-compatible server (Ollama, LM Studio).
+ *   The SDK cannot send Authorization headers or `x-eluvix-hops`, so
+ *   pointing `baseUrl` back at the Eluvix gateway/desktop daemon (nested
+ *   dispatch) is refused explicitly in v1.
+ * - `gemini`: `LocalAgentConfig` cloud Gemini; the API key is the
+ *   upstream `apiKey` (literal or SecretRef), resolved per call and
+ *   delivered to the runner over stdin only — never argv, never env.
+ *   Cloud locality: refused under `egressPolicy: 'local-only'`.
+ */
+export interface AntigravitySdkHarnessConfig {
+  /** SDK config mode. Required — locality and validation derive from it. */
+  mode: 'litert' | 'openai' | 'gemini';
+  /** litert: absolute path to the `.litertlm` checkpoint (`~/` is expanded). */
+  modelPath?: string;
+  /** litert: accelerator backend. The SDK supports gpu/npu only (no cpu). */
+  backend?: 'gpu' | 'npu';
+  /** litert: multi-token-prediction speculative decoding. Default false. */
+  enableSpeculativeDecoding?: boolean;
+  /** litert: compilation cache directory (absolute path). */
+  cacheDir?: string;
+  /** openai/gemini: model name (e.g. `gemma4:26b`, `gemini-2.5-flash`). */
+  model?: string;
+  /** openai: base URL of the local server. SSRF-validated before use. */
+  baseUrl?: string;
+  /** Python interpreter with google-antigravity installed. Default `python3`. */
+  pythonPath?: string;
+  /** Runner script override. Default: the shipped assets runner. */
+  runnerPath?: string;
+  /**
+   * Extra SDK builtin tool names allowed under the deny-by-default policy
+   * posture, on top of the default read-only set (view_file,
+   * list_directory, find_file, search_directory, finish). Exact SDK tool
+   * names only; mutating tools stay denied headlessly — interactive
+   * ask_user approval IPC is deferred.
+   */
+  readonlyTools?: string[];
+  /**
+   * Wire the Eluvix MCP stdio server into the agent (identity = the
+   * requesting/configured user, one process per user, no admin tools).
+   * Opt-in, default false.
+   */
+  mcpEnabled?: boolean;
+  /**
+   * Eluvix MCP tools exposed + policy-allowed when `mcpEnabled`.
+   * Default: read-only subset (list models, explain route, memory query,
+   * switchyard explain/classify/capabilities). `eluvix_route_chat` is
+   * excluded by default (nested dispatch); enabling it is an explicit
+   * operator choice and still hop-guarded inside the MCP server.
+   */
+  mcpEnabledTools?: string[];
+  /** mcp-stdio.js override (default: resolved from the router-core package). */
+  mcpStdioPath?: string;
+  /**
+   * Workspace directories granted to the SDK agent. Only what the
+   * operator lists here — no implicit cwd grant. Default: none.
+   */
+  workspaces?: string[];
 }
 
 export interface HarnessConfig {
@@ -177,4 +252,9 @@ export interface HarnessConfig {
    * Multica-specific options (kind 'multica' only). See MulticaHarnessConfig.
    */
   multica?: MulticaHarnessConfig;
+  /**
+   * Antigravity SDK options (kind 'antigravity-sdk' only).
+   * See AntigravitySdkHarnessConfig.
+   */
+  antigravitySdk?: AntigravitySdkHarnessConfig;
 }

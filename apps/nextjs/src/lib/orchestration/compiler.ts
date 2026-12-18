@@ -1217,6 +1217,8 @@ function generateEluvixConfig(
         ? 'http://localhost:8900'
         : kind === 'multica'
         ? 'http://localhost:8080'
+        : kind === 'antigravity-sdk'
+        ? 'antigravity-sdk://local'
         : 'http://localhost:8642/v1';
     const tierInfo = tierMap.get(node.id) || {
       tierId: 'tier-3',
@@ -1334,6 +1336,38 @@ function generateEluvixConfig(
             : {})
         }
       : null;
+    // Antigravity SDK options (kind 'antigravity-sdk' only): mode +
+    // per-mode fields. Emitted only when the canvas carries them; mode
+    // defaults to litert in the editor but is never invented here.
+    const sdkOpts =
+      node.data?.antigravitySdk && typeof node.data.antigravitySdk === 'object'
+        ? (node.data.antigravitySdk as Record<string, any>)
+        : null;
+    const sdkCfg = sdkOpts
+      ? {
+          ...(sdkOpts.mode ? { mode: String(sdkOpts.mode) } : {}),
+          ...(sdkOpts.modelPath ? { modelPath: String(sdkOpts.modelPath) } : {}),
+          ...(sdkOpts.backend ? { backend: String(sdkOpts.backend) } : {}),
+          ...(sdkOpts.enableSpeculativeDecoding === true
+            ? { enableSpeculativeDecoding: true }
+            : {}),
+          ...(sdkOpts.cacheDir ? { cacheDir: String(sdkOpts.cacheDir) } : {}),
+          ...(sdkOpts.model ? { model: String(sdkOpts.model) } : {}),
+          ...(sdkOpts.baseUrl ? { baseUrl: String(sdkOpts.baseUrl) } : {}),
+          ...(sdkOpts.pythonPath ? { pythonPath: String(sdkOpts.pythonPath) } : {}),
+          ...(sdkOpts.runnerPath ? { runnerPath: String(sdkOpts.runnerPath) } : {}),
+          ...(Array.isArray(sdkOpts.readonlyTools) && sdkOpts.readonlyTools.length > 0
+            ? { readonlyTools: sdkOpts.readonlyTools.map((t: any) => String(t)) }
+            : {}),
+          ...(sdkOpts.mcpEnabled === true ? { mcpEnabled: true } : {}),
+          ...(Array.isArray(sdkOpts.mcpEnabledTools) && sdkOpts.mcpEnabledTools.length > 0
+            ? { mcpEnabledTools: sdkOpts.mcpEnabledTools.map((t: any) => String(t)) }
+            : {}),
+          ...(Array.isArray(sdkOpts.workspaces) && sdkOpts.workspaces.length > 0
+            ? { workspaces: sdkOpts.workspaces.map((w: any) => String(w)) }
+            : {})
+        }
+      : null;
     const vcApproveTools = harnessAc
       ? resolveArtCraftAutoApproveTools(harnessAc)
       : harnessVc
@@ -1388,6 +1422,7 @@ function generateEluvixConfig(
         ...(node.data?.architectModel ? { architectModel: String(node.data.architectModel) } : {}),
         ...(node.data?.editorModel ? { editorModel: String(node.data.editorModel) } : {}),
         ...(multicaCfg ? { multica: multicaCfg } : {}),
+        ...(sdkCfg ? { antigravitySdk: sdkCfg } : {}),
         ...(node.data?.repoMapTokens !== undefined ? { repoMapTokens: Number(node.data.repoMapTokens) } : {}),
         ...(node.data?.editFormat ? { editFormat: String(node.data.editFormat) } : {}),
         ...(node.data?.aciProfile ? { aciProfile: String(node.data.aciProfile) } : {}),
@@ -2061,7 +2096,7 @@ function generateBifrostYaml(
 
   harnessNodes.forEach(node => {
     const kind = String(node.data?.kind || 'trueforge');
-    const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : 'acp://goose'));
+    const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : kind === 'antigravity-sdk' ? 'antigravity-sdk://local' : 'acp://goose'));
     const agentId = String(node.data?.agentId || 'default');
     const approvalPolicy = String(node.data?.approvals || node.data?.approvalPolicy || 'auto-approve-readonly');
     yaml += `  - id: ${node.id}\n`;

@@ -108,7 +108,7 @@ Notes:
 - **Vision routing**: Gemma 3/4 model ids are treated as vision-capable for modality-aware routing; declare `"capabilities": ["vision"]` explicitly for other multimodal checkpoints.
 - **No audio presets**: unlike Lemonade, LiteRT-LM has no STT/TTS surface in Eluvix; it serves chat and embeddings only.
 - The desktop daemon accepts `litert` upstreams the same way (type selector in the desktop GUI, `/api/detect-models` parity), and the Billama provider agent can front a LiteRT-LM engine (`engineType: "litert"`).
-- Running an Antigravity SDK agent directly on LiteRT models (instead of routing through Eluvix) is covered in the Agent Harnesses docs: use `LiteRTAgentConfig`, not `LocalOpenAIAgentConfig` against `litert-lm serve`.
+- Running an Antigravity SDK agent on LiteRT models is covered in the Agent Harnesses docs (§7): Eluvix hosts it as the `antigravity-sdk` harness in `litert` mode (`LiteRTAgentConfig` over the checkpoint, GPU/NPU), or run the SDK standalone — either way, do not use `LocalOpenAIAgentConfig` against `litert-lm serve`.
 
 ---
 

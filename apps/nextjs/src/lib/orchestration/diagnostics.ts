@@ -35,7 +35,8 @@ export interface GraphDiagnostic {
     | 'LLAMACPP_CONTEXT_SQUEEZE'
     | 'ELUVIX_PEER_SELF_LOOP'
     | 'ZTAGENT_INVALID_URL'
-    | 'ZTAGENT_WEAK_ENFORCEMENT';
+    | 'ZTAGENT_WEAK_ENFORCEMENT'
+    | 'ANTIGRAVITY_SDK_MISCONFIGURED';
   message: string;
   nodeIds: string[];
   details?: Record<string, any>;
@@ -539,6 +540,40 @@ export function analyzeGraphDiagnostics(
         code: 'UNCONNECTED_ENGINE',
         message: `Paperclip budgetPressure.thresholdPct (${pct}) must be between 0 and 100.`,
         nodeIds: [pc.id],
+      });
+    }
+  }
+
+  for (const node of nodes.filter(
+    (n) => n.type === 'harnessNode' && (n.data as any)?.kind === 'antigravity-sdk'
+  )) {
+    const d = (node.data || {}) as Record<string, any>;
+    const sdk = (d.antigravitySdk || {}) as Record<string, any>;
+    const mode = String(sdk.mode || '');
+    const problems: string[] = [];
+    if (mode !== 'litert' && mode !== 'openai' && mode !== 'gemini') {
+      problems.push('mode must be litert, openai, or gemini');
+    } else if (mode === 'litert' && !String(sdk.modelPath || '').trim()) {
+      problems.push('litert mode needs a modelPath (.litertlm checkpoint)');
+    } else if (mode === 'openai') {
+      if (!String(sdk.baseUrl || '').trim()) problems.push('openai mode needs a baseUrl');
+      if (!String(sdk.model || '').trim()) problems.push('openai mode needs a model');
+      if (/:3588\b|:3001\b/.test(String(sdk.baseUrl || ''))) {
+        problems.push(
+          'baseUrl points at Eluvix itself (:3588/:3001) — the SDK cannot send auth headers, so nested dispatch is refused'
+        );
+      }
+    } else if (mode === 'gemini' && !String(sdk.model || '').trim()) {
+      problems.push('gemini mode needs a model (and an apiKey on the upstream)');
+    }
+    if (problems.length > 0) {
+      diagnostics.push({
+        id: `antigravity-sdk-misconfigured-${node.id}`,
+        severity: 'error',
+        code: 'ANTIGRAVITY_SDK_MISCONFIGURED',
+        message: `Antigravity SDK harness "${String(d.label || node.id)}" is misconfigured: ${problems.join('; ')}.`,
+        nodeIds: [node.id],
+        details: { mode, problems },
       });
     }
   }

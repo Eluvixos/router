@@ -165,6 +165,10 @@
       "default": "./dist/ztagent.js"
     }
   },
+  "files": [
+    "dist",
+    "assets"
+  ],
   "type": "module",
   "scripts": {
     "build": "tsc",

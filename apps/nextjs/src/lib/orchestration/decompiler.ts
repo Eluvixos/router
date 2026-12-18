@@ -317,6 +317,9 @@ export function decompileConfigToGraph(config: RouterConfig): {
         cwd: h.cwd,
         sessionMode: h.sessionMode,
         ...(h.multica && typeof h.multica === 'object' ? { multica: h.multica } : {}),
+        ...(h.antigravitySdk && typeof h.antigravitySdk === 'object'
+          ? { antigravitySdk: h.antigravitySdk }
+          : {}),
         ...(typeof h.providerIsLocal === 'boolean'
           ? { providerIsLocal: h.providerIsLocal }
           : {}),
