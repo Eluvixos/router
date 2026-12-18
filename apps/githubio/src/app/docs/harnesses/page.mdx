@@ -284,3 +284,81 @@ The same Eluvix MCP server serves Paperclip agents too — but over Streamable H
 Which Paperclip agents get the tools: Claude (`claude-local`) and Codex (`codex-local`) consume Paperclip runtime MCP servers — verified in their adapters. `agy`, Hermes, OpenCode, and Pi do not consume runtime MCP servers in their adapters, so they get nothing from this wiring; that is a Paperclip-adapter limitation, not an Eluvix one. Memory written through the gateway passes the same forced-strength T5 gate as every other MCP write (injection blocked fail-closed, PII redacted), and `eluvix_multica_memory_store` is usable from Paperclip runs too when the caller passes a Multica `issue_key`.
 
 Live verification status: the Eluvix side of this handshake is proven (the stdio server passes a real JSON-RPC smoke test; the HTTP endpoint speaks the same `2025-06-18` protocol and answers `initialize`/`tools/list`/`tools/call`). Binding the library entry in a live Multica daemon, and a live Paperclip agent consuming the gateway, are still unproven — no live Multica daemon or Paperclip server exists in the sandbox.
+
+---
+
+## 7. Google Antigravity SDK — Local Models (LiteRT & Local OpenAI Servers)
+
+The Python Antigravity SDK (`google-antigravity`, pinned here to `0.1.24`) can run agents entirely on-device with local models, no API key required. There are two supported paths today, plus one important limitation when Eluvix itself is the intended model backend. This is separate from the `antigravity` upstream type, which spawns the `agy` CLI for cloud Gemini models.
+
+### Path 1: `LiteRTAgentConfig` — LiteRT models directly (recommended for Gemma 4)
+
+`LiteRTAgentConfig` manages the LiteRT-LM runtime itself: it loads an imported `.litertlm` checkpoint and serves it to the agent over a loopback OpenAI-compatible server it owns. Import the model first (models land in `~/.litert-lm/models/`), then point the config at the checkpoint file:
+
+```bash
+pip install google-antigravity==0.1.24 litert-lm
+litert-lm import \
+  --from-huggingface-repo=litert-community/gemma-4-26B-A4B-it-litert-lm \
+  gemma-4-26B-A4B-it-web.litertlm \
+  gemma4-26b
+```
+
+```python
+import asyncio
+import os
+from google.antigravity import Agent, LiteRTAgentConfig, LiteRTBackend
+
+async def main():
+    config = LiteRTAgentConfig(
+        # Tilde is not expanded automatically — expanduser() it yourself.
+        model_path=os.path.expanduser(
+            "~/.litert-lm/models/gemma4-26b/model.litertlm"
+        ),
+        backend=LiteRTBackend.GPU,   # or LiteRTBackend.NPU on NPU hardware
+        enable_speculative_decoding=True,  # multi-token prediction
+    )
+    async with Agent(config=config) as agent:
+        response = await agent.chat("Explain Python generators.")
+        async for token in response:
+            print(token, end="", flush=True)
+
+asyncio.run(main())
+```
+
+Key parameters: `model_path` (required, absolute path to the `.litertlm` file), `backend` (`'gpu'` default — Metal on Apple Silicon, CUDA on Linux/NVIDIA — or `'npu'`), `enable_speculative_decoding` (default off), `cache_dir` for compilation caching, and `audio_backend` / `vision_backend` overrides for multimodal checkpoints. The lightweight preset (minimal tools, pruned prompt, no subagents, context compaction) is applied automatically.
+
+Do **not** use `LocalOpenAIAgentConfig` to connect an SDK agent to `litert-lm serve` — the SDK manages the LiteRT server lifecycle itself via `LiteRTAgentConfig`. (Routing Eluvix traffic *to* a `litert-lm serve` you run yourself is the opposite direction and is fully supported: see the LiteRT-LM upstream in the Local Engines docs.)
+
+### Path 2: `LocalOpenAIAgentConfig` — unauthenticated local servers (Ollama, LM Studio)
+
+For an OpenAI-compatible server you start and manage independently, `LocalOpenAIAgentConfig` takes exactly two connection parameters — `model` and `base_url`:
+
+```python
+import asyncio
+from google.antigravity import Agent, LocalOpenAIAgentConfig
+
+async def main():
+    config = LocalOpenAIAgentConfig(
+        model="gemma4:26b",
+        base_url="http://localhost:11434/v1",  # Ollama; LM Studio: http://localhost:1234/v1
+    ).lightweight()
+    async with Agent(config=config) as agent:
+        response = await agent.chat("What is the capital of France?")
+        print(await response.text())
+
+asyncio.run(main())
+```
+
+### Limitation: the SDK cannot authenticate to the Eluvix gateway (yet)
+
+Verified against the SDK source (`google-antigravity/antigravity-sdk-python`): `LocalOpenAIAgentConfig` has **no way to send an `Authorization` header or API key**. Its connection surface is `model` + `base_url` only — the underlying endpoint config carries just the base URL, and the HTTP calls happen inside the SDK's compiled harness binary, so there is no header hook to configure.
+
+That means an SDK agent **cannot call the Eluvix gateway (`:3588`) or the desktop daemon directly today**: chat on the gateway requires a named `elx_` key, and the desktop daemon requires its per-install token, and the SDK cannot present either. Pointing `base_url` at Eluvix will fail authentication — do not document or deploy that recipe as working, and do not work around it by weakening gateway auth.
+
+What works today:
+
+- Run the SDK agent on local models directly (Path 1 or 2 above), outside Eluvix routing.
+- Route other clients through Eluvix to a `litert` upstream (Local Engines docs) for Switchyard policy, spend caps, and observability over the same on-device models.
+- Use the `agy` CLI upstream (`type: "antigravity"`) when the agent should run on cloud Gemini models through Eluvix.
+
+An Eluvix-side Antigravity SDK harness — Eluvix hosting the SDK agent and injecting gateway auth itself, so SDK agents get routed models with keys, caps, and telemetry — is the planned next phase of this integration. It is not available yet; this page will be updated when it lands.

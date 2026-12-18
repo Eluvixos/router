@@ -51,6 +51,7 @@ export interface GraphDiagnosticsReport {
 
 const LOCAL_ENGINE_NODE_TYPES = new Set([
   'lemonadeNode',
+  'litertNode',
   'ollamaNode',
   'llamacppNode',
   'ramalamaNode',
@@ -64,6 +65,8 @@ function defaultEndpointForNodeType(nodeType?: string): string {
   switch (nodeType) {
     case 'lemonadeNode':
       return 'http://localhost:13305';
+    case 'litertNode':
+      return 'http://127.0.0.1:9379';
     case 'vllmNode':
       return 'http://localhost:8000';
     case 'sglangNode':

@@ -265,7 +265,7 @@ export function isVisionCapableUpstream(upstream: UpstreamConfig): boolean {
   return (
     Array.isArray(upstream.models) &&
     upstream.models.some((m) =>
-      /gpt-4o|gpt-4-turbo|claude|gemini|llava|-vl\b|vision|omni|pixtral|gemma-?3|minicpm-v|internvl|molmo/i.test(m)
+      /gpt-4o|gpt-4-turbo|claude|gemini|llava|-vl\b|vision|omni|pixtral|gemma-?[34]|minicpm-v|internvl|molmo/i.test(m)
     )
   );
 }

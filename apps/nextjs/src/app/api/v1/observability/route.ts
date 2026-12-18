@@ -256,6 +256,7 @@ export async function GET(req: Request) {
         up.includes('vllm') ||
         up.includes('sglang') ||
         up.includes('lemonade') ||
+        up.includes('litert') ||
         up.includes('ramalama') ||
         up.includes('comfyui') ||
         up.includes('switchyard') ||

@@ -7,6 +7,8 @@ function upstreamToNodeType(u: UpstreamConfig): string {
   switch (u.type) {
     case 'lemonade':
       return 'lemonadeNode';
+    case 'litert':
+      return 'litertNode';
     case 'ollama':
       return 'ollamaNode';
     case 'llamacpp':

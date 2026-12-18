@@ -96,10 +96,11 @@ export interface CompilationResult {
 }
 
 export function compileGraph(nodes: Node[], edges: Edge[]): CompilationResult {
-  // 1. Extract Local Engine Nodes (Lemonade, vLLM, SGLang, Ollama, RamaLama, ComfyUI, Audio) and Cloud Providers (Billama, OpenAI, Claude)
+  // 1. Extract Local Engine Nodes (Lemonade, LiteRT-LM, vLLM, SGLang, Ollama, RamaLama, ComfyUI, Audio) and Cloud Providers (Billama, OpenAI, Claude)
   const localEngineNodes = nodes.filter(
     n =>
       n.type === 'lemonadeNode' ||
+      n.type === 'litertNode' ||
       n.type === 'vllmNode' ||
       n.type === 'sglangNode' ||
       n.type === 'ollamaNode' ||
@@ -538,7 +539,11 @@ function generateEluvixConfig(
     let defaultEndpoint = 'http://localhost:13305';
     let defaultName = 'Lemonade Engine';
 
-    if (node.type === 'vllmNode') {
+    if (node.type === 'litertNode') {
+      type = 'litert';
+      defaultEndpoint = 'http://127.0.0.1:9379';
+      defaultName = 'LiteRT-LM Engine';
+    } else if (node.type === 'vllmNode') {
       type = 'vllm';
       defaultEndpoint = 'http://localhost:8000';
       defaultName = 'vLLM Engine';
@@ -643,8 +648,8 @@ function generateEluvixConfig(
               : ['*']);
 
     const tierInfo = tierMap.get(node.id) || {
-      tierId: type === 'lemonade' ? 'tier-1' : 'tier-2',
-      tierName: type === 'lemonade' ? 'Tier 1: Local Fast' : 'Tier 2: Local Reasoning',
+      tierId: type === 'lemonade' || type === 'litert' ? 'tier-1' : 'tier-2',
+      tierName: type === 'lemonade' || type === 'litert' ? 'Tier 1: Local Fast' : 'Tier 2: Local Reasoning',
       costPer1kTokens: 0.0
     };
 
@@ -885,7 +890,7 @@ function generateEluvixConfig(
       type,
       endpoint: String(node.data?.endpoint || defaultEndpoint),
       ...(node.data?.apiKey ? { apiKey: String(node.data.apiKey) } : {}),
-      priority: Number(node.data?.priority || (type === 'lemonade' ? 25 : type === 'sglang' ? 24 : type === 'eluvix' ? 23 : type === 'vllm' ? 22 : type === 'comfyui' ? 22 : type === 'ramalama' ? 21 : 20)),
+      priority: Number(node.data?.priority || (type === 'lemonade' || type === 'litert' ? 25 : type === 'sglang' ? 24 : type === 'eluvix' ? 23 : type === 'vllm' ? 22 : type === 'comfyui' ? 22 : type === 'ramalama' ? 21 : 20)),
       models: selected,
       tier: tierInfo.tierId,
       tierName: tierInfo.tierName,
@@ -1897,6 +1902,8 @@ function generateBifrostYaml(
     const data = (node.data || {}) as Record<string, any>;
     const type = node.type === 'lemonadeNode'
       ? 'lemonade'
+      : node.type === 'litertNode'
+      ? 'litert'
       : node.type === 'vllmNode'
       ? 'vllm'
       : node.type === 'sglangNode'
@@ -1914,6 +1921,7 @@ function generateBifrostYaml(
       : 'ollama';
     const endpoint = data.endpoint || (
       type === 'lemonade' ? 'http://localhost:13305' :
+      type === 'litert' ? 'http://127.0.0.1:9379' :
       type === 'vllm' ? 'http://localhost:8000' :
       type === 'sglang' ? 'http://localhost:30000' :
       type === 'ramalama' ? 'http://localhost:8080' :

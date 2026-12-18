@@ -31,6 +31,7 @@ const NODE_CARD_HEIGHT_ESTIMATE: Record<string, number> = {
   consensusNode: 320,
   fallbackChainNode: 300,
   lemonadeNode: 350,
+  litertNode: 350,
   ollamaNode: 350,
   llamacppNode: 390,
   eluvixPeerNode: 410,
@@ -55,6 +56,7 @@ const NODE_CARD_HEIGHT_ESTIMATE: Record<string, number> = {
 
 const UPSTREAM_RANK_4_TYPES = new Set([
   'lemonadeNode',
+  'litertNode',
   'ollamaNode',
   'llamacppNode',
   'eluvixPeerNode',

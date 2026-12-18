@@ -58,8 +58,57 @@ vllm serve <model_name> --gpu-memory-utilization 0.90 \
 4. **ComfyUI**: Local diffusion, video, and 3D mesh workflow DAG engine on `http://127.0.0.1:8188` (`flux-txt2img`, `sdxl-txt2img`, `wan21-txt2vid`, `hunyuan3d-mesh`).
 5. **Speaches (Faster-Whisper) & Kokoro-FastAPI / Piper TTS**: Headless sovereign Speech-to-Text (`http://127.0.0.1:8005`) and Text-to-Speech (`http://127.0.0.1:8880`) audio engines wired via `audioVoiceNode`.
 6. **Lemonade**: Local hardware and private NPU/GPU enclave inference runtimes on `http://127.0.0.1:13305`.
+7. **LiteRT-LM (`litert-lm serve`)**: Google's on-device LiteRT runtime serving imported `.litertlm` checkpoints (Gemma 4 E4B/12B/26B-A4B, Qwen4-35B-A3B) behind an OpenAI-compatible server on `http://127.0.0.1:9379`. See the LiteRT-LM section below.
 7. **OpenViking**: Hierarchical context and memory engine on `http://127.0.0.1:1933`.
 8. **TrueForge**: Autonomous agent harness runtime on `http://127.0.0.1:8790`.
+
+---
+
+## LiteRT-LM On-Device Inference (`litert-lm serve`, `:9379`)
+
+LiteRT-LM is Google's on-device inference runtime for `.litertlm` checkpoints. Eluvix treats a running `litert-lm serve` process as a first-class local upstream (`type: "litert"`, `litertNode` in the **Eluvix Visual Node Routing Editor**), alongside Ollama and Lemonade: `$0.00` cost, local under `egressPolicy: "local-only"` when the endpoint is loopback/LAN, and eligible for chat (including SSE streaming) and embeddings through the standard OpenAI-compatible forwarding path.
+
+Install the CLI and import a model into `~/.litert-lm/models/`:
+
+```bash
+# Install (uv or pip); litert-lm-nightly tracks the nightly channel
+uv tool install litert-lm
+# or: pip install litert-lm
+
+# Import a checkpoint (example: Gemma 4 26B-A4B, ~16.8 GB)
+litert-lm import \
+  --from-huggingface-repo=litert-community/gemma-4-26B-A4B-it-litert-lm \
+  gemma-4-26B-A4B-it-web.litertlm \
+  gemma4-26b
+
+# Serve it: OpenAI-compatible API on the default port 9379
+litert-lm serve
+```
+
+`litert-lm serve` exposes `GET /v1/models`, `POST /v1/chat/completions` (streaming supported), and `POST /v1/embeddings`. Eluvix discovers models from `/v1/models` (the editor node's **Scan** button and `POST /api/v1/detect-models` both probe it, SSRF-guarded with the loopback/LAN carve-out like every local engine), health-checks the same URL, and never invents a catalog when the server is down — discovery simply returns no models.
+
+Add it in the **Eluvix Visual Node Routing Editor** (`litertNode`, Command Palette `Cmd/Ctrl+K` → "LiteRT-LM Engine", default endpoint `http://127.0.0.1:9379`, priority 25, tier-1 local-fast) or directly in config:
+
+```json
+{
+  "id": "local-litert",
+  "name": "LiteRT-LM Engine",
+  "type": "litert",
+  "endpoint": "http://127.0.0.1:9379",
+  "priority": 25,
+  "models": ["gemma-4-e4b", "*"],
+  "tier": "tier-1",
+  "costPer1kTokens": 0.0
+}
+```
+
+Notes:
+
+- **Locality follows the endpoint host**, like every sibling local engine: loopback/LAN endpoints are local and `$0.00`; pointing `type: "litert"` at a public address does not make it local.
+- **Vision routing**: Gemma 3/4 model ids are treated as vision-capable for modality-aware routing; declare `"capabilities": ["vision"]` explicitly for other multimodal checkpoints.
+- **No audio presets**: unlike Lemonade, LiteRT-LM has no STT/TTS surface in Eluvix; it serves chat and embeddings only.
+- The desktop daemon accepts `litert` upstreams the same way (type selector in the desktop GUI, `/api/detect-models` parity), and the Billama provider agent can front a LiteRT-LM engine (`engineType: "litert"`).
+- Running an Antigravity SDK agent directly on LiteRT models (instead of routing through Eluvix) is covered in the Agent Harnesses docs: use `LiteRTAgentConfig`, not `LocalOpenAIAgentConfig` against `litert-lm serve`.
 
 ---
 
@@ -88,7 +137,7 @@ Single-workstation GPUs (`16 GB`–`24 GB` VRAM) frequently run both local LLMs 
 
 Eluvix includes a discovery API at `/api/v1/detect-models`:
 
-- It actively probes standard local ports (`11434` for Ollama, `8081` for `llama.cpp`, `8080` for RamaLama, `8000` for vLLM, `8188` for ComfyUI, `1933` for OpenViking, `8790` for TrueForge) with unified SSRF/cloud-metadata protection.
+- It actively probes standard local ports (`11434` for Ollama, `9379` for LiteRT-LM, `8081` for `llama.cpp`, `8080` for RamaLama, `8000` for vLLM, `8188` for ComfyUI, `1933` for OpenViking, `8790` for TrueForge) with unified SSRF/cloud-metadata protection.
 - It queries each engine's model list and tags discovered models with inferred capabilities (`vision`, `code`, `chat`, `image-gen`).
 - Discovered models appear automatically as selectable targets in the **Eluvix Visual Node Routing Editor**.
 

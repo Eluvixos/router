@@ -15,6 +15,7 @@ export interface PaletteNodeSpec {
 
 export const PALETTE_NODE_CATALOG: PaletteNodeSpec[] = [
   // Local Inference & Media Engines
+  { type: 'litertNode', title: 'LiteRT-LM Engine', subtitle: 'On-Device LiteRT-LM Server (:9379)', icon: '📱', category: 'Local Engine', keywords: 'litert litert-lm gemma qwen edge on-device npu gpu speculative' },
   { type: 'lemonadeNode', title: 'Lemonade Engine', subtitle: 'Local NPU / GPU Server (:13305)', icon: '🍋', category: 'Local Engine', keywords: 'amd ryzen npu flm gguf fast local' },
   { type: 'ramalamaNode', title: 'RamaLama OCI Engine', subtitle: 'Rootless Podman / Docker Container (:8080)', icon: '🦙', category: 'Local Engine', keywords: 'containers oci llama.cpp vllm mlx selinux airgap' },
   { type: 'ollamaNode', title: 'Ollama Engine', subtitle: 'Local Model Runner (:11434)', icon: '🦙', category: 'Local Engine', keywords: 'gguf llama qwen llava vision local' },

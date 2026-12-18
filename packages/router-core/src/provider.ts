@@ -136,7 +136,7 @@ export interface ProviderAgentConfig {
   nodeName?: string;
   publicIp?: string;
   engineUrl: string;
-  engineType: 'ollama' | 'vllm' | 'llamacpp' | 'lemonade' | 'ramalama' | 'comfyui' | 'openai-compatible';
+  engineType: 'ollama' | 'vllm' | 'llamacpp' | 'lemonade' | 'litert' | 'ramalama' | 'comfyui' | 'openai-compatible';
   pricingMode: 'market' | 'floor';
   floorPriceIn?: number;
   floorPriceOut?: number;
@@ -658,7 +658,7 @@ export async function detectConfidentialComputeStatus(): Promise<ConfidentialCom
 }
 
 /**
- * Probes a local inference engine (Ollama, vLLM, Lemonade) for its models.
+ * Probes a local inference engine (Ollama, vLLM, Lemonade, LiteRT-LM) for its models.
  *
  * Returns the models an engine actually reported (possibly an empty list if
  * an engine answered but serves no models), or `null` when NO probe got a
@@ -717,7 +717,7 @@ export async function probeLocalEngineModels(
 }
 
 /**
- * Queries local inference engine (Ollama, vLLM, Lemonade, RamaLama) for loaded/available models.
+ * Queries local inference engine (Ollama, vLLM, Lemonade, LiteRT-LM, RamaLama) for loaded/available models.
  *
  * Legacy convenience wrapper: when no probe succeeds (or the engine reports
  * no models) it returns plausible fallback defaults for display purposes.

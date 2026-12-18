@@ -39,6 +39,7 @@ export const KNOWN_NODE_TYPES: ReadonlySet<string> = new Set([
   'modelGatewayNode',
   'observabilityNode',
   'lemonadeNode',
+  'litertNode',
   'vllmNode',
   'sglangNode',
   'ollamaNode',
