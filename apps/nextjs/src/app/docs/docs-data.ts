@@ -913,6 +913,7 @@ vllm serve <model_name> --gpu-memory-utilization 0.90 --offload-backend prefetch
               ['Cline / Roo-Code', 'VSCode Settings > Cline', 'Custom OpenAI Endpoint'],
               ['OpenHands', 'config.toml', 'LLM base_url configuration'],
               ['OpenCode', '~/.config/opencode/opencode.json', 'OpenAI-compatible provider block (see Multica recipe below)'],
+              ['Harness²', '.env (HARNESS2_SOLVER_MODEL)', 'OpenCode provider/model eluvix/<model> (see Harness² recipe below)'],
               ['Python OpenAI SDK', 'os.environ["OPENAI_BASE_URL"]', 'export OPENAI_BASE_URL="https://127.0.0.1:3588/api/v1"'],
             ],
           },
@@ -959,6 +960,40 @@ vllm serve <model_name> --gpu-memory-utilization 0.90 --offload-backend prefetch
         {
           title: 'The cai one-shot command and its env rules',
           body: 'The one-shot command the agent runs is `cai --model openai/auto --message "<task>" --yes --no-check-update --no-git --no-auto-commits`. --yes pre-approves file tools only (not shell); --no-auto-commits keeps diffs in the working tree for review instead of committing them; --no-check-update stops the PyPI version check; --no-git runs without a repo when there is none. All four negations are argparse BooleanOptionalAction spellings, verified by parsing (bare defaults are auto-commits/check-update/git on, yes off). The exit code is not a pass/fail signal — a dead gateway retries for ~70 s and still exits 0 — so always check the git diff. Same topology as OpenCode above: the Multica server runs in-cluster while the daemon and Eluvix share the operator machine, so cai reaches Eluvix over loopback http://127.0.0.1:3588/api/v1. See the live-verification runbook in docs/crewsaidarr-client-runbook.md.',
+        },
+        {
+          title: 'Eluvix as a Harness² model backend (Eluvix → Harness²)',
+          body: 'Harness² (google-research/harness2, Apache-2.0) is a recursive agent-harness refinement framework: an executor agent runs benchmark tasks (JobBench, LAB, WorkBuddy-Bench) while an improver model proposes, probes, and composes edits to the harness around it, and a judge model grades the results. It is benchmark-shaped research software with no releases or tags; this recipe pins commit 6868817518876de8fd170c6a8354daca273b6191 and was verified against that source tree. Eluvix serves the solver (executor) and improver through Harness²\'s default OpenCode executor, using the same eluvix provider block as the Multica recipe above, so every rollout and improvement call passes through Eluvix routing policy (local Ollama/Lemonade upstreams, cloud providers, or any topology wired in the Eluvix Visual Node Routing Editor), per-key spend caps, and observability. The judge still runs on Vertex AI by default, and WorkBuddy-Bench is excluded: its setup generates Vertex Gemini solver and judge routes and refuses anything else, so an eluvix/... solver cannot run WorkBuddy at the pinned commit. This recipe covers JobBench (jb) and LAB (lab). Install requires Linux, Python 3.12, and uv; model-backed benchmarks also need Node.js 20+, LAB needs Pandoc and Poppler, and the Vertex judge needs the Google Cloud CLI. harness2-demo runs both recursion modes locally with deterministic editors and no model credentials. This integration is built on Harness²: Eluvix serves models to a separately installed Harness² and never bundles, vendors, or embeds it.',
+          code: {
+            language: 'bash',
+            content: `git clone https://github.com/google-research/harness2
+cd harness2
+git checkout 6868817518876de8fd170c6a8354daca273b6191
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -e '.[render]'
+cp .env.example .env
+harness2-demo --output runs/demo --k 2   # credential-free smoke test`,
+          },
+        },
+        {
+          title: 'Harness² solver/improver wiring (.env)',
+          body: 'Mint a chat-scoped elx_ key with a maxDailySpendUsd cap in the Scoped Keys tab (same as the Multica recipe) — recursion multiplies model calls (k probe rollouts plus improver calls per task), so the cap is the hard bound on run spend. Add the eluvix provider block from the Multica recipe to ~/.config/opencode/opencode.json on the Harness² machine, declaring each model id from GET /api/v1/models you intend to reference, and export ELUVIX_API_KEY in the shell that launches Harness² (never in the JSON file or git). Harness² launches its own pinned OpenCode checkout from source through Bun, writes only per-workspace opencode.json files (agent steps, LAB tool gate), and does not override XDG_CONFIG_HOME, so the global OpenCode config supplies the provider. ELUVIX_API_KEY is not on Harness²\'s SCRUB_ENV denylist, so it reaches the executor and improver processes — which is why the key must be chat-scoped, capped, and revocable. Solver and improver use OpenCode provider/model syntax; the judge is a bare model ID and the adapter supplies the Vertex prefix. Authenticate the judge with gcloud auth application-default login; shell variables take precedence over .env. A Vertex project is required for the judge, not for eluvix/... solver/improver models. Then: harness2-setup lab, harness2-check --bench lab (validates config without calling a model, but does not test model availability), harness2 --bench lab --k 1 --mode parallel --only-domains antitrust-competition --max-tasks 1, and harness2-judge / harness2-report with the same benchmark, executor, subset, --k, --mode, and seed. Use a fresh HARNESS2_RUNS_DIR when changing models or task selection.',
+          code: {
+            language: 'bash',
+            content: `# .env — solver and improver via Eluvix (OpenCode provider/model syntax)
+HARNESS2_SOLVER_MODEL=eluvix/qwen2.5-coder
+HARNESS2_IMPROVER_MODEL=eluvix/qwen2.5-coder   # optional; empty = solver
+
+# Judge stays on Vertex AI: bare model ID + project, gcloud ADC auth
+HARNESS2_JUDGE_MODEL=gemini-<your-judge-model-id>
+GOOGLE_CLOUD_PROJECT=<your-vertex-project>
+GOOGLE_CLOUD_LOCATION=global`,
+          },
+        },
+        {
+          title: 'Harness² judge, Codex executor & security posture',
+          body: 'Judge: LAB prefixes claude/gemini judge ids with vertex/ and grades on Vertex AI via ADC; Harness² exposes no judge base-URL override for LAB. JobBench passes its judge an --api-base and JUDGE_API_KEY defaulting to the Vertex OpenAI-compatible endpoint; HARNESS2_JUDGE_BASE_URL and HARNESS2_JUDGE_API_KEY override them (a non-Gemini judge requires both), but pointing that override at Eluvix is untested — the judge script is upstream JobBench code outside the verified tree — so Eluvix-as-judge is an experiment, not a supported path. WorkBuddy setup requires a google-vertex/gemini executor and gemini judge. Codex executor (--substrate cx on setup/check/run/judge/report) connects to a Responses API endpoint: upstream harness2-bridge provides one via LiteLLM for Vertex Gemini, and Eluvix serves POST /api/v1/responses (GET/DELETE /api/v1/responses/:id; desktop /v1/responses), so HARNESS2_CODEX_BASE_URL=http://127.0.0.1:3588/api/v1 with HARNESS2_CODEX_API_KEY=elx_... and HARNESS2_CODEX_MODEL=<bare Eluvix model id> points Codex at Eluvix; rerun harness2-setup <bench> --substrate cx after changing endpoint or model (recorded in dependencies/codex/home/config.toml). The Eluvix Responses adapter supports instructions, function tools with function_call/function_call_output round-trips, reasoning.effort, streaming SSE, previous_response_id chains, and store:false; custom/freeform tool definitions are dropped and reasoning items are not round-tripped. Security: executor network access is unrestricted upstream (benchmarks and rubrics are public — restrict egress at the network level after setup, e.g. block huggingface.co, hf.co, github.com, raw.githubusercontent.com), Codex runs with its sandbox disabled (--dangerously-bypass-approvals-and-sandbox), and SCRUB_ENV strips judge/bridge/Codex keys and common provider/cloud/host tokens from spawned agents while unlisted variables (including ELUVIX_API_KEY) pass through to the agent shell. Run Harness² in an isolated workspace, VM, or dedicated user. Verification status: verified against the Harness² source at the pinned commit and the Eluvix routes referenced; no live Harness² run against an Eluvix gateway has been executed yet — treat the first --max-tasks 1 run as the proof.',
         },
       ],
     },
