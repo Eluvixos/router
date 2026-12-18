@@ -32,6 +32,18 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
   const [multicaIngestPollIntervalMs, setMulticaIngestPollIntervalMs] = useState(
     data?.multica?.ingestPollIntervalMs !== undefined ? String(data.multica.ingestPollIntervalMs) : ''
   );
+  // Antigravity SDK options, stored under data.antigravitySdk (see compiler.ts).
+  const [sdkMode, setSdkMode] = useState(data?.antigravitySdk?.mode || 'litert');
+  const [sdkModelPath, setSdkModelPath] = useState(data?.antigravitySdk?.modelPath || '');
+  const [sdkBackend, setSdkBackend] = useState(data?.antigravitySdk?.backend || 'gpu');
+  const [sdkSpeculative, setSdkSpeculative] = useState(
+    data?.antigravitySdk?.enableSpeculativeDecoding === true
+  );
+  const [sdkModel, setSdkModel] = useState(data?.antigravitySdk?.model || '');
+  const [sdkBaseUrl, setSdkBaseUrl] = useState(data?.antigravitySdk?.baseUrl || '');
+  const [sdkMcpEnabled, setSdkMcpEnabled] = useState(
+    data?.antigravitySdk?.mcpEnabled === true
+  );
 
   // Keep local editable state in sync when the node data reference changes
   // (layout load, undo/redo, decompile). Adjusting state during render is the
@@ -72,6 +84,17 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
       }
       if (data?.multica?.ingestPollIntervalMs !== undefined) {
         setMulticaIngestPollIntervalMs(String(data.multica.ingestPollIntervalMs));
+      }
+      if (data?.antigravitySdk?.mode !== undefined) setSdkMode(data.antigravitySdk.mode);
+      if (data?.antigravitySdk?.modelPath !== undefined) setSdkModelPath(data.antigravitySdk.modelPath);
+      if (data?.antigravitySdk?.backend !== undefined) setSdkBackend(data.antigravitySdk.backend);
+      if (data?.antigravitySdk?.enableSpeculativeDecoding !== undefined) {
+        setSdkSpeculative(data.antigravitySdk.enableSpeculativeDecoding === true);
+      }
+      if (data?.antigravitySdk?.model !== undefined) setSdkModel(data.antigravitySdk.model);
+      if (data?.antigravitySdk?.baseUrl !== undefined) setSdkBaseUrl(data.antigravitySdk.baseUrl);
+      if (data?.antigravitySdk?.mcpEnabled !== undefined) {
+        setSdkMcpEnabled(data.antigravitySdk.mcpEnabled === true);
       }
     }
   }
@@ -144,15 +167,29 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
                     ? 'http://localhost:8090'
                     : next === 'multica'
                     ? 'http://localhost:8080'
+                    : next === 'antigravity-sdk'
+                    ? 'antigravity-sdk://local'
                     : 'http://localhost:8642/v1';
                 setKind(next);
                 setEndpoint(defaultEndpoint);
-                syncData({ kind: next, endpoint: defaultEndpoint });
+                syncData({
+                  kind: next,
+                  endpoint: defaultEndpoint,
+                  ...(next === 'antigravity-sdk'
+                    ? {
+                        antigravitySdk: {
+                          ...(dataRef.current?.antigravitySdk || {}),
+                          mode: dataRef.current?.antigravitySdk?.mode || 'litert'
+                        }
+                      }
+                    : {})
+                });
               }}
             >
               <option value="opencode">Eluvix OpenCode Fork (:4096 / embedded)</option>
               <option value="trueforge">TrueForge (:8790 / embedded)</option>
               <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
+              <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
               <option value="swe-agent">SWE-agent ACI (embedded / :8792)</option>
               <option value="cline">Cline / Roo Headless (embedded / :8793)</option>
               <option value="plandex">Plandex DAG Sandbox (embedded / :8099)</option>
@@ -357,6 +394,169 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
                 />
               </div>
             )}
+          </div>
+        )}
+
+        {kind === 'antigravity-sdk' && (
+          <div className="rounded-sm border border-indigo-500/40 bg-indigo-500/5 p-2 space-y-2">
+            <div className="text-[10px] font-semibold text-indigo-300">
+              Antigravity SDK agent — Eluvix spawns the shipped Python runner under your
+              Python with `google-antigravity==0.1.24` installed (never bundled). Tools
+              are deny-by-default with read-only builtins allowed.
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-gray-400 mb-1">SDK Mode</label>
+              <select
+                className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] outline-hidden"
+                value={sdkMode}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSdkMode(next);
+                  syncData({
+                    antigravitySdk: { ...(dataRef.current?.antigravitySdk || {}), mode: next }
+                  });
+                }}
+              >
+                <option value="litert">LiteRT checkpoint on-device (local)</option>
+                <option value="openai">Local OpenAI server — Ollama / LM Studio (local)</option>
+                <option value="gemini">Gemini cloud (apiKey on the upstream)</option>
+              </select>
+            </div>
+            {sdkMode === 'litert' && (
+              <>
+                <div>
+                  <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                    Model Path (.litertlm, absolute)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="~/.litert-lm/models/gemma4-26b/model.litertlm"
+                    className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                    value={sdkModelPath}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setSdkModelPath(next);
+                      syncData({
+                        antigravitySdk: {
+                          ...(dataRef.current?.antigravitySdk || {}),
+                          modelPath: next.trim() ? next.trim() : undefined
+                        }
+                      });
+                    }}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2 items-end">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-gray-400 mb-1">Backend</label>
+                    <select
+                      className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] outline-hidden"
+                      value={sdkBackend}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setSdkBackend(next);
+                        syncData({
+                          antigravitySdk: {
+                            ...(dataRef.current?.antigravitySdk || {}),
+                            backend: next
+                          }
+                        });
+                      }}
+                    >
+                      <option value="gpu">GPU</option>
+                      <option value="npu">NPU</option>
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-gray-300 cursor-pointer pb-1.5">
+                    <input
+                      type="checkbox"
+                      className="nodrag"
+                      checked={sdkSpeculative}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSdkSpeculative(next);
+                        syncData({
+                          antigravitySdk: {
+                            ...(dataRef.current?.antigravitySdk || {}),
+                            enableSpeculativeDecoding: next ? true : undefined
+                          }
+                        });
+                      }}
+                    />
+                    <span>Speculative decoding</span>
+                  </label>
+                </div>
+              </>
+            )}
+            {sdkMode !== 'litert' && (
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-400 mb-1">Model</label>
+                <input
+                  type="text"
+                  placeholder={sdkMode === 'gemini' ? 'gemini-2.5-flash' : 'gemma4:26b'}
+                  className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                  value={sdkModel}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSdkModel(next);
+                    syncData({
+                      antigravitySdk: {
+                        ...(dataRef.current?.antigravitySdk || {}),
+                        model: next.trim() ? next.trim() : undefined
+                      }
+                    });
+                  }}
+                />
+              </div>
+            )}
+            {sdkMode === 'openai' && (
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                  Base URL (unauthenticated local server)
+                </label>
+                <input
+                  type="text"
+                  placeholder="http://localhost:11434/v1"
+                  className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                  value={sdkBaseUrl}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSdkBaseUrl(next);
+                    syncData({
+                      antigravitySdk: {
+                        ...(dataRef.current?.antigravitySdk || {}),
+                        baseUrl: next.trim() ? next.trim() : undefined
+                      }
+                    });
+                  }}
+                />
+                <p className="text-[10px] text-gray-500 mt-1">
+                  The SDK cannot send auth headers, so pointing this at the Eluvix
+                  gateway (:3588) or desktop (:3001) is refused — nested dispatch is
+                  not supported in v1.
+                </p>
+              </div>
+            )}
+            <label className="flex items-start gap-2 text-[11px] text-gray-300 cursor-pointer">
+              <input
+                type="checkbox"
+                className="nodrag mt-0.5"
+                checked={sdkMcpEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setSdkMcpEnabled(next);
+                  syncData({
+                    antigravitySdk: {
+                      ...(dataRef.current?.antigravitySdk || {}),
+                      mcpEnabled: next ? true : undefined
+                    }
+                  });
+                }}
+              />
+              <span>
+                Expose Eluvix MCP tools to the agent (read-only allowlist,
+                identity-scoped to the requesting user).
+              </span>
+            </label>
           </div>
         )}
 

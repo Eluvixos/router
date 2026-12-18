@@ -112,6 +112,19 @@ export function isLocalUpstream(upstream: UpstreamConfig): boolean {
     // egressPolicy:'local-only'.
     return false;
   }
+  if (upstream.type === 'harness' && upstream.harness?.kind === 'antigravity-sdk') {
+    // Locality is decided by the SDK mode, not by the advisory
+    // providerIsLocal flag or the (non-HTTP) endpoint: litert runs the
+    // checkpoint on this machine, openai is local only when its base_url
+    // host is loopback/LAN, gemini is cloud. Unknown/missing mode fails
+    // closed (not local) so egressPolicy:'local-only' refuses it.
+    const sdk = upstream.harness.antigravitySdk;
+    if (sdk?.mode === 'litert') return true;
+    if (sdk?.mode === 'openai') {
+      return isLoopbackOrLanEndpoint(sdk.baseUrl || upstream.endpoint || '');
+    }
+    return false;
+  }
   if (upstream.type === 'harness' && upstream.harness?.providerIsLocal !== undefined) {
     // L6: `providerIsLocal` is advisory, not decisive, for HTTP(S)
     // harness endpoints — a config boolean must not be able to declare
@@ -265,7 +278,7 @@ export function isVisionCapableUpstream(upstream: UpstreamConfig): boolean {
   return (
     Array.isArray(upstream.models) &&
     upstream.models.some((m) =>
-      /gpt-4o|gpt-4-turbo|claude|gemini|llava|-vl\b|vision|omni|pixtral|gemma-?3|minicpm-v|internvl|molmo/i.test(m)
+      /gpt-4o|gpt-4-turbo|claude|gemini|llava|-vl\b|vision|omni|pixtral|gemma-?[34]|minicpm-v|internvl|molmo/i.test(m)
     )
   );
 }

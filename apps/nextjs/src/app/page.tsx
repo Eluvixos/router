@@ -930,7 +930,7 @@ OPENAI_API_KEY="sk-eluvix-local"`}
                 <div>
                   <h2 className="text-xl font-bold text-slate-100">Local &amp; Custom Upstreams</h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Configure local nodes (vLLM, vLLM-sr, Ollama, Lemonade, RamaLama, Switchyard, TrueForge) or upstream providers. Edit any endpoint URL below.
+                    Configure local nodes (vLLM, vLLM-sr, Ollama, Lemonade, LiteRT-LM, RamaLama, Switchyard, TrueForge) or upstream providers. Edit any endpoint URL below.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -975,6 +975,7 @@ OPENAI_API_KEY="sk-eluvix-local"`}
                           <option value="vllm-sr">vLLM-sr</option>
                           <option value="ollama">Ollama</option>
                           <option value="lemonade">Lemonade</option>
+                          <option value="litert">LiteRT-LM (:9379)</option>
                           <option value="ramalama">RamaLama (OCI)</option>
                           <option value="comfyui">ComfyUI (:8188)</option>
                           <option value="switchyard">Switchyard</option>
@@ -1051,7 +1052,7 @@ OPENAI_API_KEY="sk-eluvix-local"`}
                           <select
                             value={upstream.harness?.kind || 'trueforge'}
                             onChange={(e) => {
-                              const nextKind = e.target.value as 'trueforge' | 'opencode' | 'acp' | 'hermes' | 'multica';
+                              const nextKind = e.target.value as 'trueforge' | 'opencode' | 'acp' | 'hermes' | 'multica' | 'antigravity-sdk';
                               const updated = [...config.upstreams];
                               updated[index] = {
                                 ...upstream,
@@ -1069,6 +1070,7 @@ OPENAI_API_KEY="sk-eluvix-local"`}
                             <option value="acp">ACP Agent (stdio)</option>
                             <option value="hermes">Hermes (:8642)</option>
                             <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
+                            <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
                           </select>
                         </div>
                         <div>

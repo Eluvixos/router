@@ -336,6 +336,20 @@ export function MockupEditor() {
               </div>
 
               <div
+                onClick={() => handleAddNode('litertNode', 'LiteRT-LM On-Device')}
+                className="p-2 border border-teal-500/60 bg-teal-950/20 hover:bg-teal-900/30 rounded-lg cursor-pointer transition flex items-center justify-between group"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="text-base">📱</span>
+                  <div>
+                    <div className="font-semibold text-xs text-teal-300">LiteRT-LM On-Device</div>
+                    <div className="text-[9px] text-slate-400 font-mono">:9379 • Gemma 4 Edge</div>
+                  </div>
+                </div>
+                <span className="text-[10px] text-slate-400 group-hover:text-teal-400 font-mono font-bold">+ Add</span>
+              </div>
+
+              <div
                 onClick={() => handleAddNode('vllmNode', 'vLLM Engine')}
                 className="p-2 border border-cyan-500/60 bg-cyan-950/20 hover:bg-cyan-900/30 rounded-lg cursor-pointer transition flex items-center justify-between group"
               >
@@ -784,6 +798,27 @@ export function MockupEditor() {
                     </div>
                   )}
 
+                  {node.type === 'litertNode' && (
+                    <div className="bg-gray-900 border-2 border-teal-500 rounded-lg p-3 w-72 shadow-2xl">
+                      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-gray-800">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-lg">📱</span>
+                          <div>
+                            <div className="font-bold text-teal-400 text-xs">{node.data?.label || 'LiteRT-LM Engine'}</div>
+                            <div className="text-[9px] text-gray-400 font-mono">{node.data?.endpoint || ':9379'}</div>
+                          </div>
+                        </div>
+                        <span className="text-[9px] bg-teal-500/20 text-teal-300 px-1 py-0.2 rounded-sm font-mono font-bold">
+                          PRIORITY {node.data?.priority || 25}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-300">
+                        Model: <strong className="text-teal-300">{node.data?.selectedModel || '*'}</strong>
+                        <div className="text-[9px] text-emerald-400 mt-1">✓ On-Device LiteRT Runtime ($0)</div>
+                      </div>
+                    </div>
+                  )}
+
                   {node.type === 'ollamaNode' && (
                     <div className="bg-gray-900 border-2 border-purple-500 rounded-lg p-3 w-72 shadow-2xl">
                       <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-gray-800">
@@ -1051,7 +1086,7 @@ export function MockupEditor() {
                   )}
 
                   {/* Fallback for other node types */}
-                  {!['privacyGuardNode', 'semanticGuardNode', 'switchyardNode', 'speculativeCascadeNode', 'lemonadeNode', 'ollamaNode', 'llamacppNode', 'eluvixPeerNode', 'ramalamaNode', 'comfyuiNode', 'audioVoiceNode', 'vllmNode', 'antigravityNode', 'claudeCodeNode', 'observabilityNode', 'paperclipBridgeNode', 'inputNode'].includes(node.type) && (
+                  {!['privacyGuardNode', 'semanticGuardNode', 'switchyardNode', 'speculativeCascadeNode', 'lemonadeNode', 'litertNode', 'ollamaNode', 'llamacppNode', 'eluvixPeerNode', 'ramalamaNode', 'comfyuiNode', 'audioVoiceNode', 'vllmNode', 'antigravityNode', 'claudeCodeNode', 'observabilityNode', 'paperclipBridgeNode', 'inputNode'].includes(node.type) && (
                     <div className="bg-gray-900 border-2 border-slate-700 rounded-lg p-3 w-64 shadow-xl">
                       <div className="font-bold text-xs text-white">{node.data?.label || node.type}</div>
                       <div className="text-[10px] font-mono text-slate-400">{node.type}</div>

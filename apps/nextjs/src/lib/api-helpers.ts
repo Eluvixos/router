@@ -316,7 +316,7 @@ export function normalizeProbeUrl(endpoint: string, type: string): string {
   if (type === 'comfyui') {
     return `${baseWithoutV1}/system_stats`;
   }
-  if (type === 'lemonade' || type === 'ramalama' || type === 'openai-compatible' || type === 'vllm' || type === 'vllm-sr' || type === 'switchyard' || type === 'openviking' || type === 'trueforge') {
+  if (type === 'lemonade' || type === 'litert' || type === 'ramalama' || type === 'openai-compatible' || type === 'vllm' || type === 'vllm-sr' || type === 'switchyard' || type === 'openviking' || type === 'trueforge') {
     return `${baseWithoutV1}/v1/models`;
   }
   return trimmed;

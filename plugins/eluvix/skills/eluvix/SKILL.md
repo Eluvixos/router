@@ -1,7 +1,7 @@
 ---
 name: eluvix
 description: >-
-  Route subtasks to $0.00 local engines (vLLM, llama.cpp, Ollama, RamaLama, Lemonade)
+  Route subtasks to $0.00 local engines (vLLM, llama.cpp, Ollama, RamaLama, Lemonade, LiteRT-LM)
   or Switchyard virtual tiers; dry-run route traces and Golden Evals; scrub PII and
   screen prompt injections before cloud calls; synthesize local ComfyUI media,
   Whisper/Kokoro speech, embeddings, and reranking; query or store T5-gated sovereign

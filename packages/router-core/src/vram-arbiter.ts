@@ -159,7 +159,8 @@ export function classifyLocalEngineWorkload(upstream: UpstreamConfig): {
     upstream.type === 'ramalama' ||
     upstream.type === 'vllm' ||
     upstream.type === 'sglang' ||
-    upstream.type === 'lemonade'
+    upstream.type === 'lemonade' ||
+    upstream.type === 'litert'
   ) {
     return { kind: 'llm', engineKey: upstream.type };
   }

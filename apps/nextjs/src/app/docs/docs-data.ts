@@ -165,6 +165,7 @@ pnpm dev`,
               ['Task Router', 'taskRouterNode', 'Dynamic intent handles (#intent-code, #intent-reasoning, #intent-fast)'],
               ['RamaLama Container', 'ramalamaNode', 'Rootless OCI / Podman runtime (:8080), OCI/HF/Ollama URI, --rag OCI artifact, SELinux & airgap --network=none, Quadlet .container export'],
               ['llama.cpp Server', 'llamacppNode', 'Local GGUF llama-server (:8081), parallel slots (-np), Flash Attention (-fa on), quantized KV cache (q8_0/q4_0), speculative draft (-md)'],
+              ['LiteRT-LM On-Device', 'litertNode', "Google LiteRT runtime via litert-lm serve (:9379), imported Gemma 4 / Qwen .litertlm checkpoints, /v1/models discovery, tier-1 local-fast at $0.00"],
               ['Remote Eluvix GPU Peer', 'eluvixPeerNode', 'Federate a CPU-only host (e.g. axonwall) to a second Eluvix instance (:3588 / :3001) on a LAN/Tailscale GPU machine hosting vLLM, Ollama, llama.cpp & ComfyUI; supports SHA-256 TLS cert pinning (probeTls), sovereign $0.00 local-only airgap eligibility, and x-eluvix-peer-chain cycle prevention'],
               ['ComfyUI Synthesis', 'comfyuiNode', 'Local diffusion & 3D mesh DAG engine (:8188), workflowPreset (flux-txt2img, sdxl-txt2img, wan21-txt2vid, hunyuan3d-mesh), VRAM policy, LLM prompt enhancer'],
               ['Sovereign Audio & Voice', 'audioVoiceNode', 'Headless Speech-to-Text (:8005 Speaches / Whisper.cpp) + Text-to-Speech (:8880 Kokoro / Piper) for /api/v1/audio/*'],
@@ -365,6 +366,42 @@ docker compose up -d trueforge openhands
 //   multica issue comment add MUL-123 --content-stdin --steer <run-id>
 //   multica issue cancel-task <run-id> --issue MUL-123
 //   multica issue rerun-task <run-id> --issue MUL-123 [--fresh]`,
+          },
+        },
+        {
+          title: 'Google Antigravity SDK Harness — LiteRT / Local OpenAI / Gemini (antigravity-sdk)',
+          body: 'Eluvix hosts the Google Antigravity SDK (Python google-antigravity, pinned to 0.1.24, Research Preview/Alpha) as the antigravity-sdk harness kind (model: harness/antigravity-sdk, endpoint antigravity-sdk://local) — separate from the antigravity upstream type, which spawns the agy CLI for cloud Gemini. Eluvix spawns its shipped runner (packages/router-core/assets/antigravity-sdk-runner.py) under your Python (harness.antigravitySdk.pythonPath, default python3, through the CLI spawn gate); you install the SDK, Eluvix never bundles it or any model. Modes (harness.antigravitySdk.mode, required): litert = LiteRTAgentConfig over an imported .litertlm checkpoint (modelPath absolute, ~/ expanded; backend gpu|npu only, no CPU; enableSpeculativeDecoding, cacheDir), local; openai = LocalOpenAIAgentConfig(model, baseUrl) against an unauthenticated local server (Ollama http://localhost:11434/v1, LM Studio http://localhost:1234/v1; baseUrl SSRF-validated), local when loopback/LAN; gemini = LocalAgentConfig cloud (model + upstream apiKey literal/SecretRef, delivered to the runner via the stdin job spec only — never argv, never env). Locality follows the mode: egressPolicy local-only admits litert/local-openai and refuses gemini. Streaming maps SDK chunks to SSE, usage_metadata to token accounting, and per-session harnesses persist conversation_id per (upstream, user, session) (x-eluvix-antigravity-sdk-conversation header). Policies are deny-by-default with read-only builtins allowed (view_file, list_directory, find_file, search_directory, finish; readonlyTools extends); interactive ask_user IPC is deferred, tool-bearing client requests and approval never are refused, workspaces only when configured. antigravitySdk.mcpEnabled wires the Eluvix MCP stdio server identity-scoped to the requesting user with a read-only default allowlist (mcpEnabledTools overrides). Limitation, verified against the SDK source: LocalOpenAIAgentConfig cannot send an Authorization header, API key, or x-eluvix-hops (model + base_url only, HTTP inside the compiled harness binary), so openai mode pointed at the Eluvix gateway (:3588) or desktop daemon (:3001) is refused explicitly — nested dispatch back into the gateway is not supported in v1; use the MCP tools for routed access. Standalone SDK use also works: LiteRTAgentConfig manages the LiteRT-LM lifecycle itself (do not point LocalOpenAIAgentConfig at litert-lm serve; routing Eluvix traffic TO a litert-lm serve you run is the litert upstream).',
+          code: {
+            language: 'python',
+            content: `# pip install google-antigravity==0.1.24 litert-lm
+# litert-lm import --from-huggingface-repo=litert-community/gemma-4-26B-A4B-it-litert-lm \
+#   gemma-4-26B-A4B-it-web.litertlm gemma4-26b
+import asyncio
+import os
+from google.antigravity import Agent, LiteRTAgentConfig, LiteRTBackend
+
+async def main():
+    config = LiteRTAgentConfig(
+        model_path=os.path.expanduser(
+            "~/.litert-lm/models/gemma4-26b/model.litertlm"
+        ),
+        backend=LiteRTBackend.GPU,  # or LiteRTBackend.NPU
+        enable_speculative_decoding=True,
+    )
+    async with Agent(config=config) as agent:
+        response = await agent.chat("Explain Python generators.")
+        async for token in response:
+            print(token, end="", flush=True)
+
+asyncio.run(main())
+
+# Path 2 — unauthenticated local server (Ollama / LM Studio):
+#   from google.antigravity import Agent, LocalOpenAIAgentConfig
+#   config = LocalOpenAIAgentConfig(
+#       model="gemma4:26b", base_url="http://localhost:11434/v1"
+#   ).lightweight()
+# NOTE: no Authorization/api_key parameter exists — this cannot
+# authenticate to the Eluvix gateway (:3588) or desktop daemon.`,
           },
         },
         {
@@ -757,6 +794,26 @@ curl -k -X POST https://127.0.0.1:3588/api/v1/memory \\
     content: {
       overview: 'Eluvix orchestrates on-premises hardware across NVIDIA CUDA, AMD ROCm, Apple Metal, and CPU inference engines, including rootless RamaLama OCI containers and ComfyUI generative workflows.',
       subsections: [
+        {
+          title: 'LiteRT-LM On-Device Inference (litert-lm serve, :9379)',
+          body: 'LiteRT-LM is Google\'s on-device inference runtime for .litertlm checkpoints (Gemma 4 E4B/12B/26B-A4B, Qwen4-35B-A3B). Eluvix treats a running litert-lm serve process as a first-class local upstream (type: "litert", litertNode in the Eluvix Visual Node Routing Editor, Command Palette Cmd/Ctrl+K), alongside Ollama and Lemonade: $0.00 cost, local under egressPolicy "local-only" when the endpoint is loopback/LAN (locality follows the endpoint host, like every sibling local engine), chat with SSE streaming plus embeddings through the standard OpenAI-compatible forwarding path, /v1/models discovery and health probing (SSRF-guarded with the loopback/LAN carve-out), and no invented catalog when the server is down. Gemma 3/4 model ids are treated as vision-capable for modality routing. Unlike Lemonade there are no STT/TTS audio presets. The desktop daemon accepts litert upstreams with /api/detect-models parity, and the Billama provider agent can front one (engineType: "litert"). Install with uv tool install litert-lm (or pip install litert-lm; litert-lm-nightly tracks nightly), import a checkpoint into ~/.litert-lm/models/, then run litert-lm serve (default port 9379: GET /v1/models, POST /v1/chat/completions, POST /v1/embeddings).',
+          code: {
+            language: 'bash',
+            content: `# Import a checkpoint (example: Gemma 4 26B-A4B, ~16.8 GB), then serve it
+litert-lm import \
+  --from-huggingface-repo=litert-community/gemma-4-26B-A4B-it-litert-lm \
+  gemma-4-26B-A4B-it-web.litertlm \
+  gemma4-26b
+litert-lm serve   # OpenAI-compatible API on http://127.0.0.1:9379
+
+# Equivalent upstream entry (or drop a litertNode on the editor canvas):
+# {
+#   "id": "local-litert", "name": "LiteRT-LM Engine", "type": "litert",
+#   "endpoint": "http://127.0.0.1:9379", "priority": 25,
+#   "models": ["gemma-4-e4b", "*"], "tier": "tier-1", "costPer1kTokens": 0.0
+# }`,
+          },
+        },
         {
           title: 'RamaLama Rootless OCI Containers (:8080)',
           body: 'Eluvix integrates natively with RamaLama to package and serve GGUF/Safetensor models inside rootless Podman or Docker containers on port 8080. Configure OCI model URIs (ollama://, hf://, oci://), attach OCI --rag artifacts, enforce SELinux container isolation (--selinux=true) and air-gapped inference (--network=none), and export systemd Podman Quadlet .container units directly from the compiler.',

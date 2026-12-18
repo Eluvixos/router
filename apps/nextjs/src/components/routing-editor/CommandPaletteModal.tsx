@@ -15,6 +15,7 @@ export interface PaletteNodeSpec {
 
 export const PALETTE_NODE_CATALOG: PaletteNodeSpec[] = [
   // Local Inference & Media Engines
+  { type: 'litertNode', title: 'LiteRT-LM Engine', subtitle: 'On-Device LiteRT-LM Server (:9379)', icon: '📱', category: 'Local Engine', keywords: 'litert litert-lm gemma qwen edge on-device npu gpu speculative' },
   { type: 'lemonadeNode', title: 'Lemonade Engine', subtitle: 'Local NPU / GPU Server (:13305)', icon: '🍋', category: 'Local Engine', keywords: 'amd ryzen npu flm gguf fast local' },
   { type: 'ramalamaNode', title: 'RamaLama OCI Engine', subtitle: 'Rootless Podman / Docker Container (:8080)', icon: '🦙', category: 'Local Engine', keywords: 'containers oci llama.cpp vllm mlx selinux airgap' },
   { type: 'ollamaNode', title: 'Ollama Engine', subtitle: 'Local Model Runner (:11434)', icon: '🦙', category: 'Local Engine', keywords: 'gguf llama qwen llava vision local' },
@@ -29,7 +30,7 @@ export const PALETTE_NODE_CATALOG: PaletteNodeSpec[] = [
   { type: 'antigravityNode', title: 'Google Antigravity Agent (Gemini 4 Carbon)', subtitle: 'Autonomous CLI & Extended Thinking (cli://agy)', icon: '🚀', category: 'Agent CLI', keywords: 'gemini 4 carbon argon flash agy subagents', customData: { model: 'gemini-4-carbon' } },
   { type: 'claudeCodeNode', title: 'Anthropic Claude Code Agent', subtitle: 'Terminal Pair-Programmer CLI', icon: '🧠', category: 'Agent CLI', keywords: 'claude opus sonnet coding terminal' },
   { type: 'codexNode', title: 'OpenAI Codex CLI Agent', subtitle: 'Sandboxed Terminal Reasoning Agent', icon: '💻', category: 'Agent CLI', keywords: 'o3 o1 codex bash sandbox' },
-  { type: 'harnessNode', title: 'Agent Harness (TrueForge / OpenCode)', subtitle: 'Multi-Step Coding & ACP Harness (:8790)', icon: '🛠️', category: 'Agent Harness', keywords: 'trueforge opencode swe-agent cline plandex acp multica' },
+  { type: 'harnessNode', title: 'Agent Harness (TrueForge / OpenCode)', subtitle: 'Multi-Step Coding & ACP Harness (:8790)', icon: '🛠️', category: 'Agent Harness', keywords: 'trueforge opencode swe-agent cline plandex acp multica antigravity sdk litert python gemini' },
   { type: 'openaiNode', title: 'OpenAI Frontier Provider', subtitle: 'HTTPS Cloud API (GPT-4o / o3)', icon: '🌐', category: 'Cloud Provider', keywords: 'cloud gpt-4o frontier fallback' },
   { type: 'claudeNode', title: 'Anthropic Claude Provider', subtitle: 'HTTPS Cloud API (Claude Sonnet / Opus)', icon: '✨', category: 'Cloud Provider', keywords: 'cloud anthropic sonnet opus' },
   { type: 'billamaNode', title: 'Billama Decentralized GPU Mesh', subtitle: 'Community P2P Inference Marketplace', icon: '🕸️', category: 'Cloud Mesh', keywords: 'decentralized p2p gpu marketplace' },

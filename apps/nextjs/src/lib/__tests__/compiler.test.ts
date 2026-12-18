@@ -364,6 +364,81 @@ describe('Eluvix Canvas Compiler — tiers, capability, egress', () => {
       expect(node?.data.multica).toEqual({ workspaceId: 'ws-1', project: 'Core' });
     });
 
+    it('compiles an antigravity-sdk harness node with mode options and round-trips them', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'antigravity-sdk',
+            endpoint: undefined,
+            antigravitySdk: {
+              mode: 'litert',
+              modelPath: '/models/gemma4/model.litertlm',
+              backend: 'npu',
+              enableSpeculativeDecoding: true,
+              mcpEnabled: true,
+            },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.type).toBe('harness');
+      expect(upstream.endpoint).toBe('antigravity-sdk://local');
+      expect(upstream.models).toContain('harness/antigravity-sdk');
+      expect(upstream.harness.kind).toBe('antigravity-sdk');
+      expect(upstream.harness.antigravitySdk).toEqual({
+        mode: 'litert',
+        modelPath: '/models/gemma4/model.litertlm',
+        backend: 'npu',
+        enableSpeculativeDecoding: true,
+        mcpEnabled: true,
+      });
+      const decompiled = decompileConfigToGraph(result.rawRouterConfig);
+      const node = decompiled.nodes.find((n: any) => n.id === 'harness-1');
+      expect(node?.data.kind).toBe('antigravity-sdk');
+      expect(node?.data.antigravitySdk).toEqual(upstream.harness.antigravitySdk);
+    });
+
+    it('antigravity-sdk node without options emits no antigravitySdk block', () => {
+      const result = compileGraph([harnessNode({ kind: 'antigravity-sdk' })], []);
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.harness).not.toHaveProperty('antigravitySdk');
+    });
+
+    it('diagnostics flag a misconfigured antigravity-sdk node and pass a configured one', () => {
+      const bad = analyzeGraphDiagnostics(
+        [harnessNode({ kind: 'antigravity-sdk', antigravitySdk: { mode: 'litert' } })],
+        []
+      );
+      expect(
+        bad.diagnostics.some((d: any) => d.code === 'ANTIGRAVITY_SDK_MISCONFIGURED')
+      ).toBe(true);
+      const nested = analyzeGraphDiagnostics(
+        [
+          harnessNode({
+            kind: 'antigravity-sdk',
+            antigravitySdk: { mode: 'openai', model: 'm', baseUrl: 'http://127.0.0.1:3588/api/v1' },
+          }),
+        ],
+        []
+      );
+      expect(
+        nested.diagnostics.some((d: any) => d.code === 'ANTIGRAVITY_SDK_MISCONFIGURED')
+      ).toBe(true);
+      const good = analyzeGraphDiagnostics(
+        [
+          harnessNode({
+            kind: 'antigravity-sdk',
+            antigravitySdk: { mode: 'openai', model: 'gemma4:26b', baseUrl: 'http://localhost:11434/v1' },
+          }),
+        ],
+        []
+      );
+      expect(
+        good.diagnostics.some((d: any) => d.code === 'ANTIGRAVITY_SDK_MISCONFIGURED')
+      ).toBe(false);
+    });
+
     it('emits memory apiKey, recallTimeoutMs, autoCommitTurns, and openviking scopePrefixes from node data', () => {
       const nodes: Node[] = [
         {

@@ -117,7 +117,7 @@ export function estimateUpstreamEttcMs(
 
 /**
  * Normalizes reasoning/thinking controls (`reasoning_effort` / `thinking`) for local
- * engines (`vllm`, `sglang`, `ollama`, `llamacpp`, `lemonade`, `ramalama`) so disabling
+ * engines (`vllm`, `sglang`, `ollama`, `llamacpp`, `lemonade`, `litert`, `ramalama`) so disabling
  * thinking propagates cleanly to `chat_template_kwargs.enable_thinking = false`.
  */
 export function normalizeReasoningControlsForUpstream<T extends Record<string, any>>(
@@ -150,6 +150,7 @@ export function normalizeReasoningControlsForUpstream<T extends Record<string, a
     upstreamType === 'ollama' ||
     upstreamType === 'llamacpp' ||
     upstreamType === 'lemonade' ||
+    upstreamType === 'litert' ||
     upstreamType === 'ramalama'
   ) {
     if (request.thinking === undefined && effortRaw !== 'none') {

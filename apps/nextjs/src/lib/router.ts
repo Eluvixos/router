@@ -412,7 +412,8 @@ function upstreamProblem(upstream: any): string | null {
         'swe-agent',
         'cline',
         'plandex',
-        'multica'
+        'multica',
+        'antigravity-sdk'
       ].includes(upstream.harness.kind)
     ) {
       return `invalid harness.kind "${upstream.harness.kind}"`;

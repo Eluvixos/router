@@ -31,6 +31,7 @@ import ObservabilityNode from './nodes/ObservabilityNode';
 import PrivacyGuardNode from './nodes/PrivacyGuardNode';
 import PaperclipBridgeNode from './nodes/PaperclipBridgeNode';
 import LemonadeNode from './nodes/LemonadeNode';
+import LitertNode from './nodes/LitertNode';
 import VllmNode from './nodes/VllmNode';
 import SglangNode from './nodes/SglangNode';
 import OllamaNode from './nodes/OllamaNode';
@@ -194,6 +195,14 @@ const DEFAULT_NODE_DATA: Record<string, any> = {
     selectedModel: '*',
     maxContextTokens: 32768,
     maxParallelRequests: 4
+  },
+  litertNode: {
+    label: 'LiteRT-LM Engine',
+    endpoint: 'http://127.0.0.1:9379',
+    priority: 25,
+    selectedModel: '*',
+    maxContextTokens: 32768,
+    maxParallelRequests: 2
   },
   vllmNode: {
     label: 'vLLM Engine',
@@ -745,6 +754,7 @@ const nodeTypes = {
   modelGatewayNode: ModelGatewayNode,
   observabilityNode: ObservabilityNode,
   lemonadeNode: LemonadeNode,
+  litertNode: LitertNode,
   vllmNode: VllmNode,
   sglangNode: SglangNode,
   ollamaNode: OllamaNode,
@@ -1574,7 +1584,7 @@ export default function RoutingEditor() {
       if (!sourceNode || !targetNode) return false;
 
       // Define valid target types for each source type
-      const allUpstreamTargets = ['lemonadeNode', 'vllmNode', 'sglangNode', 'ollamaNode', 'llamacppNode', 'eluvixPeerNode', 'ramalamaNode', 'comfyuiNode', 'audioVoiceNode', 'modelGatewayNode', 'billamaNode', 'openaiNode', 'claudeNode', 'antigravityNode', 'codexNode', 'claudeCodeNode', 'harnessNode', 'agentNode', 'consensusNode', 'fallbackChainNode'];
+      const allUpstreamTargets = ['lemonadeNode', 'litertNode', 'vllmNode', 'sglangNode', 'ollamaNode', 'llamacppNode', 'eluvixPeerNode', 'ramalamaNode', 'comfyuiNode', 'audioVoiceNode', 'modelGatewayNode', 'billamaNode', 'openaiNode', 'claudeNode', 'antigravityNode', 'codexNode', 'claudeCodeNode', 'harnessNode', 'agentNode', 'consensusNode', 'fallbackChainNode'];
       const preRouteTargets = ['privacyGuardNode', 'semanticGuardNode', 'ztAgentNode', 'memoryNode', 'knowledgeBaseNode', 'semanticCacheNode', 'confidentialEnclaveNode', 'crsNode', 'taskRouterNode', 'switchyardNode', ...allUpstreamTargets];
 
       const rules: Record<string, string[]> = {
@@ -1603,6 +1613,7 @@ export default function RoutingEditor() {
         consensusNode: [...allUpstreamTargets, 'observabilityNode'],
         fallbackChainNode: [...allUpstreamTargets, 'observabilityNode'],
         lemonadeNode: ['switchyardNode', 'comfyuiNode', 'observabilityNode'],
+        litertNode: ['switchyardNode', 'comfyuiNode', 'observabilityNode'],
         vllmNode: ['switchyardNode', 'comfyuiNode', 'observabilityNode'],
         sglangNode: ['switchyardNode', 'comfyuiNode', 'observabilityNode'],
         ollamaNode: ['switchyardNode', 'comfyuiNode', 'observabilityNode'],
@@ -2146,6 +2157,23 @@ export default function RoutingEditor() {
               <span className="text-[10px] text-gray-400 group-hover:text-yellow-400">+ Add</span>
             </div>
 
+            {/* LiteRT-LM */}
+            <div
+              className="p-2.5 mb-2 border border-teal-500/80 bg-teal-950/20 rounded-sm cursor-grab hover:bg-teal-900/30 transition flex items-center justify-between group"
+              onDragStart={(e) => onDragStart(e, 'litertNode')}
+              onClick={() => addNode('litertNode')}
+              draggable
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-lg">📱</span>
+                <div>
+                  <div className="font-semibold text-xs text-teal-300 group-hover:text-teal-200">LiteRT-LM On-Device</div>
+                  <div className="text-[10px] text-gray-400 font-mono">:9379 • Gemma 4 / Qwen Edge</div>
+                </div>
+              </div>
+              <span className="text-[10px] text-gray-400 group-hover:text-teal-400">+ Add</span>
+            </div>
+
             {/* vLLM */}
             <div
               className="p-2.5 mb-2 border border-cyan-500/80 bg-cyan-950/20 rounded-sm cursor-grab hover:bg-cyan-900/30 transition flex items-center justify-between group"
@@ -2360,7 +2388,7 @@ export default function RoutingEditor() {
                 <span className="text-lg">⚒️</span>
                 <div>
                   <div className="font-semibold text-xs text-amber-300 group-hover:text-amber-200">Agent Harness</div>
-                  <div className="text-[10px] text-gray-400 font-mono">TrueForge • OpenHands • Letta • A2A • Multica</div>
+                  <div className="text-[10px] text-gray-400 font-mono">TrueForge • OpenHands • Letta • A2A • Multica • Antigravity SDK</div>
                 </div>
               </div>
               <span className="text-[10px] text-gray-400 group-hover:text-amber-400">+ Add</span>
@@ -3061,6 +3089,7 @@ export default function RoutingEditor() {
                  if (n.type === 'ztAgentNode') return '#e11d48';
                  if (n.type === 'switchyardNode') return '#3b82f6';
                  if (n.type === 'lemonadeNode') return '#eab308';
+                 if (n.type === 'litertNode') return '#14b8a6';
                  if (n.type === 'vllmNode') return '#06b6d4';
                  if (n.type === 'sglangNode') return '#10b981';
                  if (n.type === 'ollamaNode') return '#c084fc';
@@ -4532,7 +4561,7 @@ export default function RoutingEditor() {
                     </div>
                   )}
 
-                  {(node.type === 'lemonadeNode' || node.type === 'vllmNode' || node.type === 'sglangNode' || node.type === 'ollamaNode' || node.type === 'llamacppNode' || node.type === 'eluvixPeerNode' || node.type === 'ramalamaNode') && (
+                  {(node.type === 'lemonadeNode' || node.type === 'litertNode' || node.type === 'vllmNode' || node.type === 'sglangNode' || node.type === 'ollamaNode' || node.type === 'llamacppNode' || node.type === 'eluvixPeerNode' || node.type === 'ramalamaNode') && (
                     <div className="space-y-4">
                       <div>
                         <label className="block text-xs font-semibold text-slate-300 mb-1">Local Server Endpoint</label>
@@ -4847,6 +4876,7 @@ export default function RoutingEditor() {
                             else if (next === 'letta') updateData('endpoint', 'http://localhost:8283');
                             else if (next === 'a2a') updateData('endpoint', 'http://localhost:8900');
                             else if (next === 'multica') updateData('endpoint', 'http://localhost:8080');
+                            else if (next === 'antigravity-sdk') updateData('endpoint', 'antigravity-sdk://local');
                             else updateData('endpoint', 'http://localhost:8642/v1');
                           }}
                         >
@@ -4855,6 +4885,7 @@ export default function RoutingEditor() {
                           <option value="acp">ACP Agent (stdio)</option>
                           <option value="hermes">Hermes Agent (:8642)</option>
                           <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
+                          <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
                           <option value="openhands">OpenHands SWE Agent (:3000)</option>
                           <option value="mastra">Mastra TS Agent (:4111)</option>
                           <option value="letta">Letta Stateful Agent (:8283)</option>

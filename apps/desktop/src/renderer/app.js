@@ -108,6 +108,7 @@ ${keyLine}`;
               <option value="llamacpp" ${upstream.type === 'llamacpp' ? 'selected' : ''}>llama.cpp</option>
               <option value="eluvix" ${upstream.type === 'eluvix' ? 'selected' : ''}>Remote Eluvix Peer</option>
               <option value="lemonade" ${upstream.type === 'lemonade' ? 'selected' : ''}>Lemonade</option>
+              <option value="litert" ${upstream.type === 'litert' ? 'selected' : ''}>LiteRT-LM</option>
               <option value="ramalama" ${upstream.type === 'ramalama' ? 'selected' : ''}>RamaLama</option>
               <option value="switchyard" ${upstream.type === 'switchyard' ? 'selected' : ''}>Switchyard</option>
               <option value="openai-compatible" ${upstream.type === 'openai-compatible' ? 'selected' : ''}>OpenAI-compatible</option>
@@ -347,7 +348,7 @@ ${keyLine}`;
           renderUpstreams(currentConfig.upstreams);
           alert(`Successfully probed local nodes! Detected ${totalCount} active model(s).`);
         } else {
-          alert('No running local engines detected. Please make sure Ollama, vLLM, or Lemonade is active.');
+          alert('No running local engines detected. Please make sure Ollama, vLLM, Lemonade, or LiteRT-LM (litert-lm serve) is active.');
         }
       } catch (err) {
         console.error('Batch detection failed:', err);

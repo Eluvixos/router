@@ -96,10 +96,11 @@ export interface CompilationResult {
 }
 
 export function compileGraph(nodes: Node[], edges: Edge[]): CompilationResult {
-  // 1. Extract Local Engine Nodes (Lemonade, vLLM, SGLang, Ollama, RamaLama, ComfyUI, Audio) and Cloud Providers (Billama, OpenAI, Claude)
+  // 1. Extract Local Engine Nodes (Lemonade, LiteRT-LM, vLLM, SGLang, Ollama, RamaLama, ComfyUI, Audio) and Cloud Providers (Billama, OpenAI, Claude)
   const localEngineNodes = nodes.filter(
     n =>
       n.type === 'lemonadeNode' ||
+      n.type === 'litertNode' ||
       n.type === 'vllmNode' ||
       n.type === 'sglangNode' ||
       n.type === 'ollamaNode' ||
@@ -538,7 +539,11 @@ function generateEluvixConfig(
     let defaultEndpoint = 'http://localhost:13305';
     let defaultName = 'Lemonade Engine';
 
-    if (node.type === 'vllmNode') {
+    if (node.type === 'litertNode') {
+      type = 'litert';
+      defaultEndpoint = 'http://127.0.0.1:9379';
+      defaultName = 'LiteRT-LM Engine';
+    } else if (node.type === 'vllmNode') {
       type = 'vllm';
       defaultEndpoint = 'http://localhost:8000';
       defaultName = 'vLLM Engine';
@@ -643,8 +648,8 @@ function generateEluvixConfig(
               : ['*']);
 
     const tierInfo = tierMap.get(node.id) || {
-      tierId: type === 'lemonade' ? 'tier-1' : 'tier-2',
-      tierName: type === 'lemonade' ? 'Tier 1: Local Fast' : 'Tier 2: Local Reasoning',
+      tierId: type === 'lemonade' || type === 'litert' ? 'tier-1' : 'tier-2',
+      tierName: type === 'lemonade' || type === 'litert' ? 'Tier 1: Local Fast' : 'Tier 2: Local Reasoning',
       costPer1kTokens: 0.0
     };
 
@@ -885,7 +890,7 @@ function generateEluvixConfig(
       type,
       endpoint: String(node.data?.endpoint || defaultEndpoint),
       ...(node.data?.apiKey ? { apiKey: String(node.data.apiKey) } : {}),
-      priority: Number(node.data?.priority || (type === 'lemonade' ? 25 : type === 'sglang' ? 24 : type === 'eluvix' ? 23 : type === 'vllm' ? 22 : type === 'comfyui' ? 22 : type === 'ramalama' ? 21 : 20)),
+      priority: Number(node.data?.priority || (type === 'lemonade' || type === 'litert' ? 25 : type === 'sglang' ? 24 : type === 'eluvix' ? 23 : type === 'vllm' ? 22 : type === 'comfyui' ? 22 : type === 'ramalama' ? 21 : 20)),
       models: selected,
       tier: tierInfo.tierId,
       tierName: tierInfo.tierName,
@@ -1212,6 +1217,8 @@ function generateEluvixConfig(
         ? 'http://localhost:8900'
         : kind === 'multica'
         ? 'http://localhost:8080'
+        : kind === 'antigravity-sdk'
+        ? 'antigravity-sdk://local'
         : 'http://localhost:8642/v1';
     const tierInfo = tierMap.get(node.id) || {
       tierId: 'tier-3',
@@ -1329,6 +1336,38 @@ function generateEluvixConfig(
             : {})
         }
       : null;
+    // Antigravity SDK options (kind 'antigravity-sdk' only): mode +
+    // per-mode fields. Emitted only when the canvas carries them; mode
+    // defaults to litert in the editor but is never invented here.
+    const sdkOpts =
+      node.data?.antigravitySdk && typeof node.data.antigravitySdk === 'object'
+        ? (node.data.antigravitySdk as Record<string, any>)
+        : null;
+    const sdkCfg = sdkOpts
+      ? {
+          ...(sdkOpts.mode ? { mode: String(sdkOpts.mode) } : {}),
+          ...(sdkOpts.modelPath ? { modelPath: String(sdkOpts.modelPath) } : {}),
+          ...(sdkOpts.backend ? { backend: String(sdkOpts.backend) } : {}),
+          ...(sdkOpts.enableSpeculativeDecoding === true
+            ? { enableSpeculativeDecoding: true }
+            : {}),
+          ...(sdkOpts.cacheDir ? { cacheDir: String(sdkOpts.cacheDir) } : {}),
+          ...(sdkOpts.model ? { model: String(sdkOpts.model) } : {}),
+          ...(sdkOpts.baseUrl ? { baseUrl: String(sdkOpts.baseUrl) } : {}),
+          ...(sdkOpts.pythonPath ? { pythonPath: String(sdkOpts.pythonPath) } : {}),
+          ...(sdkOpts.runnerPath ? { runnerPath: String(sdkOpts.runnerPath) } : {}),
+          ...(Array.isArray(sdkOpts.readonlyTools) && sdkOpts.readonlyTools.length > 0
+            ? { readonlyTools: sdkOpts.readonlyTools.map((t: any) => String(t)) }
+            : {}),
+          ...(sdkOpts.mcpEnabled === true ? { mcpEnabled: true } : {}),
+          ...(Array.isArray(sdkOpts.mcpEnabledTools) && sdkOpts.mcpEnabledTools.length > 0
+            ? { mcpEnabledTools: sdkOpts.mcpEnabledTools.map((t: any) => String(t)) }
+            : {}),
+          ...(Array.isArray(sdkOpts.workspaces) && sdkOpts.workspaces.length > 0
+            ? { workspaces: sdkOpts.workspaces.map((w: any) => String(w)) }
+            : {})
+        }
+      : null;
     const vcApproveTools = harnessAc
       ? resolveArtCraftAutoApproveTools(harnessAc)
       : harnessVc
@@ -1383,6 +1422,7 @@ function generateEluvixConfig(
         ...(node.data?.architectModel ? { architectModel: String(node.data.architectModel) } : {}),
         ...(node.data?.editorModel ? { editorModel: String(node.data.editorModel) } : {}),
         ...(multicaCfg ? { multica: multicaCfg } : {}),
+        ...(sdkCfg ? { antigravitySdk: sdkCfg } : {}),
         ...(node.data?.repoMapTokens !== undefined ? { repoMapTokens: Number(node.data.repoMapTokens) } : {}),
         ...(node.data?.editFormat ? { editFormat: String(node.data.editFormat) } : {}),
         ...(node.data?.aciProfile ? { aciProfile: String(node.data.aciProfile) } : {}),
@@ -1897,6 +1937,8 @@ function generateBifrostYaml(
     const data = (node.data || {}) as Record<string, any>;
     const type = node.type === 'lemonadeNode'
       ? 'lemonade'
+      : node.type === 'litertNode'
+      ? 'litert'
       : node.type === 'vllmNode'
       ? 'vllm'
       : node.type === 'sglangNode'
@@ -1914,6 +1956,7 @@ function generateBifrostYaml(
       : 'ollama';
     const endpoint = data.endpoint || (
       type === 'lemonade' ? 'http://localhost:13305' :
+      type === 'litert' ? 'http://127.0.0.1:9379' :
       type === 'vllm' ? 'http://localhost:8000' :
       type === 'sglang' ? 'http://localhost:30000' :
       type === 'ramalama' ? 'http://localhost:8080' :
@@ -2053,7 +2096,7 @@ function generateBifrostYaml(
 
   harnessNodes.forEach(node => {
     const kind = String(node.data?.kind || 'trueforge');
-    const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : 'acp://goose'));
+    const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : kind === 'antigravity-sdk' ? 'antigravity-sdk://local' : 'acp://goose'));
     const agentId = String(node.data?.agentId || 'default');
     const approvalPolicy = String(node.data?.approvals || node.data?.approvalPolicy || 'auto-approve-readonly');
     yaml += `  - id: ${node.id}\n`;

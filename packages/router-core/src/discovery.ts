@@ -209,6 +209,13 @@ export async function detectUpstreamModelDetails(
       `${baseWithoutV1}/props`,
       `${baseWithoutV1}/models`
     );
+  } else if (upstream.type === 'litert') {
+    // LiteRT-LM (`litert-lm serve`) is a strict OpenAI-compatible server:
+    // GET /v1/models is the documented discovery surface.
+    candidateUrls.push(
+      `${baseWithoutV1}/v1/models`,
+      `${baseWithoutV1}/models`
+    );
   } else if (upstream.type === 'lemonade' || upstream.type === 'ramalama') {
     candidateUrls.push(
       `${baseWithoutV1}/v1/models`,
