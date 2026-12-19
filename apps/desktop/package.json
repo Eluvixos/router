@@ -22,8 +22,8 @@
     "@eluvix/router-core": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "electron": "^45.6.2",
+    "@types/node": "^26.6.12",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "typescript": "^5.4.5",
     "vitest": "^5.1.2"
