@@ -36,6 +36,7 @@ export type CallerIdentityResult =
         | 'insufficient-scope'
         | 'rate-limited'
         | 'budget-exceeded'
+        | 'suspended'
         | 'no-identity';
     };
 

@@ -678,6 +678,18 @@ export function redactConfigForApi(config: RouterConfig): any {
   if (clone.ztAgent && typeof clone.ztAgent === 'object') {
     clone.ztAgent = redactZtAgentConfigForApi(clone.ztAgent);
   }
+  // H1: sandbox sidecar token is server-side only; never in config API
+  // responses or layout/config exports derived from them.
+  if (clone.approvals?.github) {
+    clone.approvals.github = redactField(clone.approvals.github, 'token', 'tokenConfigured');
+  }
+  if (clone.sandbox && typeof clone.sandbox === 'object' && 'authToken' in clone.sandbox) {
+    const { authToken, ...rest } = clone.sandbox;
+    clone.sandbox = {
+      ...rest,
+      authTokenConfigured: typeof authToken === 'string' && authToken.length > 0,
+    };
+  }
   return clone;
 }
 
@@ -801,6 +813,8 @@ function preserveStoredApiKeys(newConfig: RouterConfig): void {
   preserveExtra((newConfig as any).delegation?.multica, (activeConfig as any).delegation?.multica, 'apiKey', 'apiKeyConfigured');
   preserveExtra((newConfig as any).briefings, (activeConfig as any).briefings, 'webhookSecret', 'webhookSecretConfigured');
   preserveExtra((newConfig as any).briefings, (activeConfig as any).briefings, 'webhookUrl', 'webhookUrlConfigured');
+  preserveExtra((newConfig as any).approvals?.github, (activeConfig as any).approvals?.github, 'token', 'tokenConfigured');
+  preserveExtra((newConfig as any).sandbox, (activeConfig as any).sandbox, 'authToken', 'authTokenConfigured');
   const incomingObs = (newConfig as any).observability;
   const storedObs = (activeConfig as any).observability;
   if (incomingObs && typeof incomingObs === 'object' && storedObs && typeof storedObs === 'object') {

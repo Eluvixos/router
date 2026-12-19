@@ -1,0 +1,83 @@
+import { NextResponse } from 'next/server';
+import {
+  createCalendarService, createDbCalendarStore, createInMemoryCalendarStore,
+  createMockupService, createDbMockupStore, createInMemoryMockupStore,
+  createApprovalService, createDbApprovalStore, createInMemoryApprovalStore,
+  getDb, type ApiKeyScope, type CalendarStore, type MockupStore, type ApprovalStore,
+} from '@eluvix/router-core';
+import { getRouter } from '@/lib/router';
+import { resolveCallerIdentity } from '@/lib/caller-identity';
+
+const fallbackCalendar: CalendarStore = createInMemoryCalendarStore();
+const fallbackMockup: MockupStore = createInMemoryMockupStore();
+const fallbackApproval: ApprovalStore = createInMemoryApprovalStore();
+
+export function calendarService() {
+  try { return createCalendarService({ store: createDbCalendarStore(getDb()) }); }
+  catch { return createCalendarService({ store: fallbackCalendar }); }
+}
+export function mockupService() {
+  const router: any = getRouter();
+  let store: MockupStore;
+  try { store = createDbMockupStore(getDb()); } catch { store = fallbackMockup; }
+  return createMockupService({
+    store,
+    recordPreference: (input) => router.recordDesignerPreference(input),
+  });
+}
+export function approvalService() {
+  let store: ApprovalStore;
+  try { store = createDbApprovalStore(getDb()); } catch { store = fallbackApproval; }
+  return createApprovalService({ store, config: (getRouter().getConfig() as any)?.approvals });
+}
+
+export async function requirePersonaCaller(
+  req: Request,
+  scope: ApiKeyScope,
+  gate: (scopes?: string[]) => boolean,
+  label: string
+) {
+  const identity = await resolveCallerIdentity(req, { requiredScope: scope });
+  if (!identity.ok) {
+    const status = identity.reason === 'insufficient-scope' ? 403
+      : identity.reason === 'rate-limited' || identity.reason === 'budget-exceeded' ? 429 : 401;
+    return { ok: false as const, response: NextResponse.json(
+      { error: { message: `Authentication failed (${identity.reason}).`, type: 'invalid_request_error', code: identity.reason } },
+      { status }) };
+  }
+  if (identity.role === 'readonly') {
+    return { ok: false as const, response: NextResponse.json(
+      { error: { message: `Forbidden: read-only users cannot use ${label}.`, type: 'insufficient_role', code: 'forbidden_readonly_user' } },
+      { status: 403 }) };
+  }
+  if (!gate(identity.scopes)) {
+    return { ok: false as const, response: NextResponse.json(
+      { error: { message: `${label} requires the ${scope} scope with its persona scope.`, type: 'invalid_request_error', code: 'insufficient-scope' } },
+      { status: 403 }) };
+  }
+  return { ok: true as const, identity };
+}
+
+export async function parseJsonBody(req: Request): Promise<{ ok: true; body: any } | { ok: false; response: NextResponse }> {
+  try {
+    const text = await req.text();
+    return { ok: true, body: text.trim() ? JSON.parse(text) : {} };
+  } catch {
+    return { ok: false, response: NextResponse.json(
+      { error: { message: 'Invalid JSON in request body.', type: 'invalid_request_error', code: 'invalid_json' } },
+      { status: 400 }) };
+  }
+}
+
+export function personaErrorResponse(err: unknown): NextResponse {
+  const code = (err as any)?.code;
+  const status = code === 'invalid_input' ? 400
+    : code === 'not_found' ? 404
+    : code === 'forbidden' ? 403
+    : code === 'conflict' || code === 'expired' ? 409
+    : code === 'unconfigured' ? 503 : 500;
+  if (status === 500) throw err;
+  return NextResponse.json(
+    { error: { message: err instanceof Error ? err.message : 'error', type: 'persona_error', code } },
+    { status });
+}

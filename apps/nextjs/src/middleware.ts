@@ -5,6 +5,13 @@ import { getToken } from 'next-auth/jwt';
 const PROTECTED_PAGES = ['/', '/editor', '/playground', '/observability', '/configurator', '/provider', '/harness'];
 
 function isLocalOrigin(origin: string): boolean {
+  // S14: exact-origin webview allowlist, default empty (no blanket
+  // app:/vscode-webview: trust).
+  const webviewAllowlist = (process.env.ELUVIX_TRUSTED_WEBVIEW_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (webviewAllowlist.includes(origin.trim())) return true;
   try {
     const url = new URL(origin);
     const host = url.hostname.replace(/^\[|\]$/g, '');
@@ -17,11 +24,7 @@ function isLocalOrigin(origin: string): boolean {
         if (clean) configuredHosts.add(clean);
       } catch {}
     }
-    return (
-      configuredHosts.has(host) ||
-      url.protocol === 'app:' ||
-      url.protocol === 'vscode-webview:'
-    );
+    return configuredHosts.has(host);
   } catch {
     return false;
   }
@@ -131,7 +134,12 @@ export function isProtectedMutationPath(pathname: string): boolean {
     pathname.startsWith('/api/v1/report') ||
     pathname.startsWith('/api/v1/delegate') ||
     pathname.startsWith('/api/v1/briefing') ||
-    pathname.startsWith('/api/v1/mirror')
+    pathname.startsWith('/api/v1/mirror') ||
+    pathname.startsWith('/api/v1/calendar') ||
+    pathname.startsWith('/api/v1/reminders') ||
+    pathname.startsWith('/api/v1/mockups') ||
+    pathname.startsWith('/api/v1/approvals') ||
+    pathname.startsWith('/api/v1/sandbox')
   );
 }
 
@@ -239,6 +247,11 @@ export async function middleware(req: NextRequest) {
           normalizedApiPath.startsWith('/api/v1/briefing') ||
           normalizedApiPath.startsWith('/api/v1/mirror') ||
           normalizedApiPath.startsWith('/api/v1/personas') ||
+          normalizedApiPath.startsWith('/api/v1/calendar') ||
+          normalizedApiPath.startsWith('/api/v1/reminders') ||
+          normalizedApiPath.startsWith('/api/v1/mockups') ||
+          normalizedApiPath.startsWith('/api/v1/approvals') ||
+          normalizedApiPath.startsWith('/api/v1/sandbox') ||
           normalizedApiPath.startsWith('/api/v1/paperclip'))
       ) {
         return NextResponse.next();

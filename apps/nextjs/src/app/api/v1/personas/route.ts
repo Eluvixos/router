@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { listPersonas, canUsePersona } from '@eluvix/router-core';
+import { listPersonas, canUsePersona, getRollingPersonaSpendUsd } from '@eluvix/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
@@ -34,6 +34,11 @@ export async function GET(req: Request) {
       toolAllowlist: p.toolAllowlist,
       memoryScopes: p.memoryScopes,
       readOnly: Boolean(p.readOnly),
+      budget: p.budget ?? {},
+      rolling24hSpendUsd: (() => {
+        try { return getRollingPersonaSpendUsd(p.id, 24, identity.userId); }
+        catch { return null; }
+      })(),
     }));
   return NextResponse.json({ personas });
 }

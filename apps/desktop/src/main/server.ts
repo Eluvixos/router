@@ -47,6 +47,14 @@ import {
   DelegationError,
   composeBriefing,
   mirrorPaperclipGoalsToOpenProject,
+  createCalendarService,
+  createDbCalendarStore,
+  calendarBriefingSection,
+  createMockupService,
+  createDbMockupStore,
+  createApprovalService,
+  createDbApprovalStore,
+  pendingApprovalsNeedsUser,
   listNamedApiKeys,
   createNamedApiKey,
   revokeNamedApiKey,
@@ -2504,6 +2512,7 @@ export class DesktopRouterServer extends EventEmitter {
           toolAllowlist: persona.toolAllowlist,
           memoryScopes: persona.memoryScopes,
           readOnly: Boolean(persona.readOnly),
+          budget: persona.budget ?? {},
         }));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ personas }));
@@ -2577,6 +2586,8 @@ export class DesktopRouterServer extends EventEmitter {
         const briefing = await composeBriefing({
           config: (this.router.getConfig() as any)?.briefings,
           progressReport: () => this.router.progressReport({ userId: 'default', scopes: ['*'] }),
+          calendar: async () => calendarBriefingSection(
+            createCalendarService({ store: createDbCalendarStore(getDb()) }), 'default'),
         } as any);
         res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': (briefing as any).persona ?? 'secretary' });
         res.end(JSON.stringify(briefing));
@@ -2601,6 +2612,93 @@ export class DesktopRouterServer extends EventEmitter {
         res.writeHead((result as any).refused ? 409 : 200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result));
         return;
+      }
+
+
+      // Housekeeping stubs built out: calendar/reminders, mockups,
+      // approvals. Admin-token routes by default (fail-closed).
+      {
+        const calMatch = pathname.match(/^\/(?:api\/)?v1\/(calendar|reminders)(?:\/([^/]+))?$/);
+        const mockMatch = pathname.match(/^\/(?:api\/)?v1\/mockups(?:\/([^/]+))?$/);
+        const apprMatch = pathname.match(/^\/(?:api\/)?v1\/approvals(?:\/([^/]+)(\/decide)?)?$/);
+        if (calMatch || mockMatch || apprMatch) {
+          let body: any = {};
+          if (req.method !== 'GET' && req.method !== 'DELETE') {
+            try {
+              const text = await this.readBody(req);
+              if (text.trim()) body = this.parseJsonBody(text);
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+              return;
+            }
+          }
+          const send = (status: number, payload: unknown) => {
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(payload));
+          };
+          try {
+            if (calMatch) {
+              const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+              const isCal = calMatch[1] === 'calendar';
+              const id = calMatch[2] ? decodeURIComponent(calMatch[2]) : null;
+              if (!id && req.method === 'GET') {
+                const url = new URL(req.url || '/', 'http://127.0.0.1');
+                send(200, isCal
+                  ? { events: svc.listEvents('default', { from: url.searchParams.get('from') ?? undefined, to: url.searchParams.get('to') ?? undefined }) }
+                  : { reminders: svc.listReminders('default', { status: url.searchParams.get('status') ?? undefined }) });
+              } else if (!id && req.method === 'POST') {
+                send(201, isCal ? svc.createEvent('default', body) : svc.createReminder('default', body));
+              } else if (id && req.method === 'GET') {
+                send(200, isCal ? svc.getEvent('default', id) : svc.getReminder('default', id));
+              } else if (id && (req.method === 'PATCH' || req.method === 'PUT')) {
+                send(200, isCal ? svc.updateEvent('default', id, body) : svc.updateReminder('default', id, body));
+              } else if (id && req.method === 'DELETE') {
+                if (isCal) svc.deleteEvent('default', id); else svc.deleteReminder('default', id);
+                send(200, { deleted: true });
+              } else send(405, { error: { message: 'Method not allowed.', code: 'method_not_allowed' } });
+              return;
+            }
+            if (mockMatch) {
+              const svc = createMockupService({
+                store: createDbMockupStore(getDb()),
+                recordPreference: (input) => this.router.recordDesignerPreference(input as any),
+              });
+              const id = mockMatch[1] ? decodeURIComponent(mockMatch[1]) : null;
+              if (!id && req.method === 'GET') send(200, { mockups: svc.listMockups('default') });
+              else if (!id && req.method === 'POST') send(201, svc.createMockup('default', body?.spec ?? body));
+              else if (id && req.method === 'GET') send(200, svc.getMockup('default', id));
+              else if (id && (req.method === 'POST' || req.method === 'PATCH')) {
+                send(200, await svc.decideMockup('default', id, body?.decision));
+              } else send(405, { error: { message: 'Method not allowed.', code: 'method_not_allowed' } });
+              return;
+            }
+            if (apprMatch) {
+              const svc = createApprovalService({
+                store: createDbApprovalStore(getDb()),
+                config: (this.router.getConfig() as any)?.approvals,
+              });
+              const id = apprMatch[1] ? decodeURIComponent(apprMatch[1]) : null;
+              if (!id && req.method === 'GET') {
+                const approvals = svc.listApprovals('default');
+                send(200, { approvals, needsUser: pendingApprovalsNeedsUser(approvals) });
+              } else if (!id && req.method === 'POST') send(201, svc.createApproval('default', body));
+              else if (id && !apprMatch[2] && req.method === 'GET') send(200, svc.getApproval('default', id));
+              else if (id && apprMatch[2] && req.method === 'POST') send(200, await svc.decideApproval('default', id, body));
+              else send(405, { error: { message: 'Method not allowed.', code: 'method_not_allowed' } });
+              return;
+            }
+          } catch (err: any) {
+            const status = err?.code === 'invalid_input' ? 400
+              : err?.code === 'not_found' ? 404
+              : err?.code === 'forbidden' ? 403
+              : err?.code === 'conflict' || err?.code === 'expired' ? 409
+              : err?.code === 'unconfigured' ? 503 : 500;
+            if (status === 500) throw err;
+            send(status, { error: { message: err.message, code: err.code } });
+            return;
+          }
+        }
       }
 
       // Paperclip Integration Routes (`/v1/paperclip/*` & `/api/v1/paperclip/*`)
