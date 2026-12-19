@@ -152,6 +152,9 @@ importers:
         specifier: workspace:*
         version: link:../router-core
     devDependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.12
       typescript:
         specifier: ^5.0.0
         version: 5.9.3
@@ -218,6 +221,9 @@ importers:
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.12
       autocannon:
         specifier: ^9.0.0
         version: 9.0.0

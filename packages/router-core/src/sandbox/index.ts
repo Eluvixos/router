@@ -22,6 +22,13 @@ export interface SandboxConfig {
    * (H1 server side); this is the client-side half of that contract.
    */
   requireAuth?: boolean;
+  /**
+   * Browser-safe proxy path (H1 token distribution): the dashboard
+   * calls POST /api/v1/sandbox/execute (admin/operator auth) and the
+   * server forwards with the sidecar token, which never reaches the
+   * browser or any layout/config export.
+   */
+  proxyEndpoint?: string;
   memoryLimitMb?: number;
   cpuCores?: number;
 }

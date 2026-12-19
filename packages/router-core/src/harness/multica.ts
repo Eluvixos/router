@@ -108,10 +108,13 @@ export interface MulticaResolvedConfig {
 }
 
 export interface MulticaIssue {
+  /** Human issue key (identifier, e.g. MUL-123) — never the UUID id. */
   key: string;
   id?: string;
   title?: string;
   status?: string;
+  /** True when create surfaced an existing duplicate-title issue. */
+  duplicate?: boolean;
   raw: unknown;
 }
 
@@ -119,6 +122,7 @@ export interface MulticaRun {
   id: string;
   status: string;
   agent?: string;
+  createdAt?: string;
   raw: unknown;
 }
 
@@ -192,7 +196,28 @@ export function parseMulticaJson(stdout: string, cmd: string): unknown {
 
 function pickIssueKey(value: unknown): string | undefined {
   const rec = asRecord(value);
-  return strField(rec, ['identifier', 'key', 'issueKey', 'issue_key', 'id']);
+  // identifier is the human key (MUL-123); `id` is a UUID and must not
+  // be used as the key (CLI positional args expect the identifier).
+  // Only accept an id fallback when it is itself key-shaped.
+  const key = strField(rec, ['identifier', 'key', 'issueKey', 'issue_key']);
+  if (key) return key;
+  const id = strField(rec, ['id']);
+  return id && /^[A-Za-z][A-Za-z0-9]{0,15}-\d{1,12}$/.test(id) ? id : undefined;
+}
+
+/** Newest-first by createdAt when present; undated runs keep order after dated ones. */
+export function sortMulticaRunsNewestFirst<T extends { createdAt?: string }>(runs: T[]): T[] {
+  return runs
+    .map((run, index) => ({ run, index, ms: run.createdAt ? Date.parse(run.createdAt) : NaN }))
+    .sort((a, b) => {
+      const aOk = Number.isFinite(a.ms);
+      const bOk = Number.isFinite(b.ms);
+      if (aOk && bOk) return b.ms - a.ms || a.index - b.index;
+      if (aOk) return -1;
+      if (bOk) return 1;
+      return a.index - b.index;
+    })
+    .map((x) => x.run);
 }
 
 /**
@@ -216,10 +241,12 @@ function normalizeRun(value: unknown): MulticaRun | null {
   if (!rec) return null;
   const id = strField(rec, ['id', 'taskId', 'task_id', 'runId', 'run_id']);
   if (!id) return null;
+  const createdAt = strField(rec, ['createdAt', 'created_at', 'startedAt', 'started_at']);
   return {
     id,
     status: (strField(rec, ['status', 'state']) || 'unknown').toLowerCase(),
     agent: strField(rec, ['agent', 'agentName', 'agent_name', 'assignee']),
+    ...(createdAt ? { createdAt } : {}),
     raw: value
   };
 }
@@ -536,9 +563,30 @@ export async function multicaCreateIssue(
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<MulticaIssue> {
-  const args = ['issue', 'create', `--title=${input.title}`, '--description-stdin', '--pr-auto-complete=off'];
+  const args = ['issue', 'create', `--title=${input.title}`, '--description-stdin', '--pr-auto-complete=off', '--status=todo'];
   if (input.project) args.push(`--project=${input.project}`);
-  const out = await runJson(runner, args, input.description, timeoutMs, signal, 'issue create');
+  let out: unknown;
+  try {
+    out = await runJson(runner, args, input.description, timeoutMs, signal, 'issue create');
+  } catch (err) {
+    // Duplicate-title refusal: surface the existing issue when the CLI
+    // names it (identifier in the refusal), so delegation reuses it
+    // instead of failing. Only when no identifier is parseable do we
+    // retry once with --allow-duplicate (a genuinely distinct issue
+    // with the same title is better than a hard failure here, and the
+    // delegation record still tracks the new key).
+    const message = err instanceof Error ? err.message : String(err);
+    if (/duplicate|already exists/i.test(message)) {
+      const existing = message.match(/\b[A-Za-z][A-Za-z0-9]{0,15}-\d{1,12}\b/)?.[0];
+      if (existing) {
+        assertSafeMulticaIdentifier(existing, 'issue key');
+        return { key: existing, title: input.title, status: 'todo', duplicate: true, raw: { duplicate: true } };
+      }
+      out = await runJson(runner, [...args, '--allow-duplicate'], input.description, timeoutMs, signal, 'issue create');
+    } else {
+      throw err;
+    }
+  }
   const key = pickIssueKey(out);
   if (!key) {
     throw new Error(
@@ -606,7 +654,7 @@ export async function multicaGetIssue(
   };
 }
 
-/** List runs (tasks) for an issue, newest first per the CLI contract. */
+/** List runs (tasks) for an issue, newest first (sorted by createdAt when present). */
 export async function multicaListRuns(
   runner: MulticaCliRunner,
   issueKey: string,
@@ -622,9 +670,12 @@ export async function multicaListRuns(
     signal,
     'issue runs'
   );
-  return asArray(out)
-    .map(normalizeRun)
-    .filter((r): r is MulticaRun => r !== null);
+  // Do not assume CLI order: sort newest-first by createdAt when present.
+  return sortMulticaRunsNewestFirst(
+    asArray(out)
+      .map(normalizeRun)
+      .filter((r): r is MulticaRun => r !== null)
+  );
 }
 
 /** Fetch one run's transcript messages. `since` is a message sequence number: only messages after it are returned. */

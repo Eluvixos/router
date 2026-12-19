@@ -105,6 +105,7 @@ export async function executeRerankRequest(
   options?: {
     fetchImpl?: typeof fetch;
     userId?: string;
+    personaId?: string;
     signal?: AbortSignal;
     timeoutMs?: number;
     hops?: number;
@@ -360,6 +361,7 @@ export async function executeRerankRequest(
           ttft_ms: duration_ms,
           cost_usd: costUsd,
           user_id: options?.userId || 'default',
+      persona_id: options?.personaId,
         });
       } catch {}
 
@@ -413,6 +415,7 @@ export async function executeRerankRequest(
       ttft_ms: 1,
       cost_usd: 0,
       user_id: options?.userId || 'default',
+      persona_id: options?.personaId,
     });
   } catch {}
 

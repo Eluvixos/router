@@ -202,17 +202,26 @@ describe('resolveCliExecutable', () => {
 });
 
 describe('isTrustedLocalOrigin', () => {
-  it('accepts local origins incl. the desktop renderer schemes', () => {
+  it('accepts local origins; webview schemes only via exact allowlist (S14)', () => {
     for (const origin of [
       'http://localhost:3001',
       'https://127.0.0.1:3001',
       'http://[::1]:3001',
       'https://eluvix.local',
       'file://',
-      'app://.',
-      'vscode-webview://abc'
     ]) {
       expect(isTrustedLocalOrigin(origin), origin).toBe(true);
+    }
+    // No blanket app:/vscode-webview: trust by default.
+    expect(isTrustedLocalOrigin('app://.')).toBe(false);
+    expect(isTrustedLocalOrigin('vscode-webview://abc')).toBe(false);
+    process.env.ELUVIX_TRUSTED_WEBVIEW_ORIGINS = 'vscode-webview://abc, app://.';
+    try {
+      expect(isTrustedLocalOrigin('vscode-webview://abc')).toBe(true);
+      expect(isTrustedLocalOrigin('app://.')).toBe(true);
+      expect(isTrustedLocalOrigin('vscode-webview://evil')).toBe(false);
+    } finally {
+      delete process.env.ELUVIX_TRUSTED_WEBVIEW_ORIGINS;
     }
   });
 

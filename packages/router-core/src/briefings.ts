@@ -152,10 +152,8 @@ export interface DesignerToolManifestEntry {
  * - `image`: REAL. POST /api/v1/images/generations (Next.js) and
  *   POST /v1/images/generations (desktop), ComfyUI-backed. Availability
  *   still depends on a configured ComfyUI/media upstream at runtime.
- * - `mockup`: STUB. The only mockup code in the repo is
- *   apps/githubio MockupConfigurator/MockupPlayground (marketing site
- *   components) — no router API or tool. Do not offer mockup tools
- *   until a real endpoint lands.
+ * - `mockup`: REAL. POST/GET /api/v1/mockups (desktop parity),
+ *   validated layout spec rendered to escaped self-contained HTML.
  * VectorCraft/ArtCraft MCP prompt-injection exists in router-core but
  * is NOT in the designer allowlist, so those tools stay denied for the
  * designer until the allowlist is deliberately extended.
@@ -172,9 +170,9 @@ export const DESIGNER_TOOL_MANIFEST: DesignerToolManifestEntry[] = [
   {
     family: 'mockup',
     toolNames: ['mockup_create'],
-    available: false,
+    available: true,
     capability:
-      'Stub: no router mockup API exists (only githubio marketing MockupConfigurator components).',
+      'POST /api/v1/mockups (desktop: /v1/mockups), validated layout spec -> escaped self-contained HTML; accept/reject records designer preference memory.',
     approval: 'publish',
   },
 ];
@@ -297,6 +295,7 @@ export interface BriefingSection {
   status: 'ok' | 'unavailable';
   headline: string;
   items: string[];
+  needsUser?: string[];
 }
 
 export interface Briefing {
@@ -377,7 +376,7 @@ export interface BriefingDeps {
   progressReport?: ProgressReport | (() => Promise<ProgressReport>);
   /** Slice A delegated-work section provider; absent = honest stub. */
   delegatedWork?: () => Promise<BriefingSection>;
-  /** Calendar section provider; absent = honest stub (no calendar connector yet). */
+  /** Calendar section provider (calendar.ts); absent = honest stub. */
   calendar?: () => Promise<BriefingSection>;
 }
 
@@ -390,7 +389,7 @@ const DELEGATED_STUB: BriefingSection = {
 const CALENDAR_STUB: BriefingSection = {
   id: 'calendar',
   status: 'unavailable',
-  headline: 'Calendar is not connected yet, so no calendar section is available.',
+  headline: 'Calendar section is unavailable right now.',
   items: [],
 };
 
@@ -451,7 +450,10 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
     safeSection(deps.calendar, CALENDAR_STUB),
   ]);
 
-  const needsUser = report?.needsUser ?? [];
+  const needsUser = [...(report?.needsUser ?? [])];
+  for (const item of [...(delegated.needsUser ?? []), ...(calendar.needsUser ?? [])]) {
+    if (!needsUser.includes(item)) needsUser.push(item);
+  }
   const spoken = [progressSection.headline];
   if (delegated.status === 'ok') spoken.push(delegated.headline);
   if (calendar.status === 'ok') spoken.push(calendar.headline);

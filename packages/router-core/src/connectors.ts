@@ -57,6 +57,34 @@ export interface ConnectorSummary {
   source: string;
   /** Sanitized error detail for status 'error'/'unavailable'. Never a secret. */
   error?: string;
+  /** Optional spend/budget (USD) for budget alerts; absent = unknown. */
+  spendUsd?: number;
+  budgetUsd?: number;
+}
+
+/**
+ * Whether a summary reports spend at/over `thresholdPct` (default 80%)
+ * of its budget. Tolerates legacy field names; missing/invalid numbers
+ * or a non-positive budget => false (never alert on no data).
+ * (Moved here from domain-connectors.ts to avoid an import cycle;
+ * domain-connectors re-exports it for compatibility.)
+ */
+export function budgetAlertNeedsUser(summary: unknown, thresholdPct: number = 80): boolean {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return false;
+  const rec = summary as Record<string, unknown>;
+  const num = (keys: string[]): number | undefined => {
+    for (const k of keys) {
+      const v = rec[k];
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      if (typeof v === 'string' && v.trim() && Number.isFinite(Number(v))) return Number(v);
+    }
+    return undefined;
+  };
+  const threshold = typeof thresholdPct === 'number' && Number.isFinite(thresholdPct) && thresholdPct > 0 ? thresholdPct : 80;
+  const spend = num(['spendUsd', 'spentUsd', 'currentSpendUsd', 'spend']);
+  const budget = num(['budgetUsd', 'monthlyBudgetUsd', 'limitUsd', 'budget']);
+  if (spend === undefined || budget === undefined || budget <= 0 || spend < 0) return false;
+  return (spend / budget) * 100 >= threshold;
 }
 
 export interface ConnectorContext {
@@ -91,8 +119,15 @@ export interface PaperclipConnectorConfig {
   enabled?: boolean;
   /** Default 'http://127.0.0.1:3100'. http only for loopback; https otherwise. */
   baseUrl?: string;
-  /** Literal key or SecretRef (`env:PAPERCLIP_API_KEY`, …). Never logged. */
+  /**
+   * Literal key or SecretRef (`env:PAPERCLIP_API_KEY`, …). Never logged.
+   * Must be a Paperclip *board* API key: agent keys cannot list
+   * companies (GET /api/companies?scope=accessible is board-only), so
+   * an agent key here yields an unavailable summary, not company data.
+   */
   apiKey?: string;
+  /** Budget-alert threshold, percent of monthly budget spent. Default 80. */
+  budgetAlertThresholdPct?: number;
   /** Restrict the summary to these company ids. Default: all (capped). */
   companyIds?: string[];
   timeoutMs?: number;
@@ -112,6 +147,8 @@ export interface GitHubConnectorConfig {
 export interface ConnectorsConfig {
   paperclip?: PaperclipConnectorConfig;
   github?: GitHubConnectorConfig;
+  /** Budget-alert threshold pct applied to summaries carrying spend/budget. Default 80. */
+  budgetAlertThresholdPct?: number;
   /** Per-connector timeout used by `composeProgressReport`. Default 8000. */
   timeoutMs?: number;
 }
@@ -480,7 +517,7 @@ export function createPaperclipConnector(
           timeoutMs,
         });
 
-      const companiesResult = await get('/api/companies');
+      const companiesResult = await get('/api/companies?scope=accessible');
       if (!companiesResult.ok) {
         const authHint =
           companiesResult.status === 401 || companiesResult.status === 403
@@ -503,6 +540,17 @@ export function createPaperclipConnector(
         id: string;
         name: string;
       }
+      // Tolerant budget parse: Paperclip companies may carry
+      // budgetMonthlyCents / spentMonthlyCents (number or numeric string).
+      const centsField = (row: Record<string, unknown>, key: string): number | undefined => {
+        const v = row[key];
+        const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+        return Number.isFinite(n) && n >= 0 ? n : undefined;
+      };
+      let budgetCents = 0;
+      let spentCents = 0;
+      let sawBudget = false;
+      let sawSpend = false;
       const wanted = new Set(
         (config.companyIds ?? []).map((id) => String(id).trim()).filter(Boolean)
       );
@@ -513,6 +561,10 @@ export function createPaperclipConnector(
         if (!id) continue;
         if (wanted.size > 0 && !wanted.has(id)) continue;
         companies.push({ id, name: stringField(row, ['name', 'title']) ?? id });
+        const b = centsField(row, 'budgetMonthlyCents');
+        const sp = centsField(row, 'spentMonthlyCents');
+        if (b !== undefined) { budgetCents += b; sawBudget = true; }
+        if (sp !== undefined) { spentCents += sp; sawSpend = true; }
         if (companies.length >= PAPERCLIP_MAX_COMPANIES) break;
       }
 
@@ -595,7 +647,11 @@ export function createPaperclipConnector(
         if (goalsResult.ok) {
           const rows = extractList(goalsResult.json, ['goals']);
           if (rows) {
-            goals += rows.filter((row) => isRecord(row)).length;
+            goals += rows.filter((row) => {
+              if (!isRecord(row)) return false;
+              const st = (stringField(row, ['status', 'state']) ?? '').toLowerCase();
+              return st !== 'achieved' && st !== 'cancelled' && st !== 'canceled';
+            }).length;
           } else {
             partialFailures++;
           }
@@ -620,6 +676,13 @@ export function createPaperclipConnector(
         );
       }
 
+      const spendUsd = sawSpend ? spentCents / 100 : undefined;
+      const budgetUsd = sawBudget ? budgetCents / 100 : undefined;
+      if (budgetAlertNeedsUser({ spendUsd, budgetUsd }, config.budgetAlertThresholdPct ?? 80)) {
+        nextActions.push(
+          `Paperclip spend is at ${Math.round(((spendUsd as number) / (budgetUsd as number)) * 100)}% of its monthly budget.`
+        );
+      }
       const headline =
         `Paperclip: ${plural(companies.length, 'company', 'companies')}, ` +
         `${plural(openIssues, 'open issue')} (${blockedIssues} blocked), ` +
@@ -635,6 +698,8 @@ export function createPaperclipConnector(
         nextActions,
         asOf,
         source: PAPERCLIP_ID,
+        ...(spendUsd !== undefined ? { spendUsd } : {}),
+        ...(budgetUsd !== undefined ? { budgetUsd } : {}),
       };
     },
   };
@@ -743,13 +808,31 @@ export function createGitHubConnector(
       const nextActions: string[] = [];
       const failedRepos: string[] = [];
 
+      // Paginate per_page=100 up to a 500-row cap per list; disclose
+      // when the cap truncates counts instead of silently undercounting.
+      const GITHUB_PAGE_CAP = 500;
+      let cappedLists = 0;
+      const getPaged = async (path: string) => {
+        const rows: unknown[] = [];
+        for (let page = 1; rows.length < GITHUB_PAGE_CAP; page++) {
+          const sep = path.includes('?') ? '&' : '?';
+          const result = await get(`${path}${sep}per_page=100&page=${page}`);
+          if (!result.ok) return page === 1 ? result : { ok: true as const, status: 200, json: rows };
+          const pageRows = extractList(result.json, ['pull_requests', 'pulls', 'issues']);
+          if (!pageRows) return page === 1 ? result : { ok: true as const, status: 200, json: rows };
+          rows.push(...pageRows);
+          if (pageRows.length < 100) break;
+          if (rows.length >= GITHUB_PAGE_CAP) cappedLists++;
+        }
+        return { ok: true as const, status: 200, json: rows.slice(0, GITHUB_PAGE_CAP) };
+      };
       const perRepo = await Promise.all(
         repos.map(async (repo) => {
           const [owner, name] = repo.split('/');
           const repoPath = `/repos/${encodeURIComponent(owner ?? '')}/${encodeURIComponent(name ?? '')}`;
           const [pullsResult, issuesResult] = await Promise.all([
-            get(`${repoPath}/pulls?state=open&per_page=50`),
-            get(`${repoPath}/issues?state=open&per_page=50`),
+            getPaged(`${repoPath}/pulls?state=open`),
+            getPaged(`${repoPath}/issues?state=open`),
           ]);
           return { repo, pullsResult, issuesResult };
         })
@@ -856,6 +939,9 @@ export function createGitHubConnector(
         );
       }
 
+      if (cappedLists > 0) {
+        nextActions.push('GitHub counts are capped at 500 rows per list; some open items may not be counted.');
+      }
       const headline =
         `GitHub: ${plural(openPrs, 'open pull request')} ` +
         `(${readyPrs} ready, ${draftPrs} draft) and ` +
@@ -957,6 +1043,12 @@ function normalizeSummary(
         : connector.id,
     ...(typeof record.error === 'string' && record.error.trim()
       ? { error: sanitizeForSummary(record.error, 200) }
+      : {}),
+    ...(typeof record.spendUsd === 'number' && Number.isFinite(record.spendUsd) && record.spendUsd >= 0
+      ? { spendUsd: record.spendUsd }
+      : {}),
+    ...(typeof record.budgetUsd === 'number' && Number.isFinite(record.budgetUsd) && record.budgetUsd > 0
+      ? { budgetUsd: record.budgetUsd }
       : {}),
   };
 }
@@ -1073,6 +1165,8 @@ export async function composeProgressReport(opts: {
   since?: string | null;
   timeoutMs?: number;
   now?: Date;
+  /** Budget-alert threshold pct for summaries carrying spend/budget. Default 80. */
+  budgetAlertThresholdPct?: number;
 }): Promise<ProgressReport> {
   const now =
     opts.now instanceof Date && Number.isFinite(opts.now.getTime())
@@ -1097,7 +1191,18 @@ export async function composeProgressReport(opts: {
   const seenNeeds = new Set<string>();
   for (const section of sections) {
     if (section.status !== 'ok') continue;
-    for (const action of section.nextActions) {
+    // Budget alerts: any section carrying spend/budget at/over the
+    // threshold needs the user, even if the connector forgot to say so.
+    const sectionActions = [...section.nextActions];
+    if (
+      budgetAlertNeedsUser(section, opts.budgetAlertThresholdPct ?? 80) &&
+      !sectionActions.some((a) => /budget/i.test(a))
+    ) {
+      sectionActions.push(
+        `${section.domain} spend is at ${Math.round(((section.spendUsd as number) / (section.budgetUsd as number)) * 100)}% of its budget.`
+      );
+    }
+    for (const action of sectionActions) {
       const key = action.toLowerCase();
       if (seenNeeds.has(key)) continue;
       seenNeeds.add(key);

@@ -77,14 +77,14 @@ describe('tool allowlist enforcement', () => {
     expect(filterToolChoiceForPersona(null, 'required', [])).toBe('required');
   });
 
-  it('designer manifest is honest: image real, mockup stub', () => {
+  it('designer manifest is honest: image and mockup real', () => {
     const manifest = designerToolManifest(designer);
     const image = manifest.find((e) => e.family === 'image');
     const mockup = manifest.find((e) => e.family === 'mockup');
     expect(image?.available).toBe(true);
     expect(image?.capability).toContain('/api/v1/images/generations');
-    expect(mockup?.available).toBe(false);
-    expect(mockup?.capability).toContain('Stub');
+    expect(mockup?.available).toBe(true);
+    expect(mockup?.capability).toContain('/api/v1/mockups');
   });
 });
 
@@ -241,6 +241,7 @@ describe('OpenProject mirror', () => {
     baseUrl: 'https://openproject.example.com',
     apiKey: 'literal-key',
     mirrorProjectId: 3,
+    mirrorTypeId: 1,
   };
 
   it('refuses when mirrorEnabled is not set', async () => {
@@ -288,6 +289,9 @@ describe('OpenProject mirror', () => {
     const body = JSON.parse(String(posts[0]?.init?.body));
     expect(body.subject).toBe('[paperclip:c1:g1] Launch Fitdjinn');
     expect(body._links.project.href).toBe('/api/v3/projects/3');
+    expect(body._links.type.href).toBe('/api/v3/types/1');
+    expect(body.description.format).toBe('markdown');
+    expect(body.dueDate).toBeUndefined();
   });
 });
 
@@ -310,7 +314,7 @@ describe('briefing composition + webhook', () => {
     expect(briefing.sections.map((s) => s.id)).toEqual(['progress', 'delegated-work', 'calendar']);
     expect(briefing.sections[0]?.status).toBe('ok');
     expect(briefing.sections[1]?.status).toBe('unavailable');
-    expect(briefing.sections[2]?.headline).toContain('not connected');
+    expect(briefing.sections[2]?.headline).toContain('unavailable');
     expect(briefing.needsUser).toEqual(['Review 1 pull request.']);
   });
 

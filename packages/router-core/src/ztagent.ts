@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getDb } from './db.js';
 import { recordAuditEvent } from './audit.js';
+import { suspendNamedApiKey, clearNamedApiKeySuspension } from './auth.js';
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 import { isSecretReference, resolveUpstreamSecret } from './secrets.js';
@@ -268,6 +269,8 @@ export function unblockContainedIdentity(subject: string, actorId = 'admin'): bo
   const db = getDb();
   const result = db.prepare('DELETE FROM ztagent_contained_identities WHERE subject = ?').run(clean);
   const removed = Number(result?.changes || 0) > 0;
+  // H10: uncontain clears any key suspension for this subject.
+  try { clearNamedApiKeySuspension(clean); } catch {}
   if (removed) {
     recordAuditEvent({
       actorId,
@@ -465,6 +468,11 @@ export async function containIdentity(params: {
     expiresAt,
     JSON.stringify(metadata)
   );
+
+  // H10: when the contained subject is a named API key id, suspend
+  // that key until the containment expiry so every route (not just
+  // gated modalities) refuses it with reason 'suspended'.
+  try { suspendNamedApiKey(clean, expiresAt); } catch {}
 
   recordAuditEvent({
     actorId: params.actorId || clean,
