@@ -20,11 +20,12 @@ function tokensEqual(candidate, expected) {
 // Fail closed (audit H1): without SANDBOX_AUTH_TOKEN, /v1/execute is
 // DISABLED and answers 503 — it is never served open. /health stays open
 // (no token) so compose healthchecks keep passing. The dashboard editor
-// calls this endpoint directly from the browser and has no channel for a
-// shared token, so closing this properly needs a dashboard
-// token-distribution change; until that lands, the sandbox node feature
-// requires the operator to set SANDBOX_AUTH_TOKEN (compose enforces this
-// too — see docker/compose/harnesses.yml).
+// reaches this sidecar only through the Next.js server-side proxy
+// (POST /api/v1/sandbox/execute, admin/operator-authenticated), which
+// holds SANDBOX_AUTH_TOKEN server-side; the token never reaches the
+// browser, layout, or config exports. The operator must set
+// SANDBOX_AUTH_TOKEN (compose enforces this too — see
+// docker/compose/harnesses.yml).
 if (!EXPECTED_INTERNAL_TOKEN) {
   console.error('[Eluvix Sandbox Sidecar] SANDBOX_AUTH_TOKEN is not set — /v1/execute is DISABLED (fail closed). Set SANDBOX_AUTH_TOKEN in the environment to enable code execution.');
 }
@@ -37,8 +38,11 @@ function isLocalOrigin(origin) {
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '::1' ||
-      u.protocol === 'app:' ||
-      u.protocol === 'vscode-webview:'
+      (process.env.ELUVIX_TRUSTED_WEBVIEW_ORIGINS || '')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean)
+        .includes(origin)
     );
   } catch {
     return false;

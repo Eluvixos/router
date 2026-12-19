@@ -163,12 +163,23 @@
       "types": "./dist/ztagent.d.ts",
       "import": "./dist/ztagent.js",
       "default": "./dist/ztagent.js"
+    },
+    "./calendar": {
+      "types": "./dist/calendar.d.ts",
+      "import": "./dist/calendar.js",
+      "default": "./dist/calendar.js"
+    },
+    "./mockup": {
+      "types": "./dist/mockup.d.ts",
+      "import": "./dist/mockup.js",
+      "default": "./dist/mockup.js"
+    },
+    "./approvals": {
+      "types": "./dist/approvals.d.ts",
+      "import": "./dist/approvals.js",
+      "default": "./dist/approvals.js"
     }
   },
-  "files": [
-    "dist",
-    "assets"
-  ],
   "type": "module",
   "scripts": {
     "build": "tsc",
@@ -182,6 +193,7 @@
     "@anthropic-ai/sdk": "^1.21.0",
     "@types/autocannon": "^7.12.7",
     "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.6",
     "autocannon": "^9.0.0",
     "openai": "^7.75.0",
     "typescript": "^5.0.0",

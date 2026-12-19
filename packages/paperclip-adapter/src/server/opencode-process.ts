@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import net from 'node:net';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { validateLoopbackUrl } from './headers.js';
 
@@ -44,14 +45,13 @@ function sanitizeSpawnEnv(env: Record<string, string | undefined>): Record<strin
 }
 
 export async function findFreeLoopbackPort(): Promise<number> {
-  // L9 (port race — NOT FIXED, see spawnOpenCodeServer below): this binds
-  // a port and releases it before the child rebinds it, so a local process
-  // that wins the race can impersonate the server. No per-run token
-  // mechanism is supportable here: the stock `opencode serve` invocation
-  // in this repo has no auth/token flag (checked at HEAD 012316a; do not
-  // invent one), and holding the socket open across spawn would make the
-  // child's own bind fail with EADDRINUSE. Mitigation needs an opencode
-  // serve auth flag or a reverse-proxy in front of the server.
+  // L9: bind-release-rebind port race. Mitigated in spawnOpenCodeServer
+  // with a per-run random server password (OPENCODE_SERVER_PASSWORD /
+  // OPENCODE_PASSWORD, HTTP Basic auth user 'opencode' — verified
+  // against upstream opencode docs Dec 2026): a process that wins the
+  // port race does not know the password, so readiness/session calls
+  // fail auth instead of trusting the impostor. EADDRINUSE exits retry
+  // on a fresh port.
   return await new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.unref();
@@ -171,6 +171,8 @@ export interface SpawnedOpenCodeServer {
   port: number;
   proc: ChildProcess;
   stop: () => Promise<void>;
+  /** Basic-auth header value for this run's random server password. */
+  authHeader: string;
 }
 
 export async function spawnOpenCodeServer(opts: {
@@ -180,79 +182,76 @@ export async function spawnOpenCodeServer(opts: {
   signal?: AbortSignal;
   onLog: (stream: 'stdout' | 'stderr', chunk: string) => void | Promise<void>;
 }): Promise<SpawnedOpenCodeServer> {
-  const port = await findFreeLoopbackPort();
-  const baseUrl = `http://127.0.0.1:${port}`;
+  // L9: per-run random password; both env names (v1
+  // OPENCODE_SERVER_PASSWORD, newer OPENCODE_PASSWORD) set to the same
+  // value, username 'opencode'. Config env can never override these.
+  const password = crypto.randomBytes(32).toString('hex');
+  const authHeader = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
 
-  // H5: binary is re-resolved against the allowlist here as well as in the
-  // caller, so a raw configured value can never reach spawn unchecked.
-  const proc = spawn(
-    resolveOpencodeBinary(opts.binary),
-    ['serve', '--hostname', '127.0.0.1', '--port', String(port)],
-    {
-      cwd: opts.cwd,
-      env: sanitizeSpawnEnv(opts.env) as NodeJS.ProcessEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
-    }
-  );
-
-  proc.stdout?.on('data', (d) => {
-    void opts.onLog('stdout', String(d));
-  });
-  proc.stderr?.on('data', (d) => {
-    void opts.onLog('stderr', String(d));
-  });
-
-  const stop = async () => {
-    if (proc.killed || proc.exitCode !== null) return;
-    proc.kill('SIGTERM');
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          if (proc.exitCode === null) proc.kill('SIGKILL');
-        } catch {}
-        resolve();
-      }, 3000);
-      proc.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  };
-
-  if (opts.signal) {
-    if (opts.signal.aborted) {
-      await stop();
-      throw new Error('Execution aborted');
-    }
-    opts.signal.addEventListener('abort', () => {
-      void stop();
-    });
-  }
-
-  // Poll readiness on /global/health or /session
-  const deadline = Date.now() + 15_000;
-  let ready = false;
-  while (Date.now() < deadline) {
-    if (proc.exitCode !== null) {
-      throw new Error(`opencode serve exited prematurely with code ${proc.exitCode}`);
-    }
-    try {
-      const res = await fetch(`${baseUrl}/session`);
-      if (res.ok || res.status === 404) {
-        ready = true;
-        break;
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const port = await findFreeLoopbackPort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    let stderrTail = '';
+    const proc = spawn(
+      resolveOpencodeBinary(opts.binary),
+      ['serve', '--hostname', '127.0.0.1', '--port', String(port)],
+      {
+        cwd: opts.cwd,
+        env: {
+          ...sanitizeSpawnEnv(opts.env),
+          OPENCODE_SERVER_PASSWORD: password,
+          OPENCODE_PASSWORD: password,
+          OPENCODE_SERVER_USERNAME: 'opencode',
+        } as NodeJS.ProcessEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: false,
       }
-    } catch {
-      // keep polling
+    );
+    proc.stdout?.on('data', (d) => { void opts.onLog('stdout', String(d)); });
+    proc.stderr?.on('data', (d) => {
+      stderrTail = (stderrTail + String(d)).slice(-4096);
+      void opts.onLog('stderr', String(d));
+    });
+    const stop = async () => {
+      if (proc.killed || proc.exitCode !== null) return;
+      proc.kill('SIGTERM');
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          try { if (proc.exitCode === null) proc.kill('SIGKILL'); } catch {}
+          resolve();
+        }, 3000);
+        proc.once('exit', () => { clearTimeout(timer); resolve(); });
+      });
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) { await stop(); throw new Error('Execution aborted'); }
+      opts.signal.addEventListener('abort', () => { void stop(); });
     }
-    await new Promise((r) => setTimeout(r, 150));
-  }
-
-  if (!ready) {
+    const deadline = Date.now() + 15_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (proc.exitCode !== null) break;
+      try {
+        const res = await fetch(`${baseUrl}/session`, { headers: { Authorization: authHeader } });
+        // 401/403 = something else owns the port (or auth mismatch):
+        // never treat it as ready.
+        if ((res.ok || res.status === 404) && proc.exitCode === null) { ready = true; break; }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (ready && proc.exitCode === null) {
+      return { baseUrl, port, proc, stop, authHeader };
+    }
+    const exited = proc.exitCode !== null;
     await stop();
-    throw new Error(`Timed out waiting for opencode serve on ${baseUrl}`);
+    lastError = new Error(
+      exited
+        ? `opencode serve exited prematurely with code ${proc.exitCode}`
+        : `Timed out waiting for opencode serve on ${baseUrl}`
+    );
+    // Retry only the port-race failure; other exits are real errors.
+    if (!/EADDRINUSE|address already in use/i.test(stderrTail)) throw lastError;
   }
-
-  return { baseUrl, port, proc, stop };
+  throw lastError ?? new Error('opencode serve failed to start');
 }

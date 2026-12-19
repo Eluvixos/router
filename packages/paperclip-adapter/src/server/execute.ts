@@ -314,11 +314,19 @@ export async function executeEluvixLocal(
           },
         });
         const serverBaseUrl = server.baseUrl || (server as any).url;
+        // L9: verify the spawned child is still alive before trusting
+        // the port, and authenticate with its per-run password.
+        if ((server as any).proc && (server as any).proc.exitCode !== null) {
+          throw new Error('opencode serve exited before the session request');
+        }
+        const opencodeAuthHeaders: Record<string, string> = (server as any).authHeader
+          ? { Authorization: (server as any).authHeader }
+          : {};
 
         if (!sessionId) {
           const sessRes = await fetchFn(`${serverBaseUrl}/session`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...opencodeAuthHeaders },
             body: JSON.stringify({ title: `paperclip-${ctx.runId}` }),
             signal: timeoutController.signal,
           });
@@ -334,7 +342,7 @@ export async function executeEluvixLocal(
           `${serverBaseUrl}/session/${encodeURIComponent(sessionId)}/message`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...opencodeAuthHeaders },
             body: JSON.stringify({
               parts: [{ type: 'text', text: promptText }],
             }),
