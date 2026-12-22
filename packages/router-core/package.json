@@ -180,6 +180,10 @@
       "default": "./dist/approvals.js"
     }
   },
+  "files": [
+    "dist",
+    "assets"
+  ],
   "type": "module",
   "scripts": {
     "build": "tsc",

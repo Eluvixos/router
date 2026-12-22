@@ -697,6 +697,7 @@ export type UpstreamType =
   | 'ollama'
   | 'llamacpp'
   | 'lemonade'
+  | 'litert'
   | 'ramalama'
   | 'comfyui'
   | 'audio'
@@ -5886,7 +5887,7 @@ export class Eluvix {
         return false;
       }
       // Local inference engines shouldn't greedily capture explicit cloud/agent/harness models
-      if (['lemonade', 'ollama', 'llamacpp', 'ramalama', 'comfyui', 'vllm', 'vllm-sr', 'sglang', 'switchyard'].includes(upstream.type)) {
+      if (['lemonade', 'litert', 'ollama', 'llamacpp', 'ramalama', 'comfyui', 'vllm', 'vllm-sr', 'sglang', 'switchyard'].includes(upstream.type)) {
         if (/^(gemini-|claude-|gpt-oss-120b|harness\/)/i.test(requestedModel)) return false;
       }
       if (
