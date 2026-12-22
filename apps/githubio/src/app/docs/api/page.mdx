@@ -544,6 +544,27 @@ SSRF-guarded live health probe validating `paperclipBaseUrl` against cloud IMDS 
 
 ---
 
+## 16. Secretary, Designer, Approvals & Sandbox Proxy
+
+Persona-scoped surfaces backed by SQLite and scoped to the resolved caller identity, with desktop daemon parity under `/v1/calendar`, `/v1/reminders`, `/v1/mockups`, and `/v1/approvals` (admin-token routes). Named keys need the feature scope plus the matching persona scope (`persona:secretary` or `persona:designer`); admin and dashboard-session callers pass. Responses carry the `x-eluvix-persona` header naming the owning persona.
+
+### `GET /api/v1/calendar`, `POST /api/v1/calendar`, `GET / PATCH / DELETE /api/v1/calendar/:id`
+Secretary calendar events. List accepts `from`, `to`, and `limit` query parameters. Requires the `calendar` + `persona:secretary` scopes.
+
+### `GET /api/v1/reminders`, `POST /api/v1/reminders`, `GET / PATCH / DELETE /api/v1/reminders/:id`
+Secretary reminders, including due-reminder surfacing in briefings. Requires the `reminders` + `persona:secretary` scopes.
+
+### `GET /api/v1/mockups`, `POST /api/v1/mockups`, `GET /api/v1/mockups/:id`, `POST /api/v1/mockups/:id`
+Designer mockups: a validated layout spec is rendered to escaped, self-contained HTML with a live manifest. Posting an `accepted` or `rejected` decision records designer preference memory. Requires the `mockup` + `persona:designer` scopes.
+
+### `GET /api/v1/approvals`, `POST /api/v1/approvals`, `GET /api/v1/approvals/:id`, `POST /api/v1/approvals/:id/decide`
+Approvals framework: pending approvals are payload-hashed, expiring, and decided idempotently with an optional payload-hash check. The voice channel can never approve merge, payment, health, finance, or publish actions. The GitHub file-issue write-back adapter stays behind `writeEnabled` with dry-run as the default. Requires the `domain-write` + `persona:secretary` scopes.
+
+### `POST /api/v1/sandbox/execute`
+Server-side sandbox proxy and the only browser-reachable sandbox path. Requires the `admin:config` scope; `SANDBOX_AUTH_TOKEN` is injected server-side and never appears in compiled config, layout exports, or config API responses (redacted as `authTokenConfigured`).
+
+---
+
 ## HTTP Status Codes & Error Handling
 
 | Status Code | Description | Typical Cause |
