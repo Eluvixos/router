@@ -1,0 +1,28 @@
+# MemPalace on k3s — Service.
+#
+# ClusterIP only, by design. Do NOT change this to NodePort or
+# LoadBalancer: the hub serves plain HTTP on 8765, and exposing that port
+# directly puts a bearer-token-only MCP endpoint on the network. External
+# access must go through a TLS-terminating Ingress (see
+# ingress.yaml.example) or a private tunnel such as Tailscale — never
+# expose 8765 directly.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mempalace
+  namespace: eluvix
+  labels:
+    app.kubernetes.io/name: eluvix
+    app.kubernetes.io/instance: eluvix
+    app.kubernetes.io/component: mempalace
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8765
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: eluvix
+    app.kubernetes.io/instance: eluvix
+    app.kubernetes.io/component: mempalace

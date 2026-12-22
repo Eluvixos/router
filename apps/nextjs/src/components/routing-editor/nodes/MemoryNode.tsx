@@ -10,9 +10,11 @@ export default function MemoryNode({ id, data }: { id: string; data: any }) {
     data?.endpoint ??
       (data?.provider === 'mem0'
         ? 'http://localhost:8888'
-        : data?.provider === 'claudemem'
-          ? ''
-          : 'http://localhost:1933')
+        : data?.provider === 'mempalace'
+          ? 'http://127.0.0.1:8765/mcp'
+          : data?.provider === 'claudemem'
+            ? ''
+            : 'http://localhost:1933')
   );
   const [recallBudgetTokens, setRecallBudgetTokens] = useState(data?.recallBudgetTokens ?? 600);
   const [readingLevel, setReadingLevel] = useState(data?.readingLevel || 'L1');
@@ -66,7 +68,7 @@ export default function MemoryNode({ id, data }: { id: string; data: any }) {
           <span className="text-lg">🧠</span>
           <div>
             <div className="font-bold text-purple-400 text-sm">Context &amp; Memory Engine</div>
-            <div className="text-[10px] text-gray-400 font-mono">OpenViking / Graphiti / LightRAG / Mem0 / Claude-Mem</div>
+            <div className="text-[10px] text-gray-400 font-mono">OpenViking / Graphiti / LightRAG / Mem0 / Claude-Mem / MemPalace</div>
           </div>
         </div>
         <span className="text-[10px] bg-purple-500/20 text-purple-300 px-1.5 py-0.5 rounded-sm font-mono uppercase">
@@ -95,6 +97,8 @@ export default function MemoryNode({ id, data }: { id: string; data: any }) {
                     ? 'http://localhost:8004'
                     : next === 'lightrag'
                     ? 'http://localhost:9621'
+                    : next === 'mempalace'
+                    ? 'http://127.0.0.1:8765/mcp'
                     : next === 'cognee'
                     ? 'http://localhost:8005'
                     : next === 'supermemory'
@@ -119,6 +123,7 @@ export default function MemoryNode({ id, data }: { id: string; data: any }) {
               <option value="cognee">Cognee ECL Graph (:8005)</option>
               <option value="supermemory">Supermemory (:6767)</option>
               <option value="claudemem">Claude-Mem (auto port)</option>
+              <option value="mempalace">MemPalace (:8765)</option>
             </select>
           </div>
           <div>

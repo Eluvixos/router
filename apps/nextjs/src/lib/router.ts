@@ -92,7 +92,7 @@ export function sanitizeLoadedConfig(raw: unknown): LoadedConfigSanitization {
     } else {
       if (
         config.memory.provider !== undefined &&
-        !['builtin', 'openviking', 'mem0', 'graphiti', 'lightrag', 'cognee', 'supermemory', 'claudemem'].includes(config.memory.provider)
+        !['builtin', 'openviking', 'mem0', 'graphiti', 'lightrag', 'cognee', 'supermemory', 'claudemem', 'mempalace'].includes(config.memory.provider)
       ) {
         warnings.push(`Repairing invalid memory.provider ${JSON.stringify(config.memory.provider)} to "builtin"`);
         config.memory = { ...config.memory, provider: 'builtin' };
@@ -308,9 +308,9 @@ export function validateConfig(config: any): void {
     }
     if (
       config.memory.provider !== undefined &&
-      !['builtin', 'openviking', 'mem0', 'graphiti', 'lightrag', 'cognee', 'supermemory', 'claudemem'].includes(config.memory.provider)
+      !['builtin', 'openviking', 'mem0', 'graphiti', 'lightrag', 'cognee', 'supermemory', 'claudemem', 'mempalace'].includes(config.memory.provider)
     ) {
-      throw new ConfigValidationError('Invalid configuration: "memory.provider" must be "builtin", "openviking", "mem0", "graphiti", "lightrag", "cognee", "supermemory", or "claudemem"');
+      throw new ConfigValidationError('Invalid configuration: "memory.provider" must be "builtin", "openviking", "mem0", "graphiti", "lightrag", "cognee", "supermemory", "claudemem", or "mempalace"');
     }
     if (
       config.memory.cloudMode !== undefined &&

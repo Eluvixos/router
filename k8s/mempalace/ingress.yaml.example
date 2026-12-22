@@ -1,0 +1,48 @@
+# MemPalace on k3s — Ingress EXAMPLE. Not applied by default.
+#
+# This file is named *.yaml.example on purpose: `kubectl apply -f
+# k8s/mempalace/` will NOT pick it up. Copy it to ingress.yaml, fill in
+# your host and TLS secret, and apply it explicitly — only after reading
+# the warnings below.
+#
+# WARNINGS:
+# - The hub serves plain HTTP. This Ingress MUST terminate TLS; do not
+#   expose MemPalace over plain HTTP outside a trusted private network.
+#   The chart's own ingress fails closed on TLS-less production installs
+#   (helm/eluvix/templates/ingress.yaml, audit M-13) — same rule here.
+# - The bearer token is still required on every request, TLS or not.
+#   Ingress does not replace it; it only encrypts transport.
+# - `traefik` is the ingress class the repo's Helm chart defaults to
+#   (values.yaml: ingress.className: traefik). Change it if your cluster
+#   uses nginx or another controller.
+# - Host is a placeholder: use a name you control, and a cert-manager
+#   Certificate or a pre-created TLS Secret for it.
+#---
+#apiVersion: networking.k8s.io/v1
+#kind: Ingress
+#metadata:
+#  name: mempalace
+#  namespace: eluvix
+#  labels:
+#    app.kubernetes.io/name: eluvix
+#    app.kubernetes.io/instance: eluvix
+#    app.kubernetes.io/component: mempalace
+#  annotations:
+#    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+#spec:
+#  ingressClassName: traefik
+#  tls:
+#    - hosts:
+#        - mempalace.example.com
+#      secretName: mempalace-tls
+#  rules:
+#    - host: mempalace.example.com
+#      http:
+#        paths:
+#          - path: /
+#            pathType: Prefix
+#            backend:
+#              service:
+#                name: mempalace
+#                port:
+#                  number: 8765

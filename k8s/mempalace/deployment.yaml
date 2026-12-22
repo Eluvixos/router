@@ -1,0 +1,110 @@
+# MemPalace on k3s — Deployment.
+#
+# Single writer, by design: one hub owns the palace. replicas MUST stay 1
+# — MemPalace has no multi-writer coordination, and the ReadWriteOnce PVC
+# below cannot be mounted by two pods at once. Do not scale this up.
+# strategy: Recreate (not RollingUpdate) for the same reason: a second pod
+# could never mount the RWO volume, so a rolling update would stall.
+# Default backend is Chroma (embedded in the image). No Qdrant deployment
+# is included in this prototype — Qdrant is an optional follow-up.
+#
+# Labels follow the repo's Helm chart conventions
+# (helm/eluvix/templates/_helpers.tpl: app.kubernetes.io/name/instance,
+# plus app.kubernetes.io/component). Names here are short (mempalace,
+# mempalace-data, mempalace-token) rather than the chart's
+# <fullname>-<component> form, because these are plain manifests with no
+# Helm release name to prefix with; the in-cluster endpoint is therefore
+# http://mempalace:8765/mcp. A Helm port of this would use eluvix-mempalace.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mempalace
+  namespace: eluvix
+  labels:
+    app.kubernetes.io/name: eluvix
+    app.kubernetes.io/instance: eluvix
+    app.kubernetes.io/component: mempalace
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: eluvix
+      app.kubernetes.io/instance: eluvix
+      app.kubernetes.io/component: mempalace
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: eluvix
+        app.kubernetes.io/instance: eluvix
+        app.kubernetes.io/component: mempalace
+    spec:
+      # The chart's deployments set this (audit L20): no pod here calls
+      # the Kubernetes API, so do not mount the service-account token.
+      automountServiceAccountToken: false
+      securityContext:
+        # The image runs as uid 1000 and owns /data; run as that user.
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+      containers:
+        - name: mempalace
+          # NOTE (prototype): :latest is unpinned — pin a tag/digest
+          # before any production use.
+          image: ghcr.io/mempalace/mempalace:latest
+          imagePullPolicy: IfNotPresent
+          args: ["serve", "--host", "0.0.0.0", "--port", "8765"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8765
+              protocol: TCP
+          env:
+            - name: MEMPALACE_MCP_HTTP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mempalace-token
+                  key: token
+          volumeMounts:
+            - name: mempalace-data
+              mountPath: /data
+          # /healthz needs no auth. First start is slow (the embedding
+          # model downloads into /data on first use), hence the long
+          # initial delays; the upstream Compose healthcheck uses a
+          # 40s start period for the same reason.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            # Small embedding workload: ONNX embeddings + Chroma in one
+            # process. Starting point only — raise memory if the palace
+            # grows or a larger embedding model is selected.
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+      volumes:
+        - name: mempalace-data
+          persistentVolumeClaim:
+            claimName: mempalace-data

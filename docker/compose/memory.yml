@@ -2,6 +2,9 @@
 # in-memory (Maps/arrays in server.mjs) and never read /data. No volumes
 # are mounted here on purpose: state does NOT persist across restarts,
 # and mounting a volume would falsely imply that it does.
+# EXCEPTION: mempalace below is a REAL persistent memory service, not a
+# sim — it mounts the named `mempalace-data` volume at /data (palace,
+# config, embedding-model cache). Its state survives restarts by design.
 services:
   openviking:
     build:
@@ -98,3 +101,54 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
+
+  mempalace:
+    # MemPalace (prototype) — REAL persistent memory, not a sim. Unlike
+    # the sims above, this service keeps real state: the palace, config
+    # and embedding-model cache all live under /data, so it mounts the
+    # named `mempalace-data` volume. Do not remove the volume or the
+    # palace is lost with the container.
+    # Upstream: ghcr.io/mempalace/mempalace, `mempalace serve` HTTP hub.
+    # Default backend is Chroma (embedded). Qdrant is an optional
+    # follow-up (upstream deploy/docker-compose.server.yml), not wired here.
+    # NOTE (prototype): :latest is unpinned — pin a tag/digest before any
+    # production use.
+    image: ghcr.io/mempalace/mempalace:latest
+    container_name: eluvix-mempalace
+    profiles: ["memory", "all"]
+    command: ["serve", "--host", "0.0.0.0", "--port", "8765"]
+    ports:
+      - "127.0.0.1:${MEMPALACE_PORT:-8765}:8765"
+    # Token: required by the hub on every bind, loopback included. Set
+    # MEMPALACE_MCP_HTTP_TOKEN in the repo-root .env (see .env.example;
+    # generate with `openssl rand -hex 32`). Never commit a real token.
+    # Compose fails fast if it is unset. The Eluvix provider needs the
+    # same value as its apiKey (or MEMPALACE_MCP_HTTP_TOKEN env).
+    environment:
+      - MEMPALACE_MCP_HTTP_TOKEN=${MEMPALACE_MCP_HTTP_TOKEN:?MEMPALACE_MCP_HTTP_TOKEN must be set in .env — see .env.example}
+    volumes:
+      - mempalace-data:/data
+    restart: unless-stopped
+    # No `user:` override and no read_only rootfs: the image already runs
+    # as uid 1000, /data is owned by uid 1000 inside the image, and the
+    # hub must write the palace + model cache there.
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1G
+    networks:
+      - eluvix-net
+    healthcheck:
+      # The image has no curl/wget; use python (always present), same as
+      # upstream's server compose. /healthz needs no auth. First start is
+      # slow (embedding model downloads into /data), hence start_period.
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8765/healthz').read().strip()==b'ok' else sys.exit(1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  mempalace-data:
+    driver: local
