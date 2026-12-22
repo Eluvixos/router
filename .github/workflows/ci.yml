@@ -37,6 +37,10 @@ jobs:
     - name: Install dependencies
       run: pnpm install --frozen-lockfile
 
+    # M-15: fail CI on floating / unpinned container image references.
+    - name: Check image pins (no :latest / unpinned refs)
+      run: node scripts/check-image-pins.mjs
+
     - name: Build Router Core
       run: pnpm --filter @eluvix/router-core build
 

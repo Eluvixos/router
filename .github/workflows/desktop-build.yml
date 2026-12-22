@@ -210,15 +210,21 @@ jobs:
       #   3. Publish the public key from minisign.pub on the release
       #      page / project site so users can verify with:
       #        minisign -Vm SHA256SUMS.txt -P <public key contents>
-      # Until the secret exists, this step logs a warning and skips —
-      # a release is never blocked on the optional secret.
-      - name: Sign checksums (minisign, if configured)
+      # M-14: minisign is now MANDATORY, not optional. An unsigned
+      # SHA256SUMS.txt used to be published with only a warning, so users
+      # could not distinguish a genuine binary from a trojaned one.
+      # Platform code signing (Apple Developer ID / Windows Authenticode)
+      # is still human-only provisioning — it is NOT done by this step —
+      # and remains blocked on a maintainer provisioning the certificates
+      # and enabling notarization / electron-updater. Until then, minisign
+      # is the verification channel and a release without it must fail.
+      - name: Sign checksums (minisign, required)
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: |
           if [ -z "$MINISIGN_SECRET_KEY" ]; then
-            echo "::warning::MINISIGN_SECRET_KEY secret is not configured — SHA256SUMS.txt will be published UNSIGNED. See the comment above this step for the one-time operator setup."
-            exit 0
+            echo "::error::MINISIGN_SECRET_KEY secret is not configured — refusing to publish unsigned release artifacts. See the comment above this step for the one-time operator setup."
+            exit 1
           fi
           sudo apt-get update
           sudo apt-get install -y minisign
