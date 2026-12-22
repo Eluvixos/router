@@ -54,11 +54,13 @@ export const ACP_CLI_BINARIES: readonly string[] = [
 export const MULTICA_CLI_BINARIES: readonly string[] = ['multica'];
 
 /**
- * Python interpreters for the Antigravity SDK harness runner. The operator
- * installs `google-antigravity` into their own Python (system or venv);
- * Eluvix never bundles the SDK. A venv interpreter resolves through its
- * symlink to the real python binary — the versioned-suffix rule in
- * resolveCliExecutable accepts `python3.12`-style targets.
+ * Python interpreters for shipped-runner harnesses (antigravity-sdk,
+ * harness2). The runner scripts are Eluvix's own assets; the interpreter
+ * is the operator's, where they installed the third-party framework
+ * (google-antigravity / Harness²) — Eluvix never bundles either. A venv
+ * interpreter resolves through its symlink to the real python binary;
+ * versioned names (`python3.12`) pass via the resolver's versioned-suffix
+ * rule.
  */
 export const PYTHON_CLI_BINARIES: readonly string[] = ['python3', 'python'];
 
@@ -127,10 +129,45 @@ function writableByOthers(stat: fs.Stats): boolean {
   return !(stat.uid === 0 || (uid !== undefined && stat.uid === uid));
 }
 
+/**
+ * True when `name` carries a file extension: a `.` after the last path
+ * separator with at least one character after it. Written as index
+ * arithmetic rather than a regex so uncontrolled names cannot drive
+ * polynomial backtracking (CodeQL js/polynomial-redos). Exported for tests.
+ */
+export function hasFileExtension(name: string): boolean {
+  const lastDot = name.lastIndexOf('.');
+  if (lastDot < 0 || lastDot === name.length - 1) return false;
+  return lastDot > Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+}
+
+/**
+ * True when `base` is an allowlisted basename, optionally with a Windows
+ * `.exe` suffix or a versioned suffix (`python3.12`, `agy-2`): the suffix
+ * must start with `-`, `.`, or `_`, then a digit, and contain only digits
+ * and version separators — `python3.12evil` does not pass.
+ */
+function isAllowedCliBasename(base: string, allowedBasenames: readonly string[]): boolean {
+  const name = base.toLowerCase().endsWith('.exe') ? base.slice(0, -4) : base;
+  return allowedBasenames.some((allowed) => {
+    if (name === allowed) return true;
+    if (!name.startsWith(allowed) || name.length < allowed.length + 2) return false;
+    const sep = name[allowed.length];
+    if (sep !== '-' && sep !== '.' && sep !== '_') return false;
+    const rest = name.slice(allowed.length + 1);
+    if (rest[0] < '0' || rest[0] > '9') return false;
+    for (const ch of rest) {
+      const isDigit = ch >= '0' && ch <= '9';
+      if (!isDigit && ch !== '.' && ch !== '-' && ch !== '_') return false;
+    }
+    return true;
+  });
+}
+
 function findOnPath(name: string, env: NodeJS.ProcessEnv): string | null {
   const pathEnv = env.PATH || env.Path || '';
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
-  const suffixes = process.platform === 'win32' && !/\.[^\\/]+$/.test(name) ? ['', '.exe'] : [''];
+  const suffixes = process.platform === 'win32' && !hasFileExtension(name) ? ['', '.exe'] : [''];
   for (const dir of dirs) {
     if (!path.isAbsolute(dir)) continue;
     try {
@@ -166,7 +203,7 @@ export function resolveCliExecutable(
   }
 
   const base = path.basename(raw);
-  if (!options.allowedBasenames.includes(base)) {
+  if (!isAllowedCliBasename(base, options.allowedBasenames)) {
     throw new Error(`Execution denied: '${base}' is not an authorized CLI binary.`);
   }
 
@@ -226,10 +263,8 @@ export function resolveCliExecutable(
   // must not pass on the link name alone). Versioned suffixes allowed.
   // Runs after the denied-dir check so a symlink into /tmp reports the
   // location problem, not just the target's name.
-  const resolvedBase = path.basename(resolved).replace(/\.exe$/i, '');
-  const baseOk = options.allowedBasenames.some(
-    (allowed) => resolvedBase === allowed || new RegExp(`^${allowed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[-._][0-9]`).test(resolvedBase)
-  );
+  const resolvedBase = path.basename(resolved);
+  const baseOk = isAllowedCliBasename(resolvedBase, options.allowedBasenames);
   if (!baseOk) {
     throw new Error(`Execution denied: '${resolved}' resolves to unauthorized binary '${resolvedBase}'.`);
   }

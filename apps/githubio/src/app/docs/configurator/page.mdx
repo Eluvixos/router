@@ -177,3 +177,133 @@ cai --model openai/auto --message "<task>" --yes --no-check-update --no-git --no
 ### Topology
 
 Same as OpenCode above: the Multica server runs in-cluster while the daemon and Eluvix share the operator machine, so `cai` reaches Eluvix over loopback `http://127.0.0.1:3588/api/v1`. Runs execute on the daemon machine, not in the cluster.
+
+---
+
+## Eluvix as a Harness² Model Backend (Eluvix → Harness²)
+
+[Harness²](https://github.com/google-research/harness2) (google-research, Apache-2.0) is a framework for recursive agent harness refinement: an executor agent runs benchmark tasks (JobBench, LAB, WorkBuddy-Bench) while an improver model proposes, probes, and composes edits to the harness around it — system prompt, guardrails, memory, tool guidance, subagents, skills, scripts, and plugins — and a judge model grades the results. Model weights stay fixed; the harness is what evolves. Harness² is benchmark-shaped research software with no releases or tags, so this recipe pins commit `6868817518876de8fd170c6a8354daca273b6191` and was verified against that source tree. This integration is built on Harness²: Eluvix serves models to a separately installed Harness² over its OpenAI-compatible endpoint and never bundles, vendors, or embeds it.
+
+The shape of the integration, stated plainly:
+
+- **Solver (executor) and improver** run through Eluvix via Harness²'s default OpenCode executor, using the same `eluvix` provider block as the Multica recipe above. Every rollout and improvement call then passes through Eluvix routing policy, per-key spend caps, and observability, and can land on a local Ollama or Lemonade upstream, a cloud provider, or any topology you wired in the Eluvix Visual Node Routing Editor.
+- **The judge still runs on Vertex AI by default.** Eluvix does not serve as judge in this recipe; see the judge section below for the one override that exists and its limits.
+- **WorkBuddy-Bench is excluded.** Its setup generates Vertex Gemini solver and judge routes and refuses anything else, so an `eluvix/...` solver cannot run WorkBuddy at the pinned commit. This recipe covers JobBench (`jb`) and LAB (`lab`) with the OpenCode executor, plus the Codex executor note below.
+
+### 1. Install Harness² (pinned commit)
+
+Harness² requires Linux, Python 3.12, and [uv](https://docs.astral.sh/uv/getting-started/installation/); model-backed benchmarks also need Node.js 20 or newer. LAB additionally needs Pandoc and Poppler (`pandoc` and `poppler-utils` on Debian/Ubuntu), and the Vertex judge needs the Google Cloud CLI. From a clean checkout:
+
+```bash
+git clone https://github.com/google-research/harness2
+cd harness2
+git checkout 6868817518876de8fd170c6a8354daca273b6191
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -e '.[render]'
+cp .env.example .env
+```
+
+That installs the `harness2`, `harness2-judge`, `harness2-report`, `harness2-setup`, `harness2-check`, `harness2-demo`, and `harness2-bridge` commands. `harness2-demo --output runs/demo --k 2` runs both recursion modes locally with deterministic editors and no model credentials — a good smoke test before spending anything. Benchmark dependencies (pinned upstream checkouts, task data, a Bun runtime, and Harness²'s own pinned OpenCode checkout under `dependencies/opencode`) are fetched per benchmark in step 4.
+
+### 2. Mint a chat-scoped key and add the Eluvix provider
+
+Mint an `elx_...` key with the `chat` scope and a `maxDailySpendUsd` cap in the Scoped Keys tab, exactly as in the Multica recipe §1 above. Recursion multiplies model calls — every task gets `k` probe rollouts plus improver calls — so the cap is the hard bound on what a run can spend; set it deliberately and start with `--max-tasks 1`.
+
+Add the same provider block to `~/.config/opencode/opencode.json` on the machine that runs Harness²:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "eluvix": {
+      "name": "Eluvix",
+      "env": ["ELUVIX_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:3588/api/v1"
+      },
+      "models": {
+        "qwen2.5-coder": { "name": "Qwen 2.5 Coder (via Eluvix)" }
+      }
+    }
+  }
+}
+```
+
+Use the exact model ids from `GET /api/v1/models` and declare each one you intend to reference under `models`; the example uses `qwen2.5-coder` from the default local Ollama upstream. Harness² launches its own pinned OpenCode checkout from source through Bun and writes only per-workspace `opencode.json` files (agent step limits and the LAB tool gate) — it does not write provider configuration and does not override `XDG_CONFIG_HOME`, so your global OpenCode config is where the `eluvix` provider comes from. Export the key in the shell that launches Harness², never in the JSON file or in git:
+
+```bash
+export ELUVIX_API_KEY=elx_...
+```
+
+`ELUVIX_API_KEY` is not on Harness²'s credential scrub list (`SCRUB_ENV` in `harness2/config.py`), so it passes through to the executor and improver processes — that is what makes this recipe work, and also why the key must be chat-scoped, capped, and revocable (see the security section).
+
+### 3. Point the solver and improver at Eluvix in `.env`
+
+Edit the `.env` copied in step 1. Solver and improver use OpenCode's `provider/model` syntax; the judge is a bare model ID (the adapter supplies the Vertex prefix):
+
+```bash
+# Solver and improver via Eluvix (OpenCode provider/model syntax).
+HARNESS2_SOLVER_MODEL=eluvix/qwen2.5-coder
+# Optional; empty means "same as the solver".
+HARNESS2_IMPROVER_MODEL=eluvix/qwen2.5-coder
+
+# Judge stays on Vertex AI: bare model ID + project, gcloud ADC auth.
+HARNESS2_JUDGE_MODEL=gemini-<your-judge-model-id>
+GOOGLE_CLOUD_PROJECT=<your-vertex-project>
+GOOGLE_CLOUD_LOCATION=global
+```
+
+Then authenticate the judge: `gcloud auth application-default login`. Shell variables take precedence over `.env`. A Vertex project is required because the judge needs it; the `eluvix/...` solver and improver do not — Harness² only demands `GOOGLE_CLOUD_PROJECT` for `google-vertex/...` executor or improver models. You can also split the roles: a cheap local model as solver through Eluvix and a stronger Eluvix-routed model as improver, or the reverse. Both are just model ids your gateway serves.
+
+### 4. Set up a benchmark and run
+
+```bash
+harness2-setup lab
+harness2-check --bench lab
+harness2 --bench lab --k 1 --mode parallel \
+  --only-domains antitrust-competition --max-tasks 1
+harness2-judge --bench lab --k 1 --mode parallel
+harness2-report --bench lab --k 1 --mode parallel
+```
+
+Use `jb` instead of `lab` for JobBench. `--k` is the task-level recursion budget and `--mode` selects parallel or sequential recursion; judging and reporting must repeat the same benchmark, executor, subset, `--k`, `--mode`, and seed as the refinement run. Add `--dry-run` to `harness2` to preview task selection without model calls. `harness2-check` validates dependencies, credentials, and configuration without calling a model — but it does not test model availability, so the first rollout is where a bad `eluvix/...` model id surfaces. Use a fresh `HARNESS2_RUNS_DIR` whenever you change models or task selection; saved run configuration prevents incompatible resumes. Watch the solver and improver traffic arrive in Eluvix observability under the key's owner while the run progresses.
+
+### 5. The judge: Vertex by default, one override, no Eluvix path claimed
+
+Judging is the part Eluvix does not serve in this recipe:
+
+- **LAB** — the judge model ID gets a `vertex/` prefix when it starts with `claude` or `gemini`, and grading runs against Vertex AI with Application Default Credentials. Harness² exposes no judge base-URL override for LAB. The upstream LAB judge supports direct providers, but through Harness²'s `.env` surface the reachable configuration at the pinned commit is Vertex.
+- **JobBench** — the judge subprocess receives an `--api-base` and a `JUDGE_API_KEY`, defaulting to the Vertex OpenAI-compatible endpoint for your project. `HARNESS2_JUDGE_BASE_URL` and `HARNESS2_JUDGE_API_KEY` override that endpoint and key, and a non-Gemini judge model requires both. The override is OpenAI-shaped, but pointing it at Eluvix is untested — the judge script itself is upstream JobBench code, not part of the Harness² tree this recipe was verified against — so treat Eluvix-as-JobBench-judge as an experiment, not a supported path.
+- **WorkBuddy-Bench** — setup requires a `google-vertex/gemini...` executor and a `gemini...` judge and generates both routes against Vertex; there is no Eluvix solver or judge route.
+
+Budget accordingly: solver and improver spend is bounded by your Eluvix key cap, judge spend is Vertex billing under your Google Cloud project.
+
+### 6. Codex executor (`--substrate cx`) via the Eluvix Responses API
+
+Harness²'s alternative executor is Codex, selected with `--substrate cx` on setup, check, refinement, judging, and reporting commands. Codex connects to a Responses API endpoint configured by three variables; upstream, the included `harness2-bridge` (a local LiteLLM server) provides that endpoint for Gemini on Vertex. Eluvix also serves a Responses API — `POST /api/v1/responses` with `GET`/`DELETE /api/v1/responses/:id` on the web gateway and `/v1/responses` on the desktop server — so the Codex executor can be pointed at Eluvix directly:
+
+```bash
+HARNESS2_CODEX_BASE_URL=http://127.0.0.1:3588/api/v1
+HARNESS2_CODEX_API_KEY=elx_...
+HARNESS2_CODEX_MODEL=qwen2.5-coder
+```
+
+`HARNESS2_CODEX_MODEL` is a bare Eluvix model id (no `eluvix/` prefix); when unset it defaults to the solver model with its provider prefix stripped. Rerun `harness2-setup <bench> --substrate cx` after changing the endpoint or model — setup records both in `dependencies/codex/home/config.toml`, and `harness2-check` reports stale configuration until you do. For WorkBuddy, Codex runs inside Docker containers and upstream expects `HARNESS2_CODEX_CONTAINER_URL` to reach the host; combined with the WorkBuddy Vertex-route requirement above, that combination is out of scope here.
+
+What the Eluvix Responses adapter supports today: `instructions`, function tools with `function_call` / `function_call_output` round-trips, `reasoning.effort`, streaming SSE (`response.created`, `response.output_text.delta`, `response.completed`), `previous_response_id` chains partitioned by key owner, and `store: false` zero-retention. Two limits matter for Codex specifically: only `type: "function"` tool definitions are translated — custom/freeform tool definitions are dropped by the adapter — and reasoning items are not round-tripped through the chat translation. This path is verified against the Eluvix route and adapter source, not by a live Harness² Codex run; expect to validate tool behavior on a single task before trusting a sweep to it.
+
+### 7. Security posture
+
+Read this before running anything model-backed:
+
+- **Executor network access is unrestricted.** Upstream documents this explicitly: all three benchmarks are public, JobBench publishes task rubrics, and a validation rollout once downloaded its own grading rubric unprompted. After setup, restrict executor egress at the network level (firewall or DNS policy on the executor host) — upstream suggests blocking `huggingface.co`, `hf.co` and its subdomains, `github.com`, and `raw.githubusercontent.com` — and report the restrictions alongside any results. Setup itself needs those hosts, so apply restrictions after `harness2-setup`.
+- **Codex runs with its sandbox disabled** (`--dangerously-bypass-approvals-and-sandbox`). The OpenCode executor gets an `external_directory` permission fence around its workspace, but its shell tools still run as your operator user. Run Harness² in an isolated workspace, VM, or dedicated user account you would hand to an autonomous agent — because that is what it is.
+- **Credential scrubbing is a denylist.** `SCRUB_ENV` in `harness2/config.py` strips the judge, bridge, and Codex keys plus common provider, cloud, and host tokens (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GITHUB_TOKEN`, AWS keys, and similar) from the agents and judges Harness² starts; each process keeps only the key its own model call needs. Variables not on the list pass through unchanged — including `ELUVIX_API_KEY`, which the executor's shell tools can therefore read. That is the concrete reason for a chat-scoped, spend-capped, revocable `elx_...` key and for never exporting the Eluvix admin password or vendor keys in the launching shell.
+
+The reverse direction also exists: the `harness2` harness kind wraps an operator-installed Harness² as a deep/batch-tier node for one ad-hoc task (no benchmark, no judge) — see "Harness² Harness" on the Agent Harnesses page. It reuses this recipe's install and provider wiring.
+
+### Verification status
+
+This recipe was verified against the Harness² source at the pinned commit (README, `docs/SETUP.md`, `docs/EXPERIMENTS.md`, `.env.example`, `harness2/config.py`, the OpenCode and Codex substrates, and the benchmark adapters) and against the Eluvix gateway routes it references. A live Harness² run against an Eluvix gateway — solver, improver, or Codex executor — has not been executed yet; treat the first `--max-tasks 1` run as the proof, and keep the key cap low until it passes.

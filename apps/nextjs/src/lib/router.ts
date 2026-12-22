@@ -413,7 +413,8 @@ function upstreamProblem(upstream: any): string | null {
         'cline',
         'plandex',
         'multica',
-        'antigravity-sdk'
+        'antigravity-sdk',
+        'harness2'
       ].includes(upstream.harness.kind)
     ) {
       return `invalid harness.kind "${upstream.harness.kind}"`;

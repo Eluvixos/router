@@ -45,6 +45,17 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
     data?.antigravitySdk?.mcpEnabled === true
   );
 
+  // Harness²-only options, stored under data.harness2 (see compiler.ts).
+  const [harness2Home, setHarness2Home] = useState(data?.harness2?.home || '');
+  const [harness2Executor, setHarness2Executor] = useState(data?.harness2?.executor || 'opencode');
+  const [harness2SolverModel, setHarness2SolverModel] = useState(data?.harness2?.solverModel || '');
+  const [harness2ImproverModel, setHarness2ImproverModel] = useState(data?.harness2?.improverModel || '');
+  const [harness2K, setHarness2K] = useState(
+    data?.harness2?.k !== undefined ? String(data.harness2.k) : ''
+  );
+  const [harness2Mode, setHarness2Mode] = useState(data?.harness2?.mode || 'parallel');
+
+
   // Keep local editable state in sync when the node data reference changes
   // (layout load, undo/redo, decompile). Adjusting state during render is the
   // React-sanctioned replacement for a resync effect: React discards this
@@ -96,6 +107,14 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
       if (data?.antigravitySdk?.mcpEnabled !== undefined) {
         setSdkMcpEnabled(data.antigravitySdk.mcpEnabled === true);
       }
+      if (data?.harness2?.home !== undefined) setHarness2Home(data.harness2.home);
+      if (data?.harness2?.executor !== undefined) setHarness2Executor(data.harness2.executor);
+      if (data?.harness2?.solverModel !== undefined) setHarness2SolverModel(data.harness2.solverModel);
+      if (data?.harness2?.improverModel !== undefined) {
+        setHarness2ImproverModel(data.harness2.improverModel);
+      }
+      if (data?.harness2?.k !== undefined) setHarness2K(String(data.harness2.k));
+      if (data?.harness2?.mode !== undefined) setHarness2Mode(data.harness2.mode);
     }
   }
 
@@ -169,6 +188,8 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
                     ? 'http://localhost:8080'
                     : next === 'antigravity-sdk'
                     ? 'antigravity-sdk://local'
+                    : next === 'harness2'
+                    ? 'harness2://deep'
                     : 'http://localhost:8642/v1';
                 setKind(next);
                 setEndpoint(defaultEndpoint);
@@ -190,6 +211,7 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
               <option value="trueforge">TrueForge (:8790 / embedded)</option>
               <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
               <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
+              <option value="harness2">Harness² — deep/batch recursive refinement</option>
               <option value="swe-agent">SWE-agent ACI (embedded / :8792)</option>
               <option value="cline">Cline / Roo Headless (embedded / :8793)</option>
               <option value="plandex">Plandex DAG Sandbox (embedded / :8099)</option>
@@ -559,6 +581,155 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
             </label>
           </div>
         )}
+
+        {kind === 'harness2' && (
+          <div className="rounded-sm border border-indigo-500/40 bg-indigo-500/5 p-2 space-y-2">
+            <div className="text-[10px] font-semibold text-indigo-300">
+              Harness² deep/batch tier — recursive harness refinement on the
+              operator-installed Harness² checkout. Executor network is
+              unrestricted upstream; Codex runs with sandbox disabled.
+              Cloud-classified unless locality is asserted below.
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                Harness² Checkout (home)
+              </label>
+              <input
+                type="text"
+                placeholder="~/harness2 (pinned commit checkout)"
+                className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                value={harness2Home}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setHarness2Home(next);
+                  syncData({
+                    harness2: {
+                      ...(dataRef.current?.harness2 || {}),
+                      home: next.trim() ? next.trim() : undefined
+                    }
+                  });
+                }}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-400 mb-1">Executor</label>
+                <select
+                  className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] outline-hidden"
+                  value={harness2Executor}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHarness2Executor(next);
+                    syncData({
+                      harness2: {
+                        ...(dataRef.current?.harness2 || {}),
+                        executor: next !== 'opencode' ? next : undefined
+                      }
+                    });
+                  }}
+                >
+                  <option value="opencode">OpenCode (default)</option>
+                  <option value="codex">Codex (sandbox disabled)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                  Recursion k (1–5, default 1)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  step={1}
+                  placeholder="1"
+                  className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                  value={harness2K}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHarness2K(next);
+                    const parsed = Number(next);
+                    syncData({
+                      harness2: {
+                        ...(dataRef.current?.harness2 || {}),
+                        k: next.trim() && Number.isFinite(parsed) ? parsed : undefined
+                      }
+                    });
+                  }}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                  Solver Model
+                </label>
+                <input
+                  type="text"
+                  placeholder="eluvix/qwen2.5-coder"
+                  className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                  value={harness2SolverModel}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHarness2SolverModel(next);
+                    syncData({
+                      harness2: {
+                        ...(dataRef.current?.harness2 || {}),
+                        solverModel: next.trim() ? next.trim() : undefined
+                      }
+                    });
+                  }}
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                  Improver Model
+                </label>
+                <input
+                  type="text"
+                  placeholder="defaults to solver"
+                  className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                  value={harness2ImproverModel}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHarness2ImproverModel(next);
+                    syncData({
+                      harness2: {
+                        ...(dataRef.current?.harness2 || {}),
+                        improverModel: next.trim() ? next.trim() : undefined
+                      }
+                    });
+                  }}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-gray-400 mb-1">Mode</label>
+              <select
+                className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-indigo-500 rounded-sm p-1.5 text-white text-[11px] outline-hidden"
+                value={harness2Mode}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setHarness2Mode(next);
+                  syncData({
+                    harness2: {
+                      ...(dataRef.current?.harness2 || {}),
+                      mode: next !== 'parallel' ? next : undefined
+                    }
+                  });
+                }}
+              >
+                <option value="parallel">Parallel</option>
+                <option value="sequential">Sequential</option>
+              </select>
+            </div>
+            <p className="text-[10px] text-gray-500">
+              Auth is a chat-scoped, spend-capped `elx_…` key on the upstream
+              apiKey. It reaches the agent shell upstream — never an admin
+              password or vendor key. Batch timeout defaults to 30m.
+            </p>
+          </div>
+        )}
+
 
         <div className="grid grid-cols-2 gap-2">
           <div>

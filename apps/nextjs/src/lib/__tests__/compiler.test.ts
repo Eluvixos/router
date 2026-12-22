@@ -439,6 +439,99 @@ describe('Eluvix Canvas Compiler — tiers, capability, egress', () => {
       ).toBe(false);
     });
 
+    it('compiles a harness2 node to a harness/harness2 upstream with non-default options only', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'harness2',
+            endpoint: undefined,
+            harness2: {
+              home: '/home/operator/harness2',
+              executor: 'codex',
+              solverModel: 'eluvix/qwen2.5-coder',
+              k: 3,
+              mode: 'sequential',
+              timeoutMs: 3600000,
+            },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.type).toBe('harness');
+      expect(upstream.endpoint).toBe('harness2://deep');
+      expect(upstream.models).toContain('harness/harness2');
+      expect(upstream.harness.kind).toBe('harness2');
+      expect(upstream.harness.harness2).toEqual({
+        home: '/home/operator/harness2',
+        executor: 'codex',
+        solverModel: 'eluvix/qwen2.5-coder',
+        k: 3,
+        mode: 'sequential',
+        timeoutMs: 3600000,
+      });
+      // Locality is never defaulted for the deep tier either.
+      expect(upstream.harness).not.toHaveProperty('providerIsLocal');
+    });
+
+    it('harness2 node with only default options emits no harness2 block (snapshot stability)', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'harness2',
+            harness2: { executor: 'opencode', k: 1, mode: 'parallel', timeoutMs: 1800000 },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.harness).not.toHaveProperty('harness2');
+      const bare = compileGraph([harnessNode({ kind: 'harness2', endpoint: undefined })], []);
+      const bareUpstream = bare.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(bareUpstream.harness).not.toHaveProperty('harness2');
+      expect(bareUpstream.endpoint).toBe('harness2://deep');
+    });
+
+    it('harness2 node round-trips through decompileConfigToGraph', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'harness2',
+            harness2: { home: '/home/operator/harness2', k: 2, mode: 'sequential' },
+          }),
+        ],
+        []
+      );
+      const decompiled = decompileConfigToGraph(result.rawRouterConfig);
+      const node = decompiled.nodes.find((n: any) => n.id === 'harness-1');
+      expect(node?.type).toBe('harnessNode');
+      expect(node?.data.kind).toBe('harness2');
+      expect(node?.data.harness2).toEqual({
+        home: '/home/operator/harness2',
+        k: 2,
+        mode: 'sequential',
+      });
+    });
+
+    it('diagnostics warn on the harness2 unrestricted executor posture', () => {
+      const report = analyzeGraphDiagnostics(
+        [harnessNode({ kind: 'harness2', harness2: { executor: 'codex' } })],
+        []
+      );
+      const warning = report.diagnostics.find(
+        (d: any) => d.code === 'HARNESS2_UNRESTRICTED_EXECUTOR'
+      );
+      expect(warning).toBeDefined();
+      expect(warning?.severity).toBe('warning');
+      expect(warning?.message).toContain('unrestricted network');
+      expect(warning?.message).toContain('sandbox disabled');
+      // Other harness kinds do not carry the warning.
+      const other = analyzeGraphDiagnostics([harnessNode({ kind: 'multica' })], []);
+      expect(
+        other.diagnostics.some((d: any) => d.code === 'HARNESS2_UNRESTRICTED_EXECUTOR')
+      ).toBe(false);
+    });
+
     it('emits memory apiKey, recallTimeoutMs, autoCommitTurns, and openviking scopePrefixes from node data', () => {
       const nodes: Node[] = [
         {

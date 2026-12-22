@@ -11,7 +11,8 @@ export type HarnessKind =
   | 'letta'
   | 'a2a'
   | 'multica'
-  | 'antigravity-sdk';
+  | 'antigravity-sdk'
+  | 'harness2';
 
 export type HarnessApprovalPolicy = 'auto-deny' | 'auto-approve-readonly' | 'read-only' | 'surface' | 'never';
 
@@ -164,6 +165,106 @@ export interface AntigravitySdkHarnessConfig {
   workspaces?: string[];
 }
 
+/**
+ * Harness²-specific harness options (kind 'harness2').
+ *
+ * Harness² (google-research/harness2, Apache-2.0) is recursive harness
+ * refinement: an executor agent attempts the task while an improver model
+ * proposes/probes/composes edits to the harness around it, then a selector
+ * picks the final deliverable. Eluvix runs it as a deep/batch-tier node by
+ * spawning a shipped Python runner (`assets/harness2-runner.py`) under the
+ * operator's own Python, where the operator installed Harness² at the
+ * pinned commit — Eluvix never bundles or vendors Harness² or any
+ * benchmark. The runner implements Harness²'s `BenchmarkAdapter` protocol
+ * for one ad-hoc task and drives `core.schedule.run_task`; there is no
+ * judge in this path (selection is proposer-based upstream).
+ *
+ * The gateway credential is a chat-scoped, spend-capped, revocable `elx_`
+ * key from `UpstreamConfig.apiKey` (literal or SecretRef), resolved per
+ * call and injected into the direct child's environment only. Upstream,
+ * `ELUVIX_API_KEY` is NOT in Harness²'s `SCRUB_ENV`, so it reaches the
+ * executor/improver processes and the agent shell — that is why the key
+ * must be chat-scoped and capped. See harness/harness2.ts.
+ */
+export interface Harness2HarnessConfig {
+  /**
+   * Operator-installed Harness² checkout (the directory containing the
+   * `harness2/` package and `dependencies/`). Required unless the runner
+   * can import `harness2` from the configured Python's environment; the
+   * runner inserts this path on `sys.path` and Harness² derives its
+   * dependency layout (pinned OpenCode checkout, bun, codex dist) from it.
+   */
+  home?: string;
+  /**
+   * Python interpreter used to run the shipped runner. Default:
+   * `<home>/.venv/bin/python` when it exists, else `python3` on PATH.
+   * Resolved through the spawn gate (`resolveCliExecutable`,
+   * PYTHON_CLI_BINARIES) — never a shell string.
+   */
+  pythonPath?: string;
+  /**
+   * Override path for the shipped runner script
+   * (`assets/harness2-runner.py`). For tests and operator-patched runners.
+   */
+  runnerPath?: string;
+  /**
+   * Executor substrate: 'opencode' (default, Harness²'s pinned OpenCode
+   * checkout via bun) or 'codex' (codex-cli against the Eluvix Responses
+   * API; upstream runs it with approvals and sandbox disabled).
+   */
+  executor?: 'opencode' | 'codex';
+  /**
+   * Solver (executor) model in OpenCode `provider/model` syntax.
+   * Default `eluvix/qwen2.5-coder` — routed back through this gateway
+   * (declare the model id in the `eluvix` OpenCode provider block; see
+   * the configurator recipe). For the codex executor the provider prefix
+   * is stripped to the bare Eluvix model id unless `codexModel` is set.
+   */
+  solverModel?: string;
+  /**
+   * Improver/selector model, same syntax. Defaults to `solverModel`
+   * (upstream: improver defaults to solver).
+   */
+  improverModel?: string;
+  /** Bare model id for the codex executor (Responses API). Default: solverModel minus provider prefix. */
+  codexModel?: string;
+  /**
+   * Eluvix gateway base URL the executor/improver call back into
+   * (OpenCode provider `baseURL` / Codex Responses `base_url`).
+   * Default `http://127.0.0.1:3588/api/v1`. Validated with the SSRF guard
+   * (loopback/LAN carve-out) before use.
+   */
+  gatewayUrl?: string;
+  /**
+   * Recursion budget k: probe rollouts per refinement round.
+   * Default 1, bounded 1–5 (cost scales roughly linearly in k; each task
+   * is ~4k executor rollouts + ~3k improver sessions upstream).
+   */
+  k?: number;
+  /** Recursion mode: 'parallel' (default) or 'sequential'. */
+  mode?: 'parallel' | 'sequential';
+  /**
+   * Operator-configured workspace directory copied per rollout as the
+   * task's source material. Default: a per-request isolated workspace
+   * under the XDG data dir. The configured directory itself is never
+   * mutated — rollouts work on copies.
+   */
+  workspaceDir?: string;
+  /**
+   * Runs directory (Harness² `runs/` artifacts + summary.json).
+   * Default: under the XDG data dir (`harness2/runs`).
+   */
+  runsDir?: string;
+  /**
+   * Batch-tier dispatch timeout in milliseconds. Default 1800000 (30m),
+   * bounded 60000–14400000 (1m–4h). This is the harness's own budget and
+   * replaces the router's interactive timeout for this upstream; raise
+   * the Switchyard failover budget if failover after a harness2 attempt
+   * matters.
+   */
+  timeoutMs?: number;
+}
+
 export interface HarnessConfig {
   kind: HarnessKind;
   agentId?: string;
@@ -257,4 +358,8 @@ export interface HarnessConfig {
    * See AntigravitySdkHarnessConfig.
    */
   antigravitySdk?: AntigravitySdkHarnessConfig;
+  /**
+   * Harness²-specific options (kind 'harness2' only). See Harness2HarnessConfig.
+   */
+  harness2?: Harness2HarnessConfig;
 }
