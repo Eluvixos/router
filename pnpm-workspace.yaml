@@ -11,3 +11,13 @@ allowBuilds:
   electron-winstaller: true
   esbuild: true
   unrs-resolver: true
+overrides:
+  # M-16: cross-spawn 7.0.6 has critical GHSA-ghv9-86vm-4v8m (Windows
+  # batch command injection), patched in 7.1.0. electron-builder's
+  # chain resolves 7.0.6; this minor-bump override fixes it (verified:
+  # desktop build, tests and electron-builder --dir packaging pass).
+  # Do NOT add a tar override: tar 8 breaks node-gyp's extract call
+  # used during desktop packaging ("extract needs input or file") —
+  # verified locally. The 5 high tar advisories are instead ignored
+  # with justification in .github/workflows/security-scan.yml.
+  cross-spawn: ^7.1.0
