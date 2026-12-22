@@ -57,19 +57,42 @@ jobs:
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      # M-16 triage (follow-up PR): this step is intentionally
-      # non-blocking for now. `pnpm audit --audit-level=high` fails on
-      # ~30 pre-existing high advisories that are identical on main
-      # (i.e. NOT introduced by this PR), and no baseline/allowlist
-      # exists yet. Failing the gate on them would land this PR red
-      # for pre-existing debt. The audit still runs on every PR so the
-      # output is visible; CodeQL and the image-pin check below stay
-      # blocking. Follow-up: capture the advisory list from a CI run
-      # of this workflow and either upgrade the affected packages or
-      # record a documented `pnpm audit --ignore` baseline, then
-      # remove `continue-on-error` here.
+      # M-16 baseline, captured from Security Scan run #6 on main
+      # (commit 000b6b8, 2026-12-21): `pnpm audit --audit-level=high`
+      # reported 6 advisories, 1 critical + 5 high, all via the desktop
+      # app's electron-builder chain.
+      #   FIXED — critical cross-spawn GHSA-ghv9-86vm-4v8m (command
+      #   injection on Windows when spawning batch files; patched
+      #   >=7.1.0): pnpm override in pnpm-workspace.yaml pins
+      #   cross-spawn to ^7.1.0 (resolved 7.1.2). Minor bump, verified
+      #   locally: desktop build, tests (22/22) and electron-builder
+      #   --dir packaging all pass with the override.
+      #   IGNORED — 5 high tar advisories, all symlink/tar-extraction
+      #   containment bypasses in tar >=7.5.22 <8.0.0, patched >=8.0.0:
+      #   GHSA-25mm-r35j-6hgm, GHSA-mhqm-9wj8-w7r4,
+      #   GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
+      #   GHSA-gvrf-jx37-rjv5. They cannot be fixed by upgrade:
+      #   electron-builder 26 (latest stable 26.18.1) still pins
+      #   tar ^7.5.7 via app-builder-lib, and forcing tar 8 via a
+      #   pnpm override BREAKS desktop packaging — node-gyp's tar
+      #   extract call fails under tar 8 ("extract needs input or
+      #   file"), verified locally against a control run that passes
+      #   on tar 7.5.23. The exposure is build-time only: tar runs
+      #   inside electron-builder packaging on the build machine,
+      #   extracting trusted archives; it is not reachable from
+      #   runtime input. Revisit when electron-builder ships tar 8
+      #   (27.x) and drop the --ignore flags then.
+      # This step is now BLOCKING: `continue-on-error` is removed,
+      # so any NEW high-or-above advisory fails CI. The --ignore
+      # list below covers exactly the 5 tar advisories above and
+      # nothing else.
       - name: pnpm audit (high and above)
-        continue-on-error: true
-        run: pnpm audit --audit-level=high
+        run: >-
+          pnpm audit --audit-level=high
+          --ignore GHSA-25mm-r35j-6hgm
+          --ignore GHSA-mhqm-9wj8-w7r4
+          --ignore GHSA-jmj2-9c5q-vw73
+          --ignore GHSA-hqgx-p3r3-2cfg
+          --ignore GHSA-gvrf-jx37-rjv5
       - name: Check image pins (no :latest / unpinned refs)
         run: node scripts/check-image-pins.mjs
