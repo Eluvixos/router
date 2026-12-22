@@ -52,6 +52,29 @@ export interface DeploymentResponse {
   durationMs: number;
 }
 
+/**
+ * Test-mode local config dir, isolated per Vitest worker.
+ *
+ * deployLocal/deployDocker/deployCompose all persist the active router
+ * config through persistAuthoritativeLocalConfig(), and getStatus() reads
+ * it back — in test mode both used one fixed path,
+ * os.tmpdir()/eluvix-test-config/config.json, shared by every parallel
+ * Vitest worker. A deploy from another worker (e.g. the SGLang compose
+ * tests persisting a config whose only upstream is 'sglang-1') could land
+ * between this worker's seed → deploy → read-back and flip the assertion
+ * (CI run #261: orchestrator.test.ts "backs up the previous config on a
+ * valid deploy" read ['sglang-1'] instead of ['next-lemonade']). The
+ * per-worker XDG isolation in src/test-setup.ts does not cover this path
+ * — it bypasses XDG entirely. Suffixing by VITEST_WORKER_ID (distinct
+ * per worker in both the forks and threads pools, falling back to the
+ * pid outside Vitest) gives each worker its own config + .bak, so
+ * cross-file deploys can no longer interleave.
+ */
+export function getTestLocalConfigDir(): string {
+  const worker = process.env.VITEST_WORKER_ID ?? String(process.pid);
+  return path.join(os.tmpdir(), `eluvix-test-config-${worker}`);
+}
+
 export class OrchestrationManager {
   private repoRoot: string;
   public runCommand = executeSafeCommand;
@@ -191,7 +214,7 @@ export class OrchestrationManager {
     // 4. Check Local Host config
     const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
     const localConfigPath = isTest
-      ? path.join(os.tmpdir(), 'eluvix-test-config', 'config.json')
+      ? path.join(getTestLocalConfigDir(), 'config.json')
       : getConfigPath();
     const localStatus = {
       configExists: fs.existsSync(localConfigPath),
@@ -278,7 +301,7 @@ export class OrchestrationManager {
   ): { ok: true; targetFile: string; configDir: string } | { ok: false; error: string } {
     const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
     const targetFile = isTest
-      ? path.join(os.tmpdir(), 'eluvix-test-config', 'config.json')
+      ? path.join(getTestLocalConfigDir(), 'config.json')
       : getConfigPath();
     const configDir = path.dirname(targetFile);
     fs.mkdirSync(configDir, { recursive: true });

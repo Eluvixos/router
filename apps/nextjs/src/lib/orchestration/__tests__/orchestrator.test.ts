@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ALLOWED_EXECUTABLES, executeSafeCommand, type CommandExecutionResult } from '../executor';
-import { orchestratorManager } from '../manager';
+import { orchestratorManager, getTestLocalConfigDir } from '../manager';
 import { getComposeServicesForConfig } from '@/lib/docker-catalog';
 
 describe('Orchestration Subsystem', () => {
@@ -71,7 +71,7 @@ describe('Orchestration Subsystem', () => {
     const os = await import('node:os');
 
     // deployLocal writes to the shared test config dir under NODE_ENV=test
-    const configDir = path.join(os.tmpdir(), 'eluvix-test-config');
+    const configDir = getTestLocalConfigDir();
     fs.mkdirSync(configDir, { recursive: true });
     const configPath = path.join(configDir, 'config.json');
 
@@ -239,11 +239,11 @@ describe('Orchestration Subsystem', () => {
 
   // Hunt-2 M-C3: LOCAL deploy must validate before writing, keep a backup,
   // and report failure — never destroy the live config while claiming
-  // success. deployLocal writes to the shared test config dir under
-  // NODE_ENV=test, so these tests live in this file (sequential) rather
-  // than racing it from another worker.
+  // success. deployLocal writes to the per-worker test config dir under
+  // NODE_ENV=test (getTestLocalConfigDir), so these tests are isolated
+  // from deploys in other workers.
   describe('deployLocal validation and backup (hunt2 M-C3)', () => {
-    const configDir = path.join(os.tmpdir(), 'eluvix-test-config');
+    const configDir = getTestLocalConfigDir();
 
     function seedValidConfig() {
       fs.mkdirSync(configDir, { recursive: true });
