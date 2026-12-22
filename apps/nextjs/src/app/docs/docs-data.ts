@@ -457,13 +457,13 @@ asyncio.run(main())
     category: 'Agent Ecosystem',
     icon: '🧠',
     badge: 'NEW',
-    summary: 'Long-term episodic context recall, temporal knowledge graphs, and hybrid RAG with OpenViking, Graphiti, LightRAG, Cognee, Supermemory, Mem0, Claude-Mem, and SQLite.',
+    summary: 'Long-term episodic context recall, temporal knowledge graphs, and hybrid RAG with OpenViking, Graphiti, LightRAG, Cognee, Supermemory, Mem0, Claude-Mem, MemPalace, and SQLite.',
     content: {
       overview: 'Eluvix features an automated two-phase memory lifecycle: pre-routing recall (injecting relevant user context and static corpus RAG before the prompt hits the model) and post-routing session commits (persisting facts and temporal episodes).',
       subsections: [
         {
           title: 'Supported Memory & Graph Providers',
-          body: 'Switch seamlessly between 8 pluggable memory backends in the Memory Node or RouterConfig:',
+          body: 'Switch seamlessly between 9 pluggable memory backends in the Memory Node or RouterConfig:',
           table: {
             headers: ['Provider', 'Default Endpoint', 'Architecture & Strengths'],
             rows: [
@@ -474,6 +474,7 @@ asyncio.run(main())
               ['supermemory', 'https://api.supermemory.ai', 'Low-latency hosted or self-hosted universal memory API'],
               ['mem0', 'http://localhost:8888', 'Fact-extraction and user personalization vector memory'],
               ['claudemem', 'http://127.0.0.1:37700 + uid % 100 (auto-detected)', 'Recall-only claude-mem worker API; per-user project eluvix:<userId>, token via X-Claude-Mem-Token'],
+              ['mempalace', 'http://127.0.0.1:8765/mcp', 'Local-first verbatim memory (wings/rooms/drawers) over MCP Streamable HTTP; start the hub with `mempalace serve --host 127.0.0.1 --port 8765`, per-user wing eluvix:<user>-<context>, token via MEMPALACE_MCP_HTTP_TOKEN'],
               ['builtin', 'Embedded SQLite FTS5', 'Zero-dependency local BM25 full-text memory store (~/.config/eluvix)'],
             ],
           },

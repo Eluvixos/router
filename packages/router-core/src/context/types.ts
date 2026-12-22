@@ -56,7 +56,8 @@ export type MemoryProviderType =
   | 'lightrag'
   | 'cognee'
   | 'supermemory'
-  | 'claudemem';
+  | 'claudemem'
+  | 'mempalace';
 
 export interface MemoryConfig {
   enabled?: boolean;
@@ -85,6 +86,17 @@ export interface MemoryConfig {
   openviking?: {
     readingLevel?: 'L0' | 'L1' | 'L2';
     scopePrefixes?: string[];
+  };
+  /**
+   * Optional MemPalace-specific settings. `wing` deliberately shares
+   * one wing across users/contexts — only set it when that sharing is
+   * intended (MemPalace has no per-user RBAC; the default wing is
+   * per-user-per-context, see mempalaceWingForScope). `room` overrides
+   * the session-derived room.
+   */
+  mempalace?: {
+    wing?: string;
+    room?: string;
   };
   /**
    * Retention window in days (audit M-20). When set, the builtin provider's

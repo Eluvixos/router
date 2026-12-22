@@ -1,0 +1,13 @@
+# MemPalace on k3s — Namespace.
+#
+# `eluvix` is the namespace the repo already uses for its k3d/Helm stack
+# (scripts/k3d-cluster.sh defaults ELUVIX_NAMESPACE to `eluvix`).
+# Apply first, before the other manifests in this directory.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: eluvix
+  labels:
+    app.kubernetes.io/name: eluvix
+    app.kubernetes.io/instance: eluvix
+    app.kubernetes.io/component: mempalace

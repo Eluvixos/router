@@ -1,0 +1,26 @@
+# MemPalace on k3s — PersistentVolumeClaim.
+#
+# The palace, config and embedding-model cache all live under /data, so
+# this volume is what makes memory survive pod restarts. 10Gi is a
+# starting point, not a measured requirement: the embedding model alone
+# is ~80MB (MiniLM) to ~300MB (EmbeddingGemma), the palace itself grows
+# with stored conversations — raise it if the palace grows.
+# `local-path` is k3s' default StorageClass (the same class the Helm
+# chart uses for Ollama's PVC); change storageClassName for clusters
+# with a different default provisioner.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mempalace-data
+  namespace: eluvix
+  labels:
+    app.kubernetes.io/name: eluvix
+    app.kubernetes.io/instance: eluvix
+    app.kubernetes.io/component: mempalace
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi

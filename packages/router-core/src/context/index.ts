@@ -8,6 +8,7 @@ export * from './lightrag.js';
 export * from './cognee.js';
 export * from './supermemory.js';
 export * from './claudemem.js';
+export * from './mempalace.js';
 export * from './knowledge.js';
 
 import type { ChatMessage } from '../index.js';
@@ -17,6 +18,7 @@ import { CogneeContextProvider } from './cognee.js';
 import { GraphitiContextProvider } from './graphiti.js';
 import { LightRagContextProvider } from './lightrag.js';
 import { Mem0ContextProvider } from './mem0.js';
+import { MemPalaceContextProvider } from './mempalace.js';
 import { OpenVikingContextProvider } from './openviking.js';
 import { SupermemoryContextProvider } from './supermemory.js';
 import type { ContextProvider, MemoryConfig, RecallBlock } from './types.js';
@@ -65,6 +67,9 @@ export function createContextProvider(config?: MemoryConfig): ContextProvider {
   }
   if (providerType === 'claudemem') {
     return new ClaudeMemContextProvider(config);
+  }
+  if (providerType === 'mempalace') {
+    return new MemPalaceContextProvider(config);
   }
   return new BuiltinContextProvider(config);
 }
