@@ -201,7 +201,11 @@ export async function resolveHarness2Config(
     );
   }
   const codexModel = (hc.codexModel || solverModel.split('/').slice(1).join('/')).trim();
-  const gatewayUrl = (hc.gatewayUrl || HARNESS2_DEFAULT_GATEWAY_URL).trim().replace(/\/+$/, '');
+  // Strip trailing slashes with a loop, not a regex: the value is
+  // config-supplied and a backtracking pattern on it is a ReDoS surface
+  // (CodeQL js/polynomial-redos).
+  let gatewayUrl = (hc.gatewayUrl || HARNESS2_DEFAULT_GATEWAY_URL).trim();
+  while (gatewayUrl.endsWith('/')) gatewayUrl = gatewayUrl.slice(0, -1);
   const check = await validateUpstreamHttpEndpoint(gatewayUrl, { allowLoopbackAndLan: true });
   if (!check.ok) {
     throw new Error(
@@ -338,8 +342,32 @@ export function runHarness2Runner(
   timeoutMs: number,
   clientSignal?: AbortSignal
 ): Promise<Harness2RunResult> {
+  // Spawn-boundary gate, re-checked here so this exported entry point is
+  // safe regardless of caller: the interpreter must resolve through
+  // resolveCliExecutable's allowlist (python3/python, versioned names
+  // included; `node` only under the explicit test-agents opt-in), and the
+  // runner must be an existing file. Callers already resolved pythonBin
+  // via resolveHarness2Python; re-resolving the canonical path is
+  // idempotent.
+  const allowTestAgents = process.env.ELUVIX_ALLOW_TEST_AGENTS === '1';
+  const resolvedPython = resolveCliExecutable(pythonBin, {
+    allowedBasenames: allowTestAgents
+      ? [...PYTHON_CLI_BINARIES, 'node']
+      : PYTHON_CLI_BINARIES
+  });
+  let runnerIsFile = false;
+  try {
+    runnerIsFile = fs.statSync(/*turbopackIgnore: true*/ runnerPath).isFile();
+  } catch {}
+  if (!runnerIsFile) {
+    throw new Error(`Harness² runner script not found at "${runnerPath}"`);
+  }
   return new Promise<Harness2RunResult>((resolve, reject) => {
-    const child = spawn(pythonBin, [runnerPath], {
+    // resolvedPython is the canonical path returned by the allowlist gate
+    // above (denied dirs refused, no shell, argv array); runnerPath is the
+    // operator-configured shipped runner asset, verified a file above.
+    // codeql[js/command-line-injection]
+    const child = spawn(resolvedPython, [runnerPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env,
       detached: true

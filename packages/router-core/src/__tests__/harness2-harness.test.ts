@@ -265,6 +265,17 @@ describe('harness2 refusals', () => {
     ).rejects.toThrow('does not support client tool calling');
   });
 
+  it('runHarness2Runner refuses a non-allowlisted interpreter at the spawn boundary', () => {
+    const upstream = harness2Upstream();
+    const h2 = (upstream.harness as any).harness2;
+    expect(() =>
+      runHarness2Runner('/bin/sh', h2.runnerPath, {}, buildChildEnv(), 800)
+    ).toThrow(/not an authorized CLI binary/);
+    expect(() =>
+      runHarness2Runner(process.execPath, path.join(h2.runsDir, 'missing-runner.py'), {}, buildChildEnv(), 800)
+    ).toThrow(/runner script not found/);
+  });
+
   it('requires a chat-scoped elx_ gateway key', async () => {
     const noKey = harness2Upstream({ apiKey: undefined });
     await expect(forwardHarness2Harness(noKey, chatRequest('Work'), 60000)).rejects.toThrow(
@@ -319,6 +330,11 @@ describe('harness2 config validation', () => {
       withHarness2({ executor: 'codex', solverModel: 'eluvix/qwen2.5-coder' })
     );
     expect(cfg.codexModel).toBe('qwen2.5-coder');
+    // Trailing slashes are stripped (loop, not a backtracking regex).
+    const slashed = await resolveHarness2Config(
+      withHarness2({ gatewayUrl: 'http://127.0.0.1:3588/api/v1////' })
+    );
+    expect(slashed.gatewayUrl).toBe('http://127.0.0.1:3588/api/v1');
   });
 });
 

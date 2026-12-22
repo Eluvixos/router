@@ -6,9 +6,11 @@ import {
   resolveCliExecutable,
   tryResolveCliExecutable,
   getDeniedCliDirs,
+  hasFileExtension,
   ANTIGRAVITY_CLI_BINARIES,
   ACP_CLI_BINARIES,
-  MULTICA_CLI_BINARIES
+  MULTICA_CLI_BINARIES,
+  PYTHON_CLI_BINARIES
 } from '../cli-exec.js';
 import {
   isTrustedLocalOrigin,
@@ -68,6 +70,35 @@ describe('resolveCliExecutable', () => {
     expect(() =>
       resolveCliExecutable(fakeMultica, { allowedBasenames: ACP_CLI_BINARIES })
     ).toThrow(/not an authorized CLI binary/);
+  });
+
+  it('versioned interpreter names pass the allowlist, lookalikes do not', () => {
+    // A venv `python` symlink resolves to the real `python3.12`; the
+    // canonical path must re-resolve through the gate (spawn-boundary
+    // re-checks depend on it), while `python3.12evil` must not ride the
+    // versioned-suffix rule.
+    const fakePython = path.join(scratchDir, 'python3.12');
+    fs.writeFileSync(fakePython, '#!/bin/sh\necho fake python\n', { mode: 0o755 });
+    expect(
+      resolveCliExecutable(fakePython, { allowedBasenames: PYTHON_CLI_BINARIES })
+    ).toBe(fs.realpathSync(fakePython));
+    const lookalike = path.join(scratchDir, 'python3.12evil');
+    fs.writeFileSync(lookalike, '#!/bin/sh\necho pwned\n', { mode: 0o755 });
+    expect(() =>
+      resolveCliExecutable(lookalike, { allowedBasenames: PYTHON_CLI_BINARIES })
+    ).toThrow(/not an authorized CLI binary/);
+  });
+
+  it('hasFileExtension matches the extension semantics without a regex', () => {
+    expect(hasFileExtension('agy.exe')).toBe(true);
+    expect(hasFileExtension('agy')).toBe(false);
+    expect(hasFileExtension('dir.name/agy')).toBe(false);
+    expect(hasFileExtension('dir\\agy.exe')).toBe(true);
+    expect(hasFileExtension('dir.name\\agy')).toBe(false);
+    expect(hasFileExtension('agy.')).toBe(false);
+    expect(hasFileExtension('.exe')).toBe(true);
+    expect(hasFileExtension('a/b.c/d')).toBe(false);
+    expect(hasFileExtension('python3.12')).toBe(true);
   });
 
   it('resolves a bare name via PATH', () => {
