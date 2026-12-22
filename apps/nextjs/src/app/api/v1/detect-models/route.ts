@@ -5,6 +5,14 @@ import {
   probeEndpointTlsFingerprint,
   UpstreamConfig,
 } from '@eluvix/router-core';
+// L-13: SSRF/metadata guard lives in router-core (ssrf-guard), not in a
+// hand-rolled local copy. validateUpstreamHttpEndpoint is DNS-aware and
+// fails closed on DNS error; it blocks 100.100.100.200, fd00:ec2::254,
+// 0.0.0.0, .internal/.arpa, IPv6 link-local/multicast, and every address
+// a hostname resolves to — the local check only blocked 169.254/16 and a
+// few hostnames. detectUpstreamModelDetails also re-checks via
+// assertEndpointNotMetadata (discovery.ts) before fetching.
+import { validateUpstreamHttpEndpoint } from '@eluvix/router-core/ssrf-guard';
 import { getRouter, getConfig, saveConfig, redactConfigForApi } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
@@ -24,53 +32,14 @@ function detectRateLimited(key: string): boolean {
   return false;
 }
 
-import dns from 'node:dns/promises';
+// Follow-up note: main's local isMetadataHost/isMetadataEndpoint guard was
+// removed here — the endpoint check in POST uses the canonical DNS-aware
+// validateUpstreamHttpEndpoint from @eluvix/router-core/ssrf-guard (L-13),
+// which covers the same metadata/NAT64/link-local cases, and
+// detectUpstreamModelDetails re-checks via assertEndpointNotMetadata.
+import { safeApiError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
-
-function isMetadataHost(hostname: string): boolean {
-  let host = hostname.toLowerCase().replace(/^\[|\]$/g, '').trim();
-  if (host.startsWith('::ffff:')) {
-    const mapped = host.slice(7);
-    const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-    if (hexMatch) {
-      const high = parseInt(hexMatch[1], 16);
-      const low = parseInt(hexMatch[2], 16);
-      host = `${(high >>> 8) & 255}.${high & 255}.${(low >>> 8) & 255}.${low & 255}`;
-    } else {
-      host = mapped;
-    }
-  }
-  // Audit H3: cover Alibaba/AWS IPv6 IMDS, unspecified, NAT64-embedded
-  // metadata and link-local, not just 169.254.169.254. (Integer/hex IPv4
-  // forms are normalized to dotted-quad by the URL parser.)
-  return (
-    host === '169.254.169.254' ||
-    host.startsWith('169.254.') ||
-    host === '100.100.100.200' ||
-    host === 'fd00:ec2::254' ||
-    host === '0.0.0.0' ||
-    host.startsWith('0.') ||
-    host === '::' ||
-    host.startsWith('fe80:') ||
-    host.startsWith('64:ff9b:') ||
-    host === 'metadata.google.internal' ||
-    host === 'metadata' ||
-    host === 'instance-data' ||
-    host.endsWith('.internal')
-  );
-}
-
-async function isMetadataEndpoint(hostname: string): Promise<boolean> {
-  if (isMetadataHost(hostname)) return true;
-  try {
-    const records = await dns.lookup(hostname, { all: true });
-    for (const rec of records) {
-      if (isMetadataHost(rec.address)) return true;
-    }
-  } catch {}
-  return false;
-}
 
 export async function POST(req: Request) {
   try {
@@ -132,24 +101,15 @@ export async function POST(req: Request) {
     // Validate endpoint if provided directly (allow local/LAN LLM servers, cli://, and acp://, block cloud metadata)
     const rawEndpoint = String(body.endpoint || '');
     if (body.endpoint && !rawEndpoint.startsWith('cli://') && !rawEndpoint.startsWith('acp://')) {
-      try {
-        const u = new URL(body.endpoint);
-        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-          return NextResponse.json(
-            { success: false, error: 'Only http and https endpoint protocols are supported' },
-            { status: 400 }
-          );
-        }
-        if (await isMetadataEndpoint(u.hostname)) {
-          return NextResponse.json(
-            { success: false, error: 'Access to cloud metadata addresses is blocked' },
-            { status: 403 }
-          );
-        }
-      } catch {
+      // DNS-aware SSRF guard from router-core; fails closed when DNS
+      // resolution fails or the host resolves to a blocked address.
+      const check = await validateUpstreamHttpEndpoint(rawEndpoint, { allowLoopbackAndLan: true });
+      if (!check.ok) {
+        const isSchemeOrSyntax =
+          check.reason?.includes('Invalid') || check.reason?.includes('Unsupported URL protocol');
         return NextResponse.json(
-          { success: false, error: 'Invalid endpoint URL provided' },
-          { status: 400 }
+          { success: false, error: check.reason || 'Endpoint URL is blocked by SSRF policy' },
+          { status: isSchemeOrSyntax ? 400 : 403 }
         );
       }
     }
@@ -356,8 +316,7 @@ export async function POST(req: Request) {
         : 'No models detected. Make sure the server is running and the endpoint/TLS settings are correct.'
     });
   } catch (error) {
-    // Audit L5: do not echo raw errors (they embed endpoints/credentials).
-    console.error('[detect-models] failed:', (error as Error)?.name || 'Error');
-    return NextResponse.json({ success: false, error: 'Model detection failed' }, { status: 500 });
+    const { message, correlationId } = safeApiError(error, 'Failed to detect models');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }

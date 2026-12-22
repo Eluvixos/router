@@ -98,7 +98,12 @@ describe('named API keys hashed at rest (M-14, D7)', () => {
     const bad = resolveBearerToken(`elx_${'Z'.repeat(32)}`);
     expect(bad.valid).toBe(false);
 
+    // M-4: a hashed auth.json no longer returns the admin password on a
+    // later call (adminPassword === '' after the first run), so verify
+    // the admin path via an env-supplied password instead.
+    process.env.ADMIN_PASSWORD = 'sec-t4-admin-password-long-enough';
     const { adminPassword } = getOrCreateAuthConfig();
+    expect(adminPassword).toBe('sec-t4-admin-password-long-enough');
     const admin = resolveBearerToken(adminPassword);
     expect(admin.valid).toBe(true);
     expect(admin.isAdmin).toBe(true);

@@ -27,6 +27,37 @@ import {
 export const PAPERCLIP_DEFAULT_MAX_SKEW_MS = 60_000;
 
 /**
+ * L-3: short-lived seen-signature cache. A captured signed header could
+ * previously be replayed for the whole 60 s skew window (the HMAC binds
+ * ts + context, but there was no replay store). A signature that verifies
+ * is recorded until ts + maxSkewMs; a second presentation of the same
+ * signature is rejected as replayed. In-memory only, bounded (pruned on
+ * insert when over 10,000 entries), and keyed by the full signature
+ * string, which already binds the timestamp and all context fields.
+ * Legitimate senders must sign each request with a fresh timestamp.
+ */
+const seenPaperclipSignatures = new Map<string, number>();
+
+export function __clearSeenPaperclipSignaturesForTests(): void {
+  seenPaperclipSignatures.clear();
+}
+
+function isReplayedPaperclipSignature(rawSig: string, nowMs: number, maxSkewMs: number): boolean {
+  const expiresAt = seenPaperclipSignatures.get(rawSig);
+  if (expiresAt !== undefined) {
+    if (expiresAt > nowMs) return true;
+    seenPaperclipSignatures.delete(rawSig);
+  }
+  if (seenPaperclipSignatures.size > 10_000) {
+    for (const [sig, exp] of seenPaperclipSignatures) {
+      if (exp <= nowMs) seenPaperclipSignatures.delete(sig);
+    }
+  }
+  seenPaperclipSignatures.set(rawSig, nowMs + maxSkewMs);
+  return false;
+}
+
+/**
  * True when a peer socket address is a loopback address (hunt-3 M-A2).
  * Accepts the IPv4 loopback range 127.0.0.0/8, IPv6 ::1, and IPv4-mapped
  * IPv6 loopback (::ffff:127.x.x.x). Anything else — including a missing
@@ -277,6 +308,12 @@ export function verifyPaperclipContextSignature(
 
   if (!crypto.timingSafeEqual(expectedBuf, providedBuf)) {
     return { status: 'invalid', valid: false, reason: 'hmac-mismatch' };
+  }
+
+  // L-3: only record (and check) replay after the HMAC itself verified,
+  // so a forged signature cannot poison the cache for the real one.
+  if (isReplayedPaperclipSignature(rawSig, nowMs, maxSkewMs)) {
+    return { status: 'invalid', valid: false, reason: 'replayed-signature' };
   }
 
   return { status: 'valid', valid: true };

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -264,6 +265,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: false, error: `Unsupported client: ${client}` }, { status: 400 });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Failed to apply configuration');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }

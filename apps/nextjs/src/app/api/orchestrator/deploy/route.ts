@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import { orchestratorManager, DeploymentTier } from '@/lib/orchestration/manager';
 import { reloadConfig } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
@@ -78,7 +79,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     return NextResponse.json({
       success: false,
-      error: error.message || 'Deployment failed',
+      error: safeApiError(error, 'Deployment failed').message,
       logs: [error.message]
     }, { status: 500 });
   }

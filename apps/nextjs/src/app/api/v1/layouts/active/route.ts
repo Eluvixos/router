@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readLayout, sanitizeSlug, setLastActiveLayoutSlug, getLastActiveLayoutSlug, LayoutError } from '@/lib/layouts';
+import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { safeApiError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +11,19 @@ export async function GET() {
 
 export async function PUT(req: Request) {
   try {
+    // L-5: setting the active layout is a mutation — verify the caller
+    // in-handler (not middleware-only) and refuse read-only callers.
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (caller.role === 'readonly') {
+      return NextResponse.json(
+        { error: 'Forbidden: read-only users cannot change the active layout' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const slug = sanitizeSlug(body.slug);
     if (!readLayout(slug)) {
@@ -20,6 +35,7 @@ export async function PUT(req: Request) {
     if (err instanceof LayoutError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
     }
-    return NextResponse.json({ error: err.message || 'Failed to set active layout' }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Failed to set active layout');
+    return NextResponse.json({ error: message, correlationId }, { status: 500 });
   }
 }

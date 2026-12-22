@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import { getChatHistory, getChatSessions } from '@eluvix/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
@@ -28,6 +29,7 @@ export async function GET(req: Request) {
     const sessions = getChatSessions(userId);
     return NextResponse.json({ success: true, data: sessions });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Failed to load chat history');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }

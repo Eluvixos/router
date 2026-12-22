@@ -690,3 +690,25 @@ input:focus {
   border-bottom: 1px solid rgba(51, 65, 85, 0.4);
 }
 
+
+/* L-12: classes replacing inline style="" attributes (CSP no longer
+   allows 'unsafe-inline'). Element.style assignments in app.js are
+   unaffected: CSSOM style sets are not blocked by style-src. */
+.flex-row-gap8 { display: flex; gap: 8px; align-items: center; }
+.flex-row-gap6 { display: flex; gap: 6px; }
+.flex-row-space-between { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+.card-badge-amber { background: #d97706; color: #fff; }
+.logo-emoji { font-size: 20px; }
+.status-dot-idle { background: #94a3b8; box-shadow: none; }
+.stat-earned { color: #34d399; }
+.stat-tokens { color: #38bdf8; }
+.stat-small { font-size: 11px; }
+.stat-temp { color: #fbbf24; }
+.form-group-tight { margin-bottom: 8px; }
+.select-dark { background: #0f172a; border: 1px solid var(--border); color: #fff; border-radius: 6px; padding: 6px; }
+.input-flex1 { flex: 1; }
+.label-flex { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.save-msg { font-size: 11px; color: #6ee7b7; }
+.muted-note { color: #64748b; font-size: 10px; font-style: italic; }
+.hidden { display: none; }
+.earned-positive { color: #34d399; }

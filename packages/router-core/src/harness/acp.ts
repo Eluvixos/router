@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
 import { resolveCliExecutable, ACP_CLI_BINARIES } from '../cli-exec.js';
+import { inspectHarnessObservation } from './deep-guard.js';
 import { buildHarnessPrompt } from './prompt.js';
 import { buildChildEnv } from './env.js';
 import { isToolAutoApproved } from './approval.js';
@@ -39,6 +40,32 @@ export async function forwardAcpHarness(
   hops = 0
 ): Promise<Response> {
   const harnessCfg = upstream.harness || { kind: 'acp' as const };
+  // Audit M-10: mid-loop guard on the outbound prompt, following the
+  // opencode/cline pattern — checked BEFORE the binary is resolved or
+  // the agent spawns, so a blocked prompt never reaches the agent, and
+  // a stripped/sanitized prompt is what gets sent.
+  let promptText = buildHarnessPrompt(request.messages || [], { includeHistory: true });
+  const promptCheck = inspectHarnessObservation(promptText, 'acp_prompt', harnessCfg.midLoopGuard);
+  if (!promptCheck.allowed) {
+    return new Response(
+      JSON.stringify({
+        error: {
+          message: promptCheck.blockedReason || 'Blocked by Eluvix ACP mid-loop PromptGuard',
+          type: 'harness_mid_loop_guard_blocked',
+          code: 'prompt_injection_detected'
+        }
+      }),
+      {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-eluvix-harness': 'acp',
+          'x-eluvix-guard-injections': '1'
+        }
+      }
+    );
+  }
+  promptText = promptCheck.sanitizedText;
   let cmdArray: string[];
   if (Array.isArray(harnessCfg.command) && harnessCfg.command.length > 0) {
     cmdArray = [...harnessCfg.command, ...(Array.isArray(harnessCfg.args) ? harnessCfg.args : [])];
@@ -101,8 +128,9 @@ export async function forwardAcpHarness(
   ];
   // ACP sessions are spawned per request, so the full conversation —
   // system context (incl. the injected <eluvix-memory> block) plus the
-  // history transcript — is folded into the prompt.
-  const promptText = buildHarnessPrompt(request.messages || [], { includeHistory: true });
+  // history transcript — is folded into the prompt. (The prompt was
+  // already inspected by the M-10 mid-loop guard above, before the
+  // binary was resolved; `promptText` here is the sanitized prompt.)
   const cwd = harnessCfg.cwd || process.cwd();
   const servedModel = `acp/${baseBin}`;
   const completionId = `chatcmpl-acp-${Date.now()}`;
@@ -281,12 +309,24 @@ export async function forwardAcpHarness(
               update?.text ??
               (typeof update?.delta === 'string' ? update.delta : '');
             if (typeof chunkText === 'string' && chunkText) {
+              // Audit M-10: mid-loop guard on every streamed observation
+              // chunk, following the opencode pattern — a blocked chunk
+              // aborts the turn, a stripped chunk is what is retained
+              // and streamed onward.
+              const obsCheck = inspectHarnessObservation(chunkText, 'acp_tool_observation', harnessCfg.midLoopGuard);
+              if (!obsCheck.allowed) {
+                finishErr(
+                  new Error(obsCheck.blockedReason || 'ACP observation blocked by mid-loop PromptGuard')
+                );
+                return;
+              }
+              const safeChunk = obsCheck.sanitizedText;
               // Hunt-3 B-L1: retain at most 1MB of output. Deltas past
               // the cap are still streamed to the client via onDelta.
               if (fullText.length < ACP_MAX_OUTPUT_BYTES) {
-                fullText += chunkText.slice(0, ACP_MAX_OUTPUT_BYTES - fullText.length);
+                fullText += safeChunk.slice(0, ACP_MAX_OUTPUT_BYTES - fullText.length);
               }
-              onDelta(chunkText);
+              onDelta(safeChunk);
             }
             continue;
           }
@@ -366,8 +406,21 @@ export async function forwardAcpHarness(
               return;
             }
             if (typeof msg.result?.text === 'string' && msg.result.text && !fullText) {
-              fullText += msg.result.text.slice(0, ACP_MAX_OUTPUT_BYTES);
-              onDelta(msg.result.text);
+              // Audit M-10: same mid-loop guard as the streamed chunks.
+              const finalCheck = inspectHarnessObservation(
+                msg.result.text,
+                'acp_tool_observation',
+                harnessCfg.midLoopGuard
+              );
+              if (!finalCheck.allowed) {
+                finishErr(
+                  new Error(finalCheck.blockedReason || 'ACP observation blocked by mid-loop PromptGuard')
+                );
+                return;
+              }
+              const safeFinal = finalCheck.sanitizedText;
+              fullText += safeFinal.slice(0, ACP_MAX_OUTPUT_BYTES);
+              onDelta(safeFinal);
             }
             finishOk();
             return;

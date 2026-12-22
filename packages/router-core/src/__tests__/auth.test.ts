@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { generateRandomLetters, getOrCreateAuthConfig } from '../auth.js';
+import { generateRandomLetters, getOrCreateAuthConfig, verifyAdminPassword } from '../auth.js';
 
 describe('Authentication & XDG Directory Generation', () => {
   const testDir = path.join(os.tmpdir(), `eluvix-test-${Date.now()}`);
@@ -39,7 +39,12 @@ describe('Authentication & XDG Directory Generation', () => {
     expect(/^[a-zA-Z]{24}$/.test(result.adminPassword)).toBe(true);
 
     const saved = JSON.parse(fs.readFileSync(result.authFile, 'utf8'));
-    expect(saved.adminPassword).toBe(result.adminPassword);
+    // M-4: the plaintext password is returned once at creation, but
+    // auth.json stores only a scrypt hash — never the plaintext.
+    expect(saved.adminPassword).toBeUndefined();
+    expect(typeof saved.adminPasswordHash).toBe('string');
+    expect(saved.adminPasswordHash.startsWith('scrypt:')).toBe(true);
+    expect(verifyAdminPassword(result.adminPassword, saved.adminPasswordHash)).toBe(true);
     expect(saved.nextAuthSecret).toBe(result.nextAuthSecret);
   });
 
@@ -48,7 +53,11 @@ describe('Authentication & XDG Directory Generation', () => {
     const secondResult = getOrCreateAuthConfig('eluvix-test');
 
     expect(secondResult.isNew).toBe(false);
-    expect(secondResult.adminPassword).toBe(firstResult.adminPassword);
+    // M-4: the plaintext is not stored, so a later call cannot return
+    // it; the stored scrypt hash still verifies the first-run password.
+    expect(secondResult.adminPassword).toBe('');
+    expect(secondResult.adminPasswordHash).toBe(firstResult.adminPasswordHash);
+    expect(verifyAdminPassword(firstResult.adminPassword, secondResult.adminPasswordHash)).toBe(true);
     expect(secondResult.nextAuthSecret).toBe(firstResult.nextAuthSecret);
   });
 

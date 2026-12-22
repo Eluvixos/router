@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   deleteHarnessSession,
   getChatHistory,
@@ -44,7 +45,8 @@ export async function GET(req: Request) {
       data: sessions,
     });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Internal server error');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }
 
@@ -73,7 +75,8 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ success: true, data: updated });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Internal server error');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }
 
@@ -95,6 +98,7 @@ export async function DELETE(req: Request) {
     const deleted = deleteHarnessSession(sessionId, userId);
     return NextResponse.json({ success: deleted });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Internal server error');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }

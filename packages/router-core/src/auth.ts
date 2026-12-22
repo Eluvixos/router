@@ -41,16 +41,75 @@ export type ApiKeyScope =
 
 export interface AuthConfig {
   adminPassword?: string;
+  /**
+   * M-4: scrypt hash of the admin password, format
+   * `scrypt:<saltHex>:<hashHex>` (N=16384, r=8, p=1, 64-byte key).
+   * auth.json must never store the plaintext password; see
+   * hashAdminPassword / verifyAdminPassword. `adminPassword` above is
+   * a legacy plaintext field, migrated to this hash on load.
+   */
+  adminPasswordHash?: string;
   nextAuthSecret?: string;
   createdAt?: string;
 }
 
 export interface AuthConfigResult {
+  /**
+   * The plaintext admin password ONLY when it was freshly generated on
+   * this run (isNew) or supplied via ADMIN_PASSWORD env. Otherwise ''
+   * (empty): the password is stored only as a scrypt hash on disk and
+   * must be verified with verifyAdminPassword(), never read back.
+   * Callers must not persist or log this value.
+   */
   adminPassword: string;
+  adminPasswordHash?: string;
   nextAuthSecret: string;
   authFile: string;
   configDir: string;
   isNew: boolean;
+}
+
+/** scrypt parameters for the admin password hash (M-4). */
+const ADMIN_PASSWORD_SCRYPT_N = 16384;
+const ADMIN_PASSWORD_SCRYPT_R = 8;
+const ADMIN_PASSWORD_SCRYPT_P = 1;
+const ADMIN_PASSWORD_SCRYPT_KEYLEN = 64;
+
+export function hashAdminPassword(password: string): string {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, ADMIN_PASSWORD_SCRYPT_KEYLEN, {
+    N: ADMIN_PASSWORD_SCRYPT_N,
+    r: ADMIN_PASSWORD_SCRYPT_R,
+    p: ADMIN_PASSWORD_SCRYPT_P,
+  });
+  return `scrypt:${salt.toString('hex')}:${hash.toString('hex')}`;
+}
+
+export function verifyAdminPassword(candidate: string, stored: string | undefined): boolean {
+  if (!candidate || !stored) return false;
+  if (stored.startsWith('scrypt:')) {
+    const parts = stored.split(':');
+    if (parts.length !== 3) return false;
+    try {
+      const salt = Buffer.from(parts[1], 'hex');
+      const expected = Buffer.from(parts[2], 'hex');
+      if (salt.length !== 16 || expected.length !== ADMIN_PASSWORD_SCRYPT_KEYLEN) return false;
+      const derived = crypto.scryptSync(candidate, salt, ADMIN_PASSWORD_SCRYPT_KEYLEN, {
+        N: ADMIN_PASSWORD_SCRYPT_N,
+        r: ADMIN_PASSWORD_SCRYPT_R,
+        p: ADMIN_PASSWORD_SCRYPT_P,
+      });
+      return crypto.timingSafeEqual(derived, expected);
+    } catch {
+      return false;
+    }
+  }
+  // Legacy plaintext comparison (migrated files / env-supplied values):
+  // compare SHA-256 digests so the comparison is constant-time and
+  // independent of the candidate's length.
+  const presentedDigest = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+  const candidateDigest = crypto.createHash('sha256').update(stored, 'utf8').digest();
+  return crypto.timingSafeEqual(presentedDigest, candidateDigest);
 }
 
 /**
@@ -108,9 +167,55 @@ export function getOrCreateAuthConfig(appName = 'eluvix'): AuthConfigResult {
     authConfig = parsed as AuthConfig;
   }
 
-  if (!authConfig.adminPassword) {
-    authConfig.adminPassword = generateRandomLetters(24);
+  // M-4: the admin password is stored only as a scrypt hash on disk.
+  // - Fresh install: generate the plaintext, hash it, store the hash,
+  //   and return the plaintext ONLY in this call's result (one-time
+  //   first-run display, as named API keys do). It is never written
+  //   to auth.json.
+  // - Legacy plaintext auth.json: hash the stored password, rewrite
+  //   the file with the hash only, and keep the plaintext in memory
+  //   for this call only so the current process keeps working.
+  // - Hashed auth.json: no plaintext exists anywhere; callers must
+  //   verify a presented password with verifyAdminPassword().
+  let oneTimePlaintextPassword: string | undefined;
+  if (!authConfig.adminPasswordHash && !authConfig.adminPassword) {
+    oneTimePlaintextPassword = generateRandomLetters(24);
+    authConfig.adminPasswordHash = hashAdminPassword(oneTimePlaintextPassword);
     isNew = true;
+  } else if (authConfig.adminPassword && !authConfig.adminPasswordHash) {
+    oneTimePlaintextPassword = authConfig.adminPassword;
+    authConfig.adminPasswordHash = hashAdminPassword(authConfig.adminPassword);
+    // Migrate in place: drop the plaintext field from disk on this load.
+    isNew = isNew || false;
+    try {
+      const migrated: AuthConfig = {
+        ...authConfig,
+        adminPasswordHash: authConfig.adminPasswordHash,
+      };
+      delete (migrated as any).adminPassword;
+      migrated.createdAt = authConfig.createdAt || new Date().toISOString();
+      fs.writeFileSync(authFile, JSON.stringify(migrated, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      authConfig = migrated;
+    } catch {
+      // Best effort: verification below still works against the
+      // in-memory hash even if the rewrite failed; the plaintext
+      // remains on disk until a later successful load, which is no
+      // worse than before this change.
+    }
+  } else if (authConfig.adminPassword) {
+    // Both fields present (e.g. a hand-edited file): the hash wins,
+    // and the plaintext is dropped from disk on the next write below.
+    oneTimePlaintextPassword = undefined;
+    delete (authConfig as any).adminPassword;
+    try {
+      fs.writeFileSync(authFile, JSON.stringify(authConfig, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch {}
   }
 
   if (!authConfig.nextAuthSecret) {
@@ -120,7 +225,10 @@ export function getOrCreateAuthConfig(appName = 'eluvix'): AuthConfigResult {
 
   if (isNew) {
     authConfig.createdAt = new Date().toISOString();
-    fs.writeFileSync(authFile, JSON.stringify(authConfig, null, 2), {
+    // Never write a plaintext adminPassword to disk.
+    const toWrite: AuthConfig = { ...authConfig };
+    delete (toWrite as any).adminPassword;
+    fs.writeFileSync(authFile, JSON.stringify(toWrite, null, 2), {
       encoding: 'utf8',
       mode: 0o600
     });
@@ -136,7 +244,15 @@ export function getOrCreateAuthConfig(appName = 'eluvix'): AuthConfigResult {
     // Best effort — e.g. filesystems without POSIX modes.
   }
 
-  const effectiveAdminPassword = process.env.ADMIN_PASSWORD || authConfig.adminPassword;
+  // M-4: the effective plaintext password is known only when the
+  // operator supplied it via env, or when it was generated / migrated
+  // in memory on this call. A hashed file alone yields '' — verification
+  // goes through verifyAdminPassword() against adminPasswordHash.
+  // Do NOT set process.env.ADMIN_PASSWORD from disk: there is no
+  // plaintext on disk to set it from, and doing so would re-expose it
+  // to every child process / the Edge middleware's env.
+  const effectiveAdminPassword =
+    process.env.ADMIN_PASSWORD || oneTimePlaintextPassword || '';
   const effectiveNextAuthSecret = process.env.NEXTAUTH_SECRET || authConfig.nextAuthSecret;
 
   // Do not mutate process.env.ADMIN_PASSWORD so disk rotations take effect
@@ -146,11 +262,36 @@ export function getOrCreateAuthConfig(appName = 'eluvix'): AuthConfigResult {
 
   return {
     adminPassword: effectiveAdminPassword,
+    adminPasswordHash: authConfig.adminPasswordHash,
     nextAuthSecret: effectiveNextAuthSecret,
     authFile,
     configDir,
     isNew
   };
+}
+
+/**
+ * Verifies a presented admin password against every configured source,
+ * in order: the ADMIN_PASSWORD env override (plaintext), then the
+ * scrypt hash in auth.json. Returns false when no source is configured.
+ * Use this instead of comparing against getOrCreateAuthConfig().adminPassword,
+ * which is '' for a hashed file-based password.
+ */
+export function verifyAdminPasswordAgainstConfig(
+  candidate: string,
+  appName = 'eluvix'
+): boolean {
+  if (!candidate) return false;
+  if (process.env.ADMIN_PASSWORD) {
+    if (verifyAdminPassword(candidate, process.env.ADMIN_PASSWORD)) return true;
+  }
+  try {
+    const { adminPasswordHash } = getOrCreateAuthConfig(appName);
+    if (adminPasswordHash && verifyAdminPassword(candidate, adminPasswordHash)) return true;
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 export interface NamedApiKey {
@@ -360,11 +501,18 @@ export function createNamedApiKey(
     // explicit and visible instead of implicit.
     scopes:
       Array.isArray(input.scopes) && input.scopes.length > 0 ? input.scopes : ['*'],
-    ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+    // M-7: new keys default to finite limits instead of unlimited.
+    // An admin can still pass explicit rpm / expiresAt / maxDailySpendUsd
+    // to override; a key created with no limits now expires in 90 days
+    // and is capped at 300 requests/minute, so a leaked/shared key cannot
+    // drive unlimited inference spend until someone manually revokes it.
+    ...(input.expiresAt
+      ? { expiresAt: input.expiresAt }
+      : { expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString() }),
     ...(typeof input.maxDailySpendUsd === 'number' && input.maxDailySpendUsd > 0
       ? { maxDailySpendUsd: input.maxDailySpendUsd }
       : {}),
-    ...(typeof input.rpm === 'number' && input.rpm > 0 ? { rpm: input.rpm } : {}),
+    ...(typeof input.rpm === 'number' && input.rpm > 0 ? { rpm: input.rpm } : { rpm: 300 }),
     ...(input.paperclip ? { paperclip: input.paperclip } : {}),
     ...(input.persona?.trim() ? { persona: input.persona.trim().toLowerCase() } : {}),
     createdAt,
@@ -494,33 +642,28 @@ export function resolveBearerToken(
   if (!token) {
     return { valid: false, reason: 'invalid-key', userId: 'default', origin: 'client' };
   }
-  const { adminPassword: storedAdminPassword } = getOrCreateAuthConfig(appName);
-  const candidateAdmins = [storedAdminPassword];
-  if (adminPasswordOrAppName && adminPasswordOrAppName !== appName) {
-    candidateAdmins.push(adminPasswordOrAppName);
+  // M-4: verify the admin password against the scrypt hash in auth.json
+  // (or the ADMIN_PASSWORD env override). verifyAdminPassword is
+  // constant-time for both the scrypt and legacy-plaintext cases.
+  // adminPasswordOrAppName, when it is not an app name, is treated as
+  // an explicit plaintext admin password to check as well (test callers).
+  const isAdminToken =
+    verifyAdminPasswordAgainstConfig(token, appName) ||
+    (adminPasswordOrAppName && adminPasswordOrAppName !== appName
+      ? verifyAdminPassword(token, adminPasswordOrAppName)
+      : false);
+  if (isAdminToken) {
+    return {
+      valid: true,
+      isAdmin: true,
+      userId: 'default',
+      role: 'admin',
+      origin: 'client',
+      keyLabel: 'admin',
+      scopes: ['*'],
+    };
   }
   const a = Buffer.from(token);
-  // Compare SHA-256 digests rather than the raw strings (audit S-7,
-  // Tier 4): both sides are always 32 bytes, so the comparison is
-  // constant-time AND independent of the candidate's length — a length
-  // check on the raw values would leak the expected secret's length
-  // through timing.
-  const presentedDigest = crypto.createHash('sha256').update(token, 'utf8').digest();
-  for (const cand of candidateAdmins) {
-    if (!cand) continue;
-    const candidateDigest = crypto.createHash('sha256').update(cand, 'utf8').digest();
-    if (crypto.timingSafeEqual(presentedDigest, candidateDigest)) {
-      return {
-        valid: true,
-        isAdmin: true,
-        userId: 'default',
-        role: 'admin',
-        origin: 'client',
-        keyLabel: 'admin',
-        scopes: ['*'],
-      };
-    }
-  }
 
   const candidateHash = hashApiKey(token);
   const candidateHashBuf = Buffer.from(candidateHash, 'utf8');
@@ -681,17 +824,10 @@ export async function authenticateEluvixCredentials(
     return { authenticated: false, error: 'Password is required' };
   }
 
-  const { adminPassword: storedAdminPassword } = getOrCreateAuthConfig(appName);
-  const candidateAdmins = [storedAdminPassword];
-  if (process.env.ADMIN_PASSWORD) candidateAdmins.push(process.env.ADMIN_PASSWORD);
-  if (process.env.LEGACY_ADMIN_PASSWORD) candidateAdmins.push(process.env.LEGACY_ADMIN_PASSWORD);
-
-  const isLocalAdminPass = candidateAdmins.some((cand) => {
-    if (!cand) return false;
-    const a = Buffer.from(trimmedPass);
-    const b = Buffer.from(cand);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  });
+  // M-4 + L-1: verify against the scrypt hash / ADMIN_PASSWORD env only.
+  // The legacy Enclavix credential is removed (see server.mjs /
+  // middleware.ts): LEGACY_ADMIN_PASSWORD is no longer honored anywhere.
+  const isLocalAdminPass = verifyAdminPasswordAgainstConfig(trimmedPass, appName);
 
   const ldapConfig = resolveLdapConfig(undefined, appName);
 

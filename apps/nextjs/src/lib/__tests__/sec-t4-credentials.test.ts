@@ -29,7 +29,6 @@ let providerStatusRoute: typeof import('../../app/api/v1/provider/status/route')
 let configuratorApplyRoute: typeof import('../../app/api/v1/configurator/apply/route');
 let configuratorDataRoute: typeof import('../../app/api/v1/configurator/data/route');
 let modelsRoute: typeof import('../../app/api/v1/models/route');
-let legacyCredential: typeof import('../legacy-credential');
 
 function jsonReq(url: string, body: any, headers: Record<string, string> = {}) {
   return new Request(`http://localhost:3000${url}`, {
@@ -61,7 +60,6 @@ beforeAll(async () => {
   configuratorApplyRoute = await import('../../app/api/v1/configurator/apply/route');
   configuratorDataRoute = await import('../../app/api/v1/configurator/data/route');
   modelsRoute = await import('../../app/api/v1/models/route');
-  legacyCredential = await import('../legacy-credential');
 });
 
 afterAll(() => {
@@ -118,10 +116,21 @@ describe('login throttling (L-3)', () => {
     expect(again.lockoutMs).toBe(0);
   });
 
-  it('derives the throttle key from the first forwarded IP, falling back to a shared bucket', () => {
-    expect(getLoginThrottleKey({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })).toBe('203.0.113.7');
+  it('derives the throttle key from the peer address, ignoring spoofable forwarded headers by default', () => {
+    // M-5: X-Forwarded-For is client-controlled and must not be the key.
+    expect(getLoginThrottleKey({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })).toBe('unknown');
+    expect(getLoginThrottleKey({ headers: {}, socket: { remoteAddress: '203.0.113.7' } })).toBe('203.0.113.7');
     expect(getLoginThrottleKey({ headers: {} })).toBe('unknown');
     expect(getLoginThrottleKey(undefined)).toBe('unknown');
+  });
+
+  it('honors X-Forwarded-For only when a trusted proxy is configured', () => {
+    process.env.ELUVIX_TRUST_PROXY = '1';
+    try {
+      expect(getLoginThrottleKey({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } })).toBe('203.0.113.7');
+    } finally {
+      delete process.env.ELUVIX_TRUST_PROXY;
+    }
   });
 });
 
@@ -171,12 +180,12 @@ describe('config API redaction + save-back preservation (M-29)', () => {
 
   it('POSTing the redacted config back preserves the stored keys; posting a new key replaces it', async () => {
     // #59: the config handler 401s callers with no valid identity (see GET
-    // test above); authenticate as a non-admin operator so the redacted
-    // view round-trips.
+    // test above). M-1: POST /api/v1/config is admin-only, so authenticate
+    // with an admin named key; an operator key now correctly gets 403.
     const operatorKey = core.createNamedApiKey({
-      label: 'm-29 operator post',
-      userId: 'm-29-op-post',
-      role: 'operator',
+      label: 'm-29 admin post',
+      userId: 'm-29-admin-post',
+      role: 'admin',
     }).key;
     const auth = { authorization: `Bearer ${operatorKey}` };
     const getRes = await configRoute.GET(
@@ -215,7 +224,12 @@ describe('configurator (H-11, L-1)', () => {
     // caller. Authenticate as admin (admin-password bearer, same pattern
     // as the apply test below); admin/operator callers see the auth file
     // path, but the admin password itself is never returned.
+    // M-4: the admin password is stored as a scrypt hash, so a later
+    // getOrCreateAuthConfig() returns '' — authenticate with an
+    // env-supplied admin password instead (restored by afterAll).
+    process.env.ADMIN_PASSWORD = 'sec-t4-next-admin-password-long';
     const { adminPassword } = core.getOrCreateAuthConfig();
+    expect(adminPassword).toBe('sec-t4-next-admin-password-long');
     const res = await configuratorDataRoute.GET(
       new Request('http://localhost:3000/api/v1/configurator/data', {
         headers: { Authorization: `Bearer ${adminPassword}` },
@@ -243,7 +257,12 @@ describe('configurator (H-11, L-1)', () => {
       mode: 0o644
     });
 
+    // M-4: the admin password is stored as a scrypt hash, so a later
+    // getOrCreateAuthConfig() returns '' — authenticate with an
+    // env-supplied admin password instead (restored by afterAll).
+    process.env.ADMIN_PASSWORD = 'sec-t4-next-admin-password-long';
     const { adminPassword } = core.getOrCreateAuthConfig();
+    expect(adminPassword).toBe('sec-t4-next-admin-password-long');
     // New main's apply route requires an admin caller (resolveCallerIdentity);
     // the test authenticates with the admin password as a bearer token.
     const adminHeaders = { Authorization: `Bearer ${adminPassword}` };
@@ -315,33 +334,18 @@ describe('models route named-key verification (middleware passthrough companion)
   });
 });
 
-describe('legacy credential migration (L-4, D6)', () => {
-  it('moves the legacy password into the current auth config and renames the legacy file aside', () => {
-    const enclavixDir = path.join(tmpDir, '.config', 'enclavix');
-    fs.mkdirSync(enclavixDir, { recursive: true });
-    const legacyFile = path.join(enclavixDir, 'auth.json');
-    fs.writeFileSync(legacyFile, JSON.stringify({ adminPassword: 'legacy-password-123' }));
-
-    const eluvixDir = path.join(tmpDir, 'config', 'eluvix');
-    fs.mkdirSync(eluvixDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(eluvixDir, 'auth.json'),
-      JSON.stringify({ adminPassword: 'current-password-456', nextAuthSecret: 'c'.repeat(64) })
-    );
-
+describe('legacy credential removed (L-1)', () => {
+  it('LEGACY_ADMIN_PASSWORD no longer authenticates as admin', async () => {
+    // The legacy Enclavix credential was removed: setting the env var
+    // must not grant admin access, and the migration helper is deleted.
     process.env.LEGACY_ADMIN_PASSWORD = 'legacy-password-123';
-    const result = legacyCredential.migrateLegacyCredential('legacy-password-123');
-
-    expect(result.retired).toBe(true);
-    const current = JSON.parse(fs.readFileSync(path.join(eluvixDir, 'auth.json'), 'utf8'));
-    expect(current.adminPassword).toBe('legacy-password-123');
-    expect(current.nextAuthSecret).toBe('c'.repeat(64));
-    expect(fileMode(path.join(eluvixDir, 'auth.json'))).toBe(0o600);
-    expect(fs.existsSync(legacyFile)).toBe(false);
-    expect(fs.existsSync(`${legacyFile}.migrated`)).toBe(true);
-    expect(process.env.LEGACY_ADMIN_PASSWORD).toBeUndefined();
-    expect(process.env.ADMIN_PASSWORD).toBe('legacy-password-123');
-
-    delete process.env.ADMIN_PASSWORD;
+    try {
+      const resolved = core.resolveBearerToken('legacy-password-123');
+      expect(resolved.valid).toBe(false);
+      const auth = await core.authenticateEluvixCredentials('admin', 'legacy-password-123');
+      expect(auth.authenticated).toBe(false);
+    } finally {
+      delete process.env.LEGACY_ADMIN_PASSWORD;
+    }
   });
 });

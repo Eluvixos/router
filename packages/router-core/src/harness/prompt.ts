@@ -14,6 +14,31 @@ export function messageText(msg: ChatMessage | undefined): string {
 }
 
 /**
+ * Audit M-11: strip forged system-role markers from non-system text.
+ * The flat text prompts built here (and in discovery.ts buildCliPrompt)
+ * mark the genuine system turn with `[SYSTEM]:` / `System:`, so the same
+ * marker at the start of a line in user, assistant, or tool text lets
+ * untrusted content impersonate a system instruction to a text-prompt
+ * harness. Only line-leading markers are rewritten — the rest of the
+ * line is preserved verbatim — and genuine system turns are never passed
+ * through this function. The guard pattern `fake_system_token_injection`
+ * (guard.ts) is the second layer: it flags the same marker in content
+ * that reaches the prompt guard before this strip runs.
+ */
+export function stripFakeSystemRoleMarkers(text: string): string {
+  if (!text) return text;
+  return text
+    .split('\n')
+    .map(line =>
+      line.replace(
+        /^([ \t]*)(?:\[\s*system\s*\]\s*:|system\s*:)/i,
+        '$1[role-marker removed]:'
+      )
+    )
+    .join('\n');
+}
+
+/**
  * Build the single text prompt handed to a harness agent.
  *
  * System messages (which carry the injected <eluvix-memory> block) are always
@@ -27,6 +52,10 @@ export function messageText(msg: ChatMessage | undefined): string {
  * so the agent sees the full conversation. When false (a persistent
  * server-side session that already holds the earlier turns), only the system
  * context plus the latest user message are sent.
+ *
+ * Audit M-11: non-system turns are passed through
+ * stripFakeSystemRoleMarkers so user/assistant/tool text cannot forge a
+ * `[SYSTEM]:` turn in the flat transcript.
  */
 export function buildHarnessPrompt(
   messages: ChatMessage[],
@@ -56,14 +85,14 @@ export function buildHarnessPrompt(
               : m.role === 'tool'
               ? 'Tool'
               : m.role;
-          return `${label}: ${messageText(m)}`;
+          return `${label}: ${stripFakeSystemRoleMarkers(messageText(m))}`;
         })
         .join('\n\n');
       sections.push(transcript);
     }
   } else {
     const lastUser = [...convo].reverse().find(m => m.role === 'user') || convo[convo.length - 1];
-    const text = messageText(lastUser);
+    const text = stripFakeSystemRoleMarkers(messageText(lastUser));
     if (text) sections.push(text);
   }
 

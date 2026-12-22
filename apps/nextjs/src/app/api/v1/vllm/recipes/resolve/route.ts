@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   detectGpuHardware,
   type GpuInfo,
@@ -211,7 +212,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to resolve vLLM recipe.',
+        error: safeApiError(error, 'Failed to resolve vLLM recipe.').message,
       },
       { status: 502 }
     );

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   Eluvix,
   isPaperclipCompanyAllowed,
@@ -231,6 +232,7 @@ export async function POST(req: Request) {
     return NextResponse.json(explanation);
   } catch (error) {
     const err = error as Error;
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Internal server error');
+    return NextResponse.json({ error: message, correlationId }, { status: 500 });
   }
 }

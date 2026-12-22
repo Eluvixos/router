@@ -1,5 +1,6 @@
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
+import { inspectHarnessObservation } from './deep-guard.js';
 import { buildHarnessPrompt } from './prompt.js';
 import { readCappedJson, readCappedText } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -46,7 +47,31 @@ export async function forwardLettaHarness(
     clientSignal.addEventListener('abort', () => controller.abort(clientSignal.reason), { once: true });
   }
 
-  const promptText = buildHarnessPrompt(request.messages, { includeHistory: true });
+  // Audit M-10: mid-loop guard on the outbound prompt, following the
+  // opencode/cline pattern — a blocked prompt never reaches the agent,
+  // and a stripped/sanitized prompt is what gets sent.
+  let promptText = buildHarnessPrompt(request.messages, { includeHistory: true });
+  const promptCheck = inspectHarnessObservation(promptText, 'letta_prompt', upstream.harness?.midLoopGuard);
+  if (!promptCheck.allowed) {
+    return new Response(
+      JSON.stringify({
+        error: {
+          message: promptCheck.blockedReason || 'Blocked by Eluvix Letta mid-loop PromptGuard',
+          type: 'harness_mid_loop_guard_blocked',
+          code: 'prompt_injection_detected'
+        }
+      }),
+      {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-eluvix-harness': 'letta',
+          'x-eluvix-guard-injections': '1'
+        }
+      }
+    );
+  }
+  promptText = promptCheck.sanitizedText;
 
   try {
     const res = await fetchWithPinnedDnsAndRedirects(url, {
@@ -91,10 +116,38 @@ export async function forwardLettaHarness(
       }
     }
 
-    const content =
+    // Audit M-10: mid-loop guard on the agent's reply before it is
+    // returned as the completion text — the reply is untrusted agent
+    // output re-ingested into the caller's context.
+    const rawContent =
       assistantParts.length > 0
         ? assistantParts.join('\n\n')
         : String(data?.content || data?.response || '');
+    const contentCheck = inspectHarnessObservation(
+      rawContent,
+      'letta_agent_response',
+      upstream.harness?.midLoopGuard
+    );
+    if (!contentCheck.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: contentCheck.blockedReason || 'Letta response blocked by mid-loop PromptGuard',
+            type: 'prompt_guard_violation',
+            code: 'mid_loop_injection_blocked'
+          }
+        }),
+        {
+          status: 403,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-eluvix-harness': 'letta',
+            'x-eluvix-guard-injections': '1'
+          }
+        }
+      );
+    }
+    const content = contentCheck.sanitizedText;
 
     const modelId = request.model && request.model !== 'auto' ? request.model : `letta/${agentId}`;
     const completionId = `chatcmpl-letta-${Date.now()}`;

@@ -64,48 +64,37 @@ loadEnvFiles();
 const operatorAdminPassword = process.env.ADMIN_PASSWORD;
 const auth = getOrCreateAuthConfig();
 
-if (!process.env.ADMIN_PASSWORD) {
+// M-4: getOrCreateAuthConfig() returns a plaintext adminPassword ONLY
+// on first-run generation (or when the operator supplied it via env,
+// in which case it is already set). A hashed file-based password yields
+// '' and must NOT be copied into process.env - bearer verification
+// goes through verifyAdminPassword() against the scrypt hash in
+// auth.json (see router-core auth.ts), and the Edge middleware passes
+// non-env bearer tokens through to Node handlers for that check.
+if (!process.env.ADMIN_PASSWORD && auth.adminPassword) {
   process.env.ADMIN_PASSWORD = auth.adminPassword;
 }
 if (!process.env.NEXTAUTH_SECRET) {
   process.env.NEXTAUTH_SECRET = auth.nextAuthSecret;
 }
-if (!process.env.LEGACY_ADMIN_PASSWORD) {
-  try {
-    const home = process.env.HOME || '';
-    if (home) {
-      const legacyPath = path.join(home, '.config', 'enclavix', 'auth.json');
-      if (fs.existsSync(legacyPath)) {
-        const parsed = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
-        if (parsed.adminPassword) {
-          process.env.LEGACY_ADMIN_PASSWORD = parsed.adminPassword;
-        }
-      }
-    }
-  } catch {}
-}
 
-// Deprecation (audit L-4, decision D6): the legacy Enclavix credential is
-// honored for this release only, and loudly — a second, silent credential
-// is exactly how it survived unnoticed. It migrates on first legacy login
-// (see src/lib/legacy-credential.ts) and is removed in the next release.
-if (process.env.LEGACY_ADMIN_PASSWORD) {
-  console.warn('');
-  console.warn('  ⚠ [Security] LEGACY ENCLAVIX CREDENTIAL ACTIVE');
-  console.warn('  ⚠ A pre-rename credential from ~/.config/enclavix/auth.json is being honored');
-  console.warn('  ⚠ alongside the current admin password. It is DEPRECATED and will be removed');
-  console.warn('  ⚠ in the next release. Signing in with it once migrates it automatically;');
-  console.warn('  ⚠ to retire it now, delete ~/.config/enclavix/auth.json.');
-  console.warn('');
-}
+// L-1: the legacy Enclavix credential is removed. ~/.config/enclavix/
+// auth.json is no longer loaded, LEGACY_ADMIN_PASSWORD is no longer
+// honored anywhere (middleware, caller-identity, auth), and the
+// login-driven migration in legacy-credential.ts is deleted. A forgotten
+// copy of the old file can no longer retain admin access after a
+// password rotation. Delete ~/.config/enclavix/auth.json if it exists.
 
-// Short operator-chosen passwords are brute-forceable even with login
-// throttling; warn, don't block (audit L-3).
+// M-5: an operator-chosen ADMIN_PASSWORD shorter than 16 characters is
+// brute-forceable even with login throttling. Fail startup instead of
+// warning: the operator must choose a longer password (or unset it and
+// let Eluvix generate a 24-letter one).
 if (operatorAdminPassword && operatorAdminPassword.length < 16) {
-  console.warn(
-    `  ⚠ [Security] ADMIN_PASSWORD is only ${operatorAdminPassword.length} characters. ` +
-      'Use at least 16 characters for the admin password.'
+  console.error(
+    '  [Security] ADMIN_PASSWORD is only ' + operatorAdminPassword.length + ' characters. ' +
+      'Use at least 16 characters for the admin password, or unset ADMIN_PASSWORD to let Eluvix generate one. Refusing to start.'
   );
+  process.exit(1);
 }
 
 function parseNextAuthUrl() {

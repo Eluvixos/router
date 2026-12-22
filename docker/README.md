@@ -29,7 +29,7 @@ Not simulators — the exceptions to "everything here is canned":
 - **Ollama** (root `docker-compose.yml`) uses the real
   `ollama/ollama` image.
 - **SGLang** (`docker/compose/inference.yml`) uses the real
-  `lmsysorg/sglang:latest` image.
+  `lmsysorg/sglang:v1.0.0` image (pinned with digest in docker/compose/inference.yml).
 - **Graphiti / LightRAG / Sandbox** (rows above) are stateful sidecars,
   not canned-response simulators: they hold real (in-memory) state or, for
   the sandbox, execute real code.

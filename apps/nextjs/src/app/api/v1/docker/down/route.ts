@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import { exec } from 'child_process';
 import util from 'util';
 import path from 'path';
@@ -95,9 +96,11 @@ export async function POST(req: Request) {
   } catch (error) {
     const err = error as Error;
     console.error('[Docker Down Error]', err);
+    const { message, correlationId } = safeApiError(err, 'Failed to stop Docker services');
     return NextResponse.json({
       success: false,
-      error: err.message
+      error: message,
+      correlationId
     }, { status: 500 });
   }
 }

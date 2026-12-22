@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import { getConfig, saveConfig, redactConfigForApi, ConfigValidationError } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
@@ -57,8 +58,13 @@ export async function POST(req: Request) {
   if (!identity.ok) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (identity.ok && identity.role === 'readonly') {
-    return NextResponse.json({ error: 'Forbidden: read-only users cannot modify router configuration' }, { status: 403 });
+  // M-1: config writes are admin-only. Operators could previously
+  // rewrite upstreams, apiKeys (incl. file: SecretRefs — see H-1),
+  // and egressPolicy, redirecting inference traffic to an attacker
+  // endpoint and harvesting prompts. GET remains available (redacted)
+  // to non-admins; only POST is gated here.
+  if (identity.ok && identity.role !== 'admin') {
+    return NextResponse.json({ error: 'Forbidden: only administrators can modify router configuration' }, { status: 403 });
   }
 
   let body: any;
@@ -105,6 +111,10 @@ export async function POST(req: Request) {
   } catch (error) {
     const err = error as Error;
     const isValidationError = err instanceof ConfigValidationError || err.message.startsWith('Invalid');
-    return NextResponse.json({ error: err.message }, { status: isValidationError ? 400 : 500 });
+    if (isValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    const { message, correlationId } = safeApiError(err, 'Failed to save configuration');
+    return NextResponse.json({ error: message, correlationId }, { status: 500 });
   }
 }

@@ -901,6 +901,145 @@ function tokenizeCommandFallback(cmd: string): string[] {
 }
 
 /**
+ * L-16: allowlist for `vllm serve` flags a remote recipe may set.
+ *
+ * Recipe JSON comes from https://recipes.vllm.ai and its argv/command/
+ * headCommand/dockerArgv/env used to flow straight into `docker compose`
+ * command argv and shell launch scripts with only control-char stripping.
+ * Any flag not on this list is dropped (with its value). Explicitly
+ * excluded, even though they are real vLLM flags, because they hand a
+ * remote recipe filesystem / code-execution / credential control:
+ * --trust-remote-code, --api-key, --ssl-keyfile/--ssl-certfile/
+ * --ssl-ca-certs, --download-dir, --load-format, --model-loader,
+ * --kv-transfer-config (JSON connector config), --lora-modules,
+ * --compilation-config, --uds, --root-path is also excluded.
+ * --host/--port are stripped separately and set by the caller.
+ */
+export const VLLM_SERVE_BOOLEAN_FLAGS = new Set([
+  'headless',
+  'enforce-eager',
+  'enable-prefix-caching',
+  'enable-chunked-prefill',
+  'disable-log-requests',
+  'disable-log-stats',
+  'enable-reasoning',
+  'enable-lora',
+  'enable-auto-tool-choice',
+  'enable-prompt-adapter',
+  'disable-logprobs',
+]);
+
+export const VLLM_SERVE_VALUE_FLAGS = new Set([
+  'tensor-parallel-size',
+  'pipeline-parallel-size',
+  'data-parallel-size',
+  'quantization',
+  'dtype',
+  'max-model-len',
+  'max-num-seqs',
+  'max-num-batched-tokens',
+  'gpu-memory-utilization',
+  'swap-space',
+  'served-model-name',
+  'tokenizer',
+  'chat-template',
+  'reasoning-parser',
+  'nnodes',
+  'node-rank',
+  'master-addr',
+  'master-port',
+  'seed',
+  'block-size',
+  'num-gpu-blocks-override',
+  'kv-cache-dtype',
+  'cpu-offload-gb',
+  'cpu-offload-params',
+  'offload-backend',
+  'offload-group-size',
+  'offload-num-in-group',
+  'offload-prefetch-step',
+  'speculative-model',
+  'num-speculative-tokens',
+  'ngram-prompt-lookup-max',
+  'guided-decoding-backend',
+  'generation-config',
+  'tokenizer-mode',
+  'revision',
+  'code-revision',
+  'max-lora-rank',
+  'max-loras',
+  'max-cpu-lora-rank',
+  'rope-scaling',
+  'max-logprobs',
+  'tool-call-parser',
+]);
+
+function isSafeVllmFlagValue(value: string): boolean {
+  if (!value || value.startsWith('-')) return false;
+  // Whole $VAR / ${VAR} placeholders (e.g. --master-addr $HEAD_IP in
+  // multi-node recipes) are allowed: args are passed as argv, never
+  // through a shell, so they cannot expand or inject a command.
+  if (/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(value) || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(value)) return true;
+  // Reject shell metacharacters and control/quote characters.
+  if (/[;&|`$<>\n\r"'\\]/.test(value)) return false;
+  return true;
+}
+
+/**
+ * Keep only the model positional plus allowlisted flags (and their
+ * values) from recipe-supplied tokens. Unknown flags, dangerous flags,
+ * and extra positionals are dropped, not passed through.
+ */
+export function sanitizeVllmServeTokens(
+  tokens: string[],
+  options?: { allowModelPositional?: boolean }
+): string[] {
+  const allowModel = options?.allowModelPositional !== false;
+  const out: string[] = [];
+  let seenModel = !allowModel;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok) continue;
+    if (tok.startsWith('--')) {
+      const eq = tok.indexOf('=');
+      const name = eq >= 0 ? tok.slice(2, eq) : tok.slice(2);
+      const inlineValue = eq >= 0 ? tok.slice(eq + 1) : undefined;
+      if (VLLM_SERVE_BOOLEAN_FLAGS.has(name)) {
+        out.push(`--${name}`);
+        continue;
+      }
+      if (VLLM_SERVE_VALUE_FLAGS.has(name)) {
+        if (inlineValue !== undefined) {
+          if (isSafeVllmFlagValue(inlineValue)) out.push(`--${name}=${inlineValue}`);
+          continue;
+        }
+        const next = tokens[i + 1];
+        if (next !== undefined && isSafeVllmFlagValue(next)) {
+          out.push(`--${name}`, next);
+          i += 1;
+        }
+        continue;
+      }
+      // Unknown / denied flag: drop it and its separate value, if any.
+      const next = tokens[i + 1];
+      if (next !== undefined && !next.startsWith('-')) i += 1;
+      continue;
+    }
+    if (tok.startsWith('-')) continue; // single-dash flags are not allowlisted
+    if (!seenModel) {
+      // The one positional is the model id (HF id or local name).
+      if (/^[A-Za-z0-9._\-/:]+$/.test(tok) && !tok.includes('..')) {
+        out.push(tok);
+        seenModel = true;
+      }
+      continue;
+    }
+    // Extra positionals are dropped.
+  }
+  return out;
+}
+
+/**
  * Extracts sanitized `vllm serve` CLI tokens from a `VllmRecipeConfig`, setting/replacing
  * `--host` and `--port` cleanly without duplicate flags.
  */
@@ -937,7 +1076,7 @@ export function extractVllmServeArgs(
   }
 
   // Strip any existing --host / --port pairs so we don't emit duplicates
-  const filtered: string[] = [];
+  const hostPortStripped: string[] = [];
   for (let i = 0; i < body.length; i++) {
     const tok = body[i];
     if (tok === '--host' || tok === '--port') {
@@ -953,14 +1092,21 @@ export function extractVllmServeArgs(
       if (!tok.includes('=')) i += 1;
       continue;
     }
-    filtered.push(tok);
+    hostPortStripped.push(tok);
   }
 
+  // L-16: allowlist the recipe-supplied flags (model positional + known
+  // safe flags only). This runs before the trusted offload merge below,
+  // so internally generated offload args are not filtered out.
+  const filtered: string[] = sanitizeVllmServeTokens(hostPortStripped);
+
   if (Array.isArray(recipe.extraArgs)) {
-    for (const extra of recipe.extraArgs) {
-      const clean = sanitizeControlChars(extra).trim();
-      if (clean) filtered.push(clean);
-    }
+    const extraTokens = recipe.extraArgs
+      .map((extra) => sanitizeControlChars(extra).trim())
+      .filter(Boolean);
+    filtered.push(
+      ...sanitizeVllmServeTokens(extraTokens, { allowModelPositional: false })
+    );
   }
 
   const withOffload = isVllmOffloadActive(options?.offload)

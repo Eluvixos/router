@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -178,7 +179,7 @@ export async function GET(req: Request) {
   } catch (err: any) {
     console.error('Failed to generate configurator data:', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error' },
+      { success: false, error: safeApiError(err, 'Internal server error').message },
       { status: 500 }
     );
   }

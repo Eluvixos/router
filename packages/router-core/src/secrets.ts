@@ -149,6 +149,28 @@ export function resolveUpstreamSecretSync(
     ) {
       return undefined;
     }
+    // H-1: auth.json / keys.json live inside configDir, so the prefix
+    // check alone let `file:auth.json` read the plaintext admin password
+    // (now a scrypt hash, but still a credential) and exfiltrate it as
+    // an upstream apiKey. Eluvix's own credential files are never valid
+    // `file:` secret sources, whatever their location inside configDir.
+    // The deny-list is by exact basename on purpose: an operator-placed
+    // secret file such as a Paperclip HMAC key (`pc-hmac.key`) is exactly
+    // what `file:` refs are for, so `*.key`/`*.pem` are NOT denied here
+    // (blocking them broke that legitimate use).
+    // L-14: the check is also symlink-blind — path.resolve does not
+    // resolve symlinks, so a symlink inside configDir pointing outside
+    // passed the prefix check. Resolve the real path first, then
+    // re-check the prefix and the deny-list against the real path.
+    const DENIED_SECRET_BASENAMES = new Set([
+      'auth.json',
+      'keys.json',
+      'credentials.json',
+      'desktop-token',
+      'nextauth-secret',
+      '.env',
+      '.env.local',
+    ]);
     try {
       // Resolve symlinks and re-check containment on the real path, and
       // cap the read: a symlinked secret file must not escape configDir.
@@ -159,6 +181,18 @@ export function resolveUpstreamSecretSync(
       }
       const stat = fs.statSync(realPath);
       if (!stat.isFile() || stat.size > MAX_SECRET_FILE_BYTES) return undefined;
+      // H-1: Eluvix's own credential files are never valid `file:` secret
+      // sources, whatever their location inside configDir (deny-list by
+      // exact basename; `*.key`/`*.pem` are NOT denied — an operator-placed
+      // secret file such as a Paperclip HMAC key is exactly what `file:`
+      // refs are for).
+      const baseName = path.basename(realPath).toLowerCase();
+      if (
+        DENIED_SECRET_BASENAMES.has(baseName) ||
+        baseName.startsWith('.env')
+      ) {
+        return undefined;
+      }
       const val = fs.readFileSync(realPath, 'utf8').trim();
       if (val) {
         cacheSecret(cacheKey, val, nowMs + ttlMs);

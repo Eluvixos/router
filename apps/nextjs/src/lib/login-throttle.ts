@@ -62,32 +62,48 @@ export function __resetLoginThrottleForTests(): void {
 }
 
 /**
- * Best-effort client IP for throttling. NextAuth's authorize request
- * exposes the raw headers; behind server.mjs there is no proxy, so the
- * forwarded headers reflect whatever the client sent — spoofable, but
- * the fallback bucket still throttles: all header-less / unparseable
- * attempts share the 'unknown' key, so evading per-IP limits requires
- * rotating *plausible* IPs, and each new IP still gets only FREE_FAILURES
- * free attempts before lockouts engage.
+ * M-5: throttle key is the peer (socket) address, not a client-controlled
+ * header. The old code used the first X-Forwarded-For entry as the key,
+ * so an attacker could present a fresh IP per attempt and never hit a
+ * lockout. Forwarded headers are honored ONLY when the operator
+ * explicitly configures a trusted proxy (ELUVIX_TRUST_PROXY=1, for a
+ * deployment behind a reverse proxy that strips/forges them correctly);
+ * by default server.mjs sits directly behind clients and forwarded
+ * headers are ignored entirely. When no peer address is available
+ * (NextAuth's authorize request exposes headers only in some runtimes),
+ * all such attempts share the 'unknown' bucket, which still throttles.
  */
-export function getLoginThrottleKey(req: { headers?: any } | undefined | null): string {
-  const headers = req?.headers;
-  if (!headers) return 'unknown';
-  const read = (name: string): string | null => {
-    try {
-      if (typeof headers.get === 'function') return headers.get(name);
-      const value = headers[name] ?? headers[name.toLowerCase()];
-      return Array.isArray(value) ? value[0] : (value ?? null);
-    } catch {
-      return null;
+export function getLoginThrottleKey(
+  req: { headers?: any; socket?: any; ip?: string; connection?: any } | undefined | null
+): string {
+  const peer =
+    (req as any)?.socket?.remoteAddress ||
+    (req as any)?.ip ||
+    (req as any)?.connection?.remoteAddress ||
+    null;
+  if (typeof peer === 'string' && peer.trim()) return peer.trim();
+  // Trusted-proxy deployments only: the proxy is expected to set a
+  // single, verified client IP. Never trust this by default.
+  if (process.env.ELUVIX_TRUST_PROXY === '1' || process.env.TRUST_PROXY === '1') {
+    const headers = req?.headers;
+    if (headers) {
+      const read = (name: string): string | null => {
+        try {
+          if (typeof headers.get === 'function') return headers.get(name);
+          const value = headers[name] ?? headers[name.toLowerCase()];
+          return Array.isArray(value) ? value[0] : (value ?? null);
+        } catch {
+          return null;
+        }
+      };
+      const forwarded = read('x-forwarded-for');
+      if (forwarded) {
+        const first = forwarded.split(',')[0]?.trim();
+        if (first) return first;
+      }
+      const realIp = read('x-real-ip');
+      if (realIp) return realIp.trim();
     }
-  };
-  const forwarded = read('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
   }
-  const realIp = read('x-real-ip');
-  if (realIp) return realIp.trim();
   return 'unknown';
 }

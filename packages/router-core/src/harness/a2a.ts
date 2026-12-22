@@ -1,5 +1,6 @@
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
+import { inspectHarnessObservation } from './deep-guard.js';
 import { buildHarnessPrompt } from './prompt.js';
 import { fetchWithSafeRedirects, readCappedJson } from '../fetch-policy.js';
 import { resolveUpstreamSecret } from '../secrets.js';
@@ -44,7 +45,31 @@ export async function forwardA2aHarness(
     clientSignal.addEventListener('abort', () => controller.abort(clientSignal.reason), { once: true });
   }
 
-  const promptText = buildHarnessPrompt(request.messages, { includeHistory: true });
+  // Audit M-10: mid-loop guard on the outbound prompt, following the
+  // opencode/cline pattern — a blocked prompt never reaches the agent,
+  // and a stripped/sanitized prompt is what gets sent.
+  let promptText = buildHarnessPrompt(request.messages, { includeHistory: true });
+  const promptCheck = inspectHarnessObservation(promptText, 'a2a_prompt', upstream.harness?.midLoopGuard);
+  if (!promptCheck.allowed) {
+    return new Response(
+      JSON.stringify({
+        error: {
+          message: promptCheck.blockedReason || 'Blocked by Eluvix A2A mid-loop PromptGuard',
+          type: 'harness_mid_loop_guard_blocked',
+          code: 'prompt_injection_detected'
+        }
+      }),
+      {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-eluvix-harness': 'a2a',
+          'x-eluvix-guard-injections': '1'
+        }
+      }
+    );
+  }
+  promptText = promptCheck.sanitizedText;
   const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const sessionId = scope?.sessionId || `sess-${scope?.userId || 'default'}`;
 
@@ -109,7 +134,36 @@ export async function forwardA2aHarness(
       parts.push(taskResult.output);
     }
 
-    const content = parts.join('\n\n');
+    // Audit M-10: mid-loop guard on the remote agent's reply (status
+    // message parts + artifacts) before it is returned as the completion
+    // text — the reply is untrusted agent output re-ingested into the
+    // caller's context.
+    const rawContent = parts.join('\n\n');
+    const contentCheck = inspectHarnessObservation(
+      rawContent,
+      'a2a_agent_response',
+      upstream.harness?.midLoopGuard
+    );
+    if (!contentCheck.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: contentCheck.blockedReason || 'A2A response blocked by mid-loop PromptGuard',
+            type: 'prompt_guard_violation',
+            code: 'mid_loop_injection_blocked'
+          }
+        }),
+        {
+          status: 403,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-eluvix-harness': 'a2a',
+            'x-eluvix-guard-injections': '1'
+          }
+        }
+      );
+    }
+    const content = contentCheck.sanitizedText;
     const modelId = request.model && request.model !== 'auto' ? request.model : `a2a/${agentId}`;
     const completionId = `chatcmpl-a2a-${Date.now()}`;
 

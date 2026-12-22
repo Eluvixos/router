@@ -109,6 +109,7 @@ export function modelfileProblem(configPayload: unknown): string | null {
   if (fromCount !== 1) return 'Modelfile must contain exactly one FROM';
   return null;
 }
+import { validateUpstreamHttpEndpointLexical } from './ssrf-guard.js';
 
 export interface GpuInfo {
   vendor: 'NVIDIA' | 'AMD' | 'APPLE' | 'INTEL' | 'CPU';
@@ -671,6 +672,27 @@ export async function probeLocalEngineModels(
   engineUrl: string = 'http://localhost:11434',
   engineType: string = 'ollama'
 ): Promise<LocalEngineModelInfo[] | null> {
+  // M-9: SSRF-guard the probe. The engine URL is operator-configured, but
+  // a compromised / redirected local engine could otherwise bounce the
+  // probe to a cloud metadata host. Use the LEXICAL validator (not the
+  // DNS-aware one): the DNS-aware check fails closed on unresolvable
+  // hostnames, which would break legitimate local engines reached via
+  // names that only resolve in the operator's network / test doubles,
+  // and the probe's fetch itself fails closed on an unresolvable host
+  // anyway. The lexical check still blocks metadata hosts, 0.0.0.0,
+  // link-local / multicast, and embedded credentials by spelling, and
+  // the probe uses fetchWithSafeRedirects (same-origin redirects only)
+  // instead of a raw fetch with default cross-origin redirect following.
+  // Residual: a hostname that resolves to a blocked address at connect
+  // time is not caught here — the same documented TOCTOU as the other
+  // lexical-only call sites; IP-literal engines are fully decided.
+  const endpointCheck = validateUpstreamHttpEndpointLexical(engineUrl, {
+    allowLoopbackAndLan: true,
+  });
+  if (!endpointCheck.ok) {
+    console.warn(`[Eluvix Provider] Refusing to probe blocked engine URL: ${endpointCheck.reason}`);
+    return null;
+  }
   const trimmed = engineUrl.trim().replace(/\/+$/, '');
   const candidateUrls: string[] = [];
 
@@ -684,7 +706,7 @@ export async function probeLocalEngineModels(
 
   for (const url of candidateUrls) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+      const res = await fetchWithSafeRedirects(url, { signal: AbortSignal.timeout(2500) });
       if (!res.ok) continue;
       const data = await res.json();
       engineResponded = true;
@@ -1213,6 +1235,19 @@ export class EluvixProviderAgent extends EventEmitter {
         const problem = modelfileProblem(configPayload);
         if (problem) {
           console.warn(`[Eluvix Provider] Rejected CONFIG_APPLY Modelfile: ${problem}`);
+          return;
+        }
+        // L-15 (41-findings follow-up): modelfileProblem's FROM regex
+        // allows dots, so a bare relative filename (e.g. FROM model.gguf)
+        // would pass it — yet Ollama resolves that as a local file
+        // against the daemon's working directory. Registry names never
+        // end in a model-file extension, so reject those outright.
+        // (Path traversal and ADAPTER are already refused by
+        // modelfileProblem above; this closes only the extension gap.)
+        const fromValues = [...configPayload.matchAll(/^\s*FROM\s+(\S+)/gim)]
+          .map((mm) => mm[1].replace(/^["']|["']$/g, ''));
+        if (fromValues.some((v) => /\.(gguf|ggml|safetensors|bin|pt|onnx)$/i.test(v))) {
+          console.warn('[Eluvix Provider] Rejected CONFIG_APPLY Modelfile: FROM must not be a model file');
           return;
         }
         try {

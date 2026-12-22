@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import { getProviderAgent } from '@/lib/router';
 import { getRedactedProviderSettings, getProviderJobLogs } from '@eluvix/router-core';
 
@@ -25,6 +26,7 @@ export async function GET() {
       recentJobs
     });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Failed to load provider status');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }
