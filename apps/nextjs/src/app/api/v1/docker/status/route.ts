@@ -7,6 +7,8 @@ import {
   getRequiredServicesForConfig
 } from '@/lib/docker-catalog';
 import { getConfig } from '@/lib/router';
+import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { safeApiError } from '@/lib/api-error';
 
 const execAsync = util.promisify(exec);
 
@@ -25,8 +27,21 @@ export interface ServiceStatus {
   url: string;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    // L-4: Docker/host state is admin/operator-only. Read-only sessions
+    // get 403; unauthenticated callers get 401.
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (caller.role === 'readonly') {
+      return NextResponse.json(
+        { error: 'Forbidden: read-only users cannot view Docker status' },
+        { status: 403 }
+      );
+    }
+
     // 1. Check if docker binary exists
     let version = '';
     try {
@@ -122,10 +137,12 @@ export async function GET() {
     });
   } catch (error) {
     const err = error as Error;
+    const { message, correlationId } = safeApiError(err, 'Failed to query Docker status');
     return NextResponse.json({
       installed: false,
       running: false,
-      error: err.message
+      error: message,
+      correlationId
     }, { status: 500 });
   }
 }

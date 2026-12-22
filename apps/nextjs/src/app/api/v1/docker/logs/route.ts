@@ -55,10 +55,10 @@ export async function GET(req: NextRequest) {
         safeClose();
       });
       
-      docker.on("error", (err) => {
+      docker.on("error", () => {
         if (!closed) {
           try {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify("Error: " + err.message)}\n\n`));
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify("Error: failed to stream Docker logs")}\n\n`));
           } catch { /* ignore */ }
           safeClose();
         }

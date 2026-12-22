@@ -41,6 +41,13 @@
       if (status.status === 'running') {
         serverEndpoint = status.endpoint;
         statusText.textContent = `● Active: ${status.endpoint}`;
+        // L-10: TLS silently degrading to plain HTTP used to be only a
+        // console line in the main process. Surface it in the UI: the
+        // local server is loopback-only, but the operator should know
+        // traffic is unencrypted (mkcert not installed / cert failed).
+        if (status.tls === false) {
+          statusText.textContent += ' — TLS disabled (plain HTTP; install mkcert for local HTTPS)';
+        }
         const safeTokenFile = status.tokenFile ? status.tokenFile.replace(/(["\\$`])/g, '\\$1') : '';
         const keyLine = status.tokenFile
           ? `export OPENAI_API_KEY="$(cat "${safeTokenFile}")"`
@@ -137,7 +144,7 @@ ${keyLine}`;
               <button class="btn-detect" data-index="${index}" title="Detect models from endpoint">🔍 Detect Models</button>
             </div>
             <input type="text" class="edit-models" data-index="${index}" value="${escapeHtml(upstream.models.join(', '))}" placeholder="meta-llama/Llama-3-8b, *" />
-            <div class="detect-badge" id="detect-badge-${index}" style="display: none;"></div>
+            <div class="detect-badge hidden" id="detect-badge-${index}"></div>
           </div>
         </div>
       `;
@@ -650,7 +657,7 @@ ${keyLine}`;
   function renderProviderJobs(jobs) {
     if (!providerJobsFeed) return;
     if (!jobs || jobs.length === 0) {
-      providerJobsFeed.innerHTML = '<div style="color: #64748b; font-size: 10px; font-style: italic;">No provider jobs executed yet.</div>';
+      providerJobsFeed.innerHTML = '<div class="muted-note">No provider jobs executed yet.</div>';
       return;
     }
 
@@ -659,7 +666,7 @@ ${keyLine}`;
       const tokens = (j.prompt_tokens || 0) + (j.completion_tokens || 0);
       const earned = (j.earned_usd || 0).toFixed(5);
       const time = j.timestamp ? new Date(j.timestamp).toLocaleTimeString() : 'now';
-      html += `<tr><td>${time}</td><td>${escapeHtml(j.model)}</td><td>${escapeHtml(String(tokens))}</td><td>${escapeHtml(String(j.duration_ms))}ms</td><td style="color: #34d399;">+$${escapeHtml(earned)}</td></tr>`;
+      html += `<tr><td>${time}</td><td>${escapeHtml(j.model)}</td><td>${escapeHtml(String(tokens))}</td><td>${escapeHtml(String(j.duration_ms))}ms</td><td class="earned-positive">+$${escapeHtml(earned)}</td></tr>`;
     });
     html += '</tbody></table>';
     providerJobsFeed.innerHTML = html;

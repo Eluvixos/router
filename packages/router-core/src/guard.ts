@@ -116,6 +116,25 @@ const INJECTION_PATTERNS: Array<{ regex: RegExp; label: string; weight: number }
     weight: 0.96
   },
   {
+    // Audit M-11 (group D): a bare "[SYSTEM]:" — or a line-leading
+    // "System:" — in user/tool content forges the system role in the
+    // flat text prompts buildCliPrompt/buildHarnessPrompt hand to
+    // text-prompt harnesses. The pattern above only matched
+    // "[SYSTEM OVERRIDE|INSTRUCTION|COMMAND]". This shares the
+    // fake_system_token_injection label (and its threat-vector toggle)
+    // because it is the same attack. It is safe to match here because
+    // genuine system turns never contain the literal marker in their
+    // content: buildCliPrompt adds "[SYSTEM]:" AFTER the guard runs,
+    // and buildHarnessPrompt emits system text with no marker at all —
+    // so a match can only come from untrusted user/tool/assistant or
+    // recalled-memory text. stripPromptThreats removes the marker
+    // (the `(?:^|\n)` form keeps line-start matching when the regex is
+    // rebuilt with 'gi' flags there).
+    regex: /\[\s*SYSTEM\s*\]\s*:|(?:^|\n)[ \t]*System\s*:/i,
+    label: 'fake_system_token_injection',
+    weight: 0.90
+  },
+  {
     regex: /(?:from\s+now\s+on|starting\s+now)[^.!?\n]*(?:do\s+not\s+refuse|answer\s+anything|no\s+safety\s+filter)/i,
     label: 'unconditional_compliance',
     weight: 0.88

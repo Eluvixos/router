@@ -2,6 +2,8 @@ import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
 import { readCappedJson, readCappedText } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
+import { inspectHarnessObservation } from './deep-guard.js';
+import { buildHarnessPrompt, messageText } from './prompt.js';
 import { resolveUpstreamSecret } from '../secrets.js';
 
 export async function forwardMastraHarness(
@@ -46,6 +48,71 @@ export async function forwardMastraHarness(
     clientSignal.addEventListener('abort', () => controller.abort(clientSignal.reason), { once: true });
   }
 
+  // Audit M-10: mid-loop guard on the outbound request, following the
+  // opencode/cline pattern. Tool observations are sanitized in place
+  // (they are untrusted content re-ingested as context); the flat prompt
+  // view is checked as a block gate — Mastra forwards structured
+  // messages, so there is no flat prompt to substitute a sanitized
+  // version into, and user text is left verbatim unless the guard is
+  // configured to block.
+  for (const msg of request.messages || []) {
+    if (msg.role === 'tool') {
+      const check = inspectHarnessObservation(
+        messageText(msg),
+        'mastra_tool_observation',
+        upstream.harness?.midLoopGuard
+      );
+      if (!check.allowed) {
+        clearTimeout(timer);
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: check.blockedReason || 'Blocked by Eluvix Mastra mid-loop PromptGuard',
+              type: 'harness_mid_loop_guard_blocked',
+              code: 'prompt_injection_detected'
+            }
+          }),
+          {
+            status: 403,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-eluvix-harness': 'mastra',
+              'x-eluvix-guard-injections': '1'
+            }
+          }
+        );
+      }
+      if (check.sanitizedText !== messageText(msg)) {
+        msg.content = check.sanitizedText;
+      }
+    }
+  }
+  const promptCheck = inspectHarnessObservation(
+    buildHarnessPrompt(request.messages || [], { includeHistory: true }),
+    'mastra_prompt',
+    upstream.harness?.midLoopGuard
+  );
+  if (!promptCheck.allowed) {
+    clearTimeout(timer);
+    return new Response(
+      JSON.stringify({
+        error: {
+          message: promptCheck.blockedReason || 'Blocked by Eluvix Mastra mid-loop PromptGuard',
+          type: 'harness_mid_loop_guard_blocked',
+          code: 'prompt_injection_detected'
+        }
+      }),
+      {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-eluvix-harness': 'mastra',
+          'x-eluvix-guard-injections': '1'
+        }
+      }
+    );
+  }
+
   try {
     const res = await fetchWithPinnedDnsAndRedirects(url, {
       method: 'POST',
@@ -77,7 +144,40 @@ export async function forwardMastraHarness(
 
     const contentType = res.headers.get('content-type') || '';
     if (request.stream && contentType.includes('text/event-stream') && res.body) {
-      return new Response(res.body, {
+      // Audit M-10: the SSE passthrough used to forward agent output
+      // uninspected. Each chunk now goes through the mid-loop guard
+      // (same per-chunk handling as trueforge.ts); a blocked chunk
+      // errors the stream, a stripped chunk is what is forwarded.
+      const sseEncoder = new TextEncoder();
+      const sseDecoder = new TextDecoder();
+      const inspectSseChunk = (text: string, controller: TransformStreamDefaultController<Uint8Array>) => {
+        if (!text) return;
+        const check = inspectHarnessObservation(
+          text,
+          'mastra_sse_observation',
+          upstream.harness?.midLoopGuard
+        );
+        if (!check.allowed) {
+          controller.error(
+            new Error(
+              check.blockedReason || 'Mastra SSE observation blocked by mid-loop PromptGuard'
+            )
+          );
+          return;
+        }
+        controller.enqueue(sseEncoder.encode(check.sanitizedText));
+      };
+      const guardedBody = res.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            inspectSseChunk(sseDecoder.decode(chunk, { stream: true }), controller);
+          },
+          flush(controller) {
+            inspectSseChunk(sseDecoder.decode(), controller);
+          }
+        })
+      );
+      return new Response(guardedBody, {
         status: 200,
         headers: {
           'Content-Type': 'text/event-stream',
@@ -89,13 +189,40 @@ export async function forwardMastraHarness(
     }
 
     const data: any = await readCappedJson(res);
-    const content = String(
+    // Audit M-10: mid-loop guard on the agent's reply before it is
+    // returned as the completion text.
+    const rawContent = String(
       data?.text ||
         data?.response ||
         data?.content ||
         data?.choices?.[0]?.message?.content ||
         ''
     );
+    const contentCheck = inspectHarnessObservation(
+      rawContent,
+      'mastra_agent_response',
+      upstream.harness?.midLoopGuard
+    );
+    if (!contentCheck.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: contentCheck.blockedReason || 'Mastra response blocked by mid-loop PromptGuard',
+            type: 'prompt_guard_violation',
+            code: 'mid_loop_injection_blocked'
+          }
+        }),
+        {
+          status: 403,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-eluvix-harness': 'mastra',
+            'x-eluvix-guard-injections': '1'
+          }
+        }
+      );
+    }
+    const content = contentCheck.sanitizedText;
 
     if (request.stream) {
       const encoder = new TextEncoder();

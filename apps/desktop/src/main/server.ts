@@ -1,5 +1,6 @@
 import http, { IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
+import crypto from 'node:crypto';
 import net from 'node:net';
 import dns from 'node:dns/promises';
 import {
@@ -309,6 +310,53 @@ export class DesktopRouterServer extends EventEmitter {
   private desktopTokenFile: string;
   private desktopAdminToken: string;
   private desktopAdminTokenFile: string;
+  // L-8: per-IP rate limiting (loopback-only server, so in practice one
+  // peer, but a local process must not be able to hammer the server or
+  // brute-force tokens at full speed). Two buckets: all requests
+  // (600/min) and failed-auth attempts (60/min, stricter).
+  private rateLimitWindows = new Map<string, { count: number; resetAt: number }>();
+  private failedAuthWindows = new Map<string, { count: number; resetAt: number }>();
+
+  private checkRateLimit(
+    windows: Map<string, { count: number; resetAt: number }>,
+    key: string,
+    limit: number,
+    windowMs: number
+  ): boolean {
+    const now = Date.now();
+    const entry = windows.get(key);
+    if (!entry || entry.resetAt <= now) {
+      windows.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (entry.count >= limit) return false;
+    entry.count += 1;
+    return true;
+  }
+
+  private setSecurityHeaders(res: ServerResponse): void {
+    // L-8: security headers on every response. The renderer is a local
+    // file:// page with its own CSP meta tag; these headers cover API
+    // responses consumed by other local clients.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    // HSTS is meaningful only over HTTPS, but sending it on the HTTP
+    // loopback server is harmless and covers the mkcert-HTTPS case.
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  }
+
+  /** L-9: map an internal error to a safe client-facing message. */
+  private safeErrorMessage(err: any, fallback: string): string {
+    // Allowlist: only errors that are already user-facing validation
+    // messages (statusCode-bearing, or our own explicit messages) pass
+    // through. Anything else — fs errors with absolute paths, upstream
+    // text, Node internals — becomes a generic message with a
+    // server-side correlation id logged by the caller.
+    if (err && typeof err.statusCode === 'number') return err.message || fallback;
+    if (err && typeof err.code === 'string' && err.code === 'invalid_json') return err.message || fallback;
+    return fallback;
+  }
 
   constructor(port = 3001) {
     super();
@@ -545,7 +593,15 @@ export class DesktopRouterServer extends EventEmitter {
           (req, res) => this.handleRequest(req, res)
         );
       } else {
+        // L-10: TLS silently degrading to plain HTTP used to be only a
+        // console line. Log loudly, and surface it in the renderer via
+        // get-server-status (see renderer/app.js): the server is
+        // loopback-only, but the operator should know traffic is
+        // unencrypted. mkcert -install also mutates the system trust
+        // store as a side effect of starting the app (see
+        // router-core tls.ts); that is documented there.
         this.isHttps = false;
+        console.warn('[Eluvix Desktop] WARNING: TLS DISABLED — mkcert is not installed or cert generation failed, so the local server is plain HTTP on loopback. Install mkcert (https://github.com/FiloSottile/mkcert) for local HTTPS.');
         this.server = http.createServer((req, res) => this.handleRequest(req, res));
       }
 
@@ -627,6 +683,15 @@ export class DesktopRouterServer extends EventEmitter {
   }
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse) {
+    // L-8: security headers on every response, set before any handler
+    // writes (writeHead merges with headers set via setHeader).
+    this.setSecurityHeaders(res);
+    const peerIp = req.socket?.remoteAddress || 'unknown';
+    // L-8: rate-limit all requests per peer IP before any auth work.
+    if (!this.checkRateLimit(this.rateLimitWindows, peerIp, 600, 60_000)) {
+      this.rejectJson(res, 429, 'Too many requests. Slow down and retry.', 'rate_limited');
+      return;
+    }
     // 1. Host allowlist — defeats DNS rebinding regardless of any other
     //    header: a rebound attacker hostname is not a local host (audit
     //    C-1/H-12).
@@ -671,6 +736,13 @@ export class DesktopRouterServer extends EventEmitter {
     const isAdminToken = !!providedToken && desktopTokenEquals(providedToken, this.desktopAdminToken);
     const isChatToken = !!providedToken && desktopTokenEquals(providedToken, this.desktopToken);
     if (!isAdminToken && !isChatToken) {
+      // L-8: failed-auth attempts are rate-limited separately and
+      // logged (previously there was no failed-auth logging at all).
+      if (!this.checkRateLimit(this.failedAuthWindows, peerIp, 60, 60_000)) {
+        this.rejectJson(res, 429, 'Too many failed authentication attempts. Slow down and retry.', 'rate_limited');
+        return;
+      }
+      console.warn(`[Eluvix Desktop] Failed desktop token auth from ${peerIp} for ${req.method} ${req.url || '/'}`);
       this.rejectJson(res, 401, 'Missing or invalid desktop API token.', 'invalid_api_key');
       return;
     }
@@ -1968,7 +2040,12 @@ export class DesktopRouterServer extends EventEmitter {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(report));
         } catch (err: any) {
-          this.rejectJson(res, 400, err?.message || 'Checkpoint inspection failed', 'invalid_request_error');
+          // L-9: err.message here embeds the caller-supplied checkpointDir
+          // (an absolute host path). Return a generic message; the
+          // detail is logged server-side with a correlation id.
+          const correlationId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+          console.error(`[Eluvix Desktop] Checkpoint inspection failed [${correlationId}]:`, err?.message);
+          this.rejectJson(res, 400, `Checkpoint inspection failed (ref ${correlationId})`, 'invalid_request_error');
         }
         return;
       }
@@ -2691,7 +2768,7 @@ export class DesktopRouterServer extends EventEmitter {
               ok: false,
               latencyMs: Date.now() - startedAt,
               baseUrl: normalizedBaseUrl,
-              error: err?.message || 'Paperclip health check failed',
+              error: 'Paperclip health check failed',
             })
           );
         }
@@ -2853,7 +2930,12 @@ export class DesktopRouterServer extends EventEmitter {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: `Route ${pathname} not found on Eluvix Desktop`, type: 'invalid_request_error' } }));
     } catch (err: any) {
-      console.error('[Eluvix Server Error]', err);
+      // L-9: never return err.message verbatim — it can embed absolute
+      // host paths and upstream text. Log the detail server-side with a
+      // correlation id and return a generic message (validation errors
+      // with a statusCode keep their safe message via safeErrorMessage).
+      const correlationId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+      console.error(`[Eluvix Server Error] [${correlationId}]`, err);
       if (res.destroyed || res.writableEnded) return;
       const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
       const errType = status === 429 ? 'rate_limit_error' : 'api_error';
@@ -2861,9 +2943,9 @@ export class DesktopRouterServer extends EventEmitter {
       res.end(
         JSON.stringify({
           error: {
-            message: err.message || 'Internal Eluvix Error',
+            message: this.safeErrorMessage(err, `Internal Eluvix Error (ref ${correlationId})`),
             type: errType,
-            ...(typeof err?.code === 'string' ? { code: err.code } : {}),
+            ...(typeof err?.code === 'string' && typeof err?.statusCode === 'number' ? { code: err.code } : {}),
           },
         })
       );

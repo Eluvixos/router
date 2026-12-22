@@ -12,6 +12,7 @@ import {
   isLocalComposeEndpoint
 } from '@/lib/docker-catalog';
 import { getConfig } from '@/lib/router';
+import { safeApiError } from '@/lib/api-error';
 import {
   generateLmCacheConfigYaml,
   generateVllmOffloadComposeOverrideYaml,
@@ -253,10 +254,11 @@ export async function POST(req: Request) {
     });
   } catch (error) {
     const err = error as Error;
-    console.error('[Docker Up Error]', err);
+    const { message, correlationId } = safeApiError(err, 'Failed to start Docker services');
     return NextResponse.json({
       success: false,
-      error: err.message
+      error: message,
+      correlationId
     }, { status: 500 });
   }
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { discoverAntigravityModels } from '@eluvix/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { safeApiError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,8 +29,9 @@ export async function GET(req: Request) {
 
     return NextResponse.json(result);
   } catch (err: any) {
+    const { message, correlationId } = safeApiError(err, 'Failed to discover Antigravity models');
     return NextResponse.json(
-      { error: { message: err?.message || 'Failed to discover Antigravity models' } },
+      { error: { message }, correlationId },
       { status: 500 }
     );
   }

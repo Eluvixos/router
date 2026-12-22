@@ -2,11 +2,26 @@ import { NextResponse } from 'next/server';
 import { getProviderAgent } from '@/lib/router';
 import { getProviderSettings } from '@eluvix/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { safeApiError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
+    // M-3: provider config holds the node token and pricing — admin-only.
+    // Resolve the caller BEFORE updateConfig; the previous code mutated
+    // first and only resolved the identity afterwards for redaction.
+    const caller = await resolveCallerIdentity(req);
+    if (!caller.ok) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+    if (caller.role !== 'admin') {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: admin role required to update provider config' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const agent = getProviderAgent();
 
@@ -35,8 +50,8 @@ export async function POST(req: Request) {
 
     // Same redaction as the status GET: the node_token authenticates this
     // node to the external provider network and must not leak to operators
-    // through the config POST's read-back.
-    const caller = await resolveCallerIdentity(req);
+    // through the config POST's read-back. `caller` was resolved (and
+    // admin-checked) before the mutation above.
     const isAdmin = caller.ok && caller.role === 'admin';
     const settings = rawSettings
       ? {
@@ -51,6 +66,7 @@ export async function POST(req: Request) {
       status
     });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Failed to update provider config');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }

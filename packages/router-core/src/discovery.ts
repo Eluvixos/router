@@ -11,6 +11,7 @@ import { parseComfyModelsResponse } from './comfyui.js';
 import { assertEndpointNotMetadata, readCappedJson } from './fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 import { resolveUpstreamSecret } from './secrets.js';
+import { stripFakeSystemRoleMarkers } from './harness/prompt.js';
 import {
   buildEluvixPeerAuthHeaders,
   eluvixPeerEndpointProblem,
@@ -442,7 +443,13 @@ export function buildCliPrompt(messages: ChatMessage[], maxBytes = 100000): stri
     if (m.role && m.role.toLowerCase() === 'system') {
       systemParts.push(`[SYSTEM]: ${text}`);
     } else {
-      conversationTurns.push({ role: (m.role || 'user').toUpperCase(), text });
+      // Audit M-11: a non-system turn must not be able to forge the
+      // `[SYSTEM]:` marker this function itself emits for genuine system
+      // turns (see stripFakeSystemRoleMarkers in harness/prompt.ts).
+      conversationTurns.push({
+        role: (m.role || 'user').toUpperCase(),
+        text: stripFakeSystemRoleMarkers(text)
+      });
     }
   }
 

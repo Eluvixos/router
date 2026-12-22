@@ -3,6 +3,20 @@ import type * as dbModule from '../db.js';
 
 export interface RouterDeps {
   db?: Partial<typeof dbModule>;
+  /**
+   * L-18: injected fetch is a test / trusted-embedding hook only.
+   *
+   * Call sites validate the target with validateUpstreamHttpEndpoint
+   * BEFORE calling an injected fetch, but validation is check-then-fetch:
+   * an injected fetch re-resolves DNS at connect time, so a hostile
+   * resolver could answer the check benignly and the connection with a
+   * metadata address. An injected fetch MUST therefore be pinning-aware
+   * itself (validate + pin the resolved address at connect time, as
+   * fetchWithPinnedDnsAndRedirects does) or must only be used against
+   * trusted test doubles. Production deployments must NOT supply a
+   * custom fetch for untrusted upstreams; when no fetch is injected the
+   * router uses the socket-pinned fetch, which closes the TOCTOU.
+   */
   fetch?: typeof globalThis.fetch;
   now?: () => number;
 }

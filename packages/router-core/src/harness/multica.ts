@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
 import { resolveCliExecutable, MULTICA_CLI_BINARIES } from '../cli-exec.js';
+import { inspectHarnessObservation } from './deep-guard.js';
 import { buildHarnessPrompt, messageText } from './prompt.js';
 import { buildChildEnv } from './env.js';
 import { resolveUpstreamSecret } from '../secrets.js';
@@ -802,7 +803,17 @@ export async function forwardMulticaHarness(
   const pat = await resolveMulticaPat(upstream);
   const runner = await createMulticaRunner(upstream, cfg, pat, hops);
 
-  const promptText = buildHarnessPrompt(request.messages || [], { includeHistory: true });
+  // Audit M-10: mid-loop guard on the outbound prompt, following the
+  // opencode/cline pattern — a blocked prompt is refused before any
+  // issue is created or steered, and a stripped prompt is dispatched.
+  let promptText = buildHarnessPrompt(request.messages || [], { includeHistory: true });
+  const promptCheck = inspectHarnessObservation(promptText, 'multica_prompt', upstream.harness?.midLoopGuard);
+  if (!promptCheck.allowed) {
+    throw new Error(
+      promptCheck.blockedReason || 'Blocked by Eluvix Multica mid-loop PromptGuard'
+    );
+  }
+  promptText = promptCheck.sanitizedText;
   const lastUser = [...(request.messages || [])].reverse().find(m => m.role === 'user');
   const title = sanitizeTitle(messageText(lastUser));
   const deadline = Date.now() + timeoutMs;
@@ -932,7 +943,22 @@ export async function forwardMulticaHarness(
         remaining(),
         clientSignal
       );
-      const transcript = multicaTranscriptText(messages);
+      // Audit M-10: mid-loop guard on the run transcript before it is
+      // returned as the completion text — the transcript is untrusted
+      // agent output re-ingested into the caller's context.
+      const rawTranscript = multicaTranscriptText(messages);
+      const transcriptCheck = inspectHarnessObservation(
+        rawTranscript,
+        'multica_run_transcript',
+        upstream.harness?.midLoopGuard
+      );
+      if (!transcriptCheck.allowed) {
+        throw new Error(
+          transcriptCheck.blockedReason ||
+            'Multica run transcript blocked by mid-loop PromptGuard'
+        );
+      }
+      const transcript = transcriptCheck.sanitizedText;
       if (terminal.status === 'completed') {
         text =
           (transcript || '(run completed with no transcript messages)') +

@@ -146,18 +146,21 @@ describe('hunt2 slice C regressions', () => {
     }
   });
 
-  it('M-C2: provider config POST redacts node_token for operators, shows it to admins', async () => {
+  it('M-C2: provider config POST is admin-only (audit M-3); admins still see the real token', async () => {
+    // Audit M-3 supersedes the old operator-allowed behavior this test
+    // used to pin (operator POST with a redacted read-back): provider
+    // config holds the node token and pricing, so only admins may mutate
+    // it. The redaction in the handler is retained as defense in depth.
     const asOperator = await providerConfigRoute.POST(
       req('/api/v1/provider/config', {
         key: operatorKey,
         body: { nodeToken: 'hunt2-probe-node-token', nodeName: 'hunt2-node' }
       })
     );
-    const operatorBody = await asOperator.json();
-    expect(asOperator.status).toBe(200);
-    expect(operatorBody.settings.node_token).toBe('[REDACTED]');
+    expect(asOperator.status).toBe(403);
 
-    // Negative control: the admin read-back still carries the real token.
+    // Negative control: the admin POST still works and the read-back
+    // still carries the real token.
     // (The admin POST re-sends the token because updateConfig overwrites
     // nodeToken even when the field is absent — pre-existing agent
     // behavior, not something this fix changes.)

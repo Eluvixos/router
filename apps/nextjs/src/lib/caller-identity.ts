@@ -174,7 +174,8 @@ export async function resolveCallerIdentity(
           scopes: ['*'],
         };
       }
-      for (const expected of [process.env.ADMIN_PASSWORD, process.env.LEGACY_ADMIN_PASSWORD]) {
+      // L-1: LEGACY_ADMIN_PASSWORD is no longer honored.
+      for (const expected of [process.env.ADMIN_PASSWORD]) {
         if (expected && (await secureCompare(token, expected))) {
           return {
             ok: true,

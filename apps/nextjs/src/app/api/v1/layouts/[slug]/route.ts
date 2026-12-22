@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   readLayout,
   writeLayout,
@@ -35,7 +36,8 @@ function errorResponse(err: any, fallback: string) {
   if (err instanceof LayoutError) {
     return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
   }
-  return NextResponse.json({ error: err?.message || fallback }, { status: 500 });
+  const { message, correlationId } = safeApiError(err, fallback);
+  return NextResponse.json({ error: message, correlationId }, { status: 500 });
 }
 
 export async function GET(req: Request, { params }: { params: Promise<{ slug: string }> }) {

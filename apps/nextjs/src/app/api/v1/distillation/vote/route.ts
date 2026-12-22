@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   captureDistillationPair,
   recordBanditArmOutcome,
@@ -122,7 +123,7 @@ export async function POST(req: Request) {
     });
   } catch (err: any) {
     return NextResponse.json(
-      { error: { message: err.message || 'Failed to record preference vote', type: 'api_error' } },
+      { error: { message: safeApiError(err, 'Failed to record preference vote').message, type: 'api_error' } },
       { status: 500 }
     );
   }

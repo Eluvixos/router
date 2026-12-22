@@ -212,6 +212,13 @@ export function getOrCreateLocalCert(
     // Ensure local CA is installed (safe to call multiple times). All
     // invocations are argv spawnSync calls with no shell, so paths and
     // domain names can never be reinterpreted as shell syntax (M-16).
+    // L-10: `mkcert -install` MUTATES the system trust store — it
+    // installs a local root CA the user must trust. That is a side
+    // effect of starting Eluvix when no cert exists yet, not just a
+    // build step; operators who do not want their trust store touched
+    // should pre-provision certs in the config/tls directory instead.
+    // If mkcert is absent, getOrCreateLocalCert returns null and the
+    // caller falls back to plain HTTP on loopback (loudly warned there).
     const install = spawnSync('mkcert', ['-install'], { stdio: 'ignore' });
     if (install.status !== 0) {
       console.warn('[TLS] mkcert -install did not complete cleanly; continuing with generation.');

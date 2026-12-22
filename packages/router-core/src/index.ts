@@ -4505,7 +4505,15 @@ export class Eluvix {
     }
 
     if (matchingUpstreams.length === 0) {
-      fail(`No upstream available for model: ${vendorAlias?.originalModel || effectiveRequest.model}`);
+      // L-9 companion (41-findings follow-up): an unknown model id is
+      // caller-supplied input, so the message is safe to surface. Mark
+      // it 404 so API surfaces (desktop safeErrorMessage) keep the
+      // message instead of a generic "Internal Eluvix Error", and
+      // clients get a 404, not a 500.
+      const noUpstreamErr: any = new Error(`No upstream available for model: ${vendorAlias?.originalModel || effectiveRequest.model}`);
+      noUpstreamErr.routeSteps = steps;
+      noUpstreamErr.statusCode = 404;
+      throw noUpstreamErr;
     }
 
     // Loop Guard: requests originating from an agent harness (or with hops > 0)
@@ -7107,6 +7115,20 @@ export class Eluvix {
         signal: options?.signal || AbortSignal.timeout(options?.timeoutMs ?? 120000),
       };
       try {
+        // L-18: validate before an injected fetch too. The neural-guard
+        // and chat-forward paths already do this; the peer-images path
+        // did not, so an injected (non-pinning) fetch could be pointed
+        // at a metadata/internal host with no check at all. This is
+        // still check-then-fetch for injected fetches (see RouterDeps):
+        // only the pinned path closes the DNS-rebinding TOCTOU.
+        const peerCheck = await validateUpstreamHttpEndpoint(peerUrl, {
+          allowLoopbackAndLan: true,
+        });
+        if (!peerCheck.ok) {
+          throw new Error(
+            `Refusing to forward images to peer "${chosen.name}": ${peerCheck.reason || 'blocked SSRF or cloud metadata target'}`
+          );
+        }
         const res = this.deps?.fetch
           ? await this.deps.fetch(peerUrl, reqInit)
           : await fetchWithPinnedDnsAndRedirects(peerUrl, {

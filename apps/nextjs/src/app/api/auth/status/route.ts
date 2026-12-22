@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getLdapStatus } from '@eluvix/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { safeApiError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,7 @@ export async function GET(req: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: err.message || 'Failed to query auth status',
+        error: safeApiError(err, 'Failed to query auth status').message,
         data: {
           ldapEnabled: false,
         },

@@ -1271,7 +1271,11 @@ export function logProviderJob(log: {
 export function getProviderJobLogs(limit = 50): any[] {
   try {
     const db = getDb();
-    return db.prepare('SELECT * FROM provider_job_logs ORDER BY id DESC LIMIT ?').all(limit);
+    // L-17: clamp like getRequestLogs (1-200). SQLite LIMIT -1 means
+    // "unlimited" and the desktop IPC caller passes a caller-controlled
+    // limit straight through, so an unbounded row dump was possible.
+    const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.floor(limit))) : 50;
+    return db.prepare('SELECT * FROM provider_job_logs ORDER BY id DESC LIMIT ?').all(safeLimit);
   } catch (err) {
     console.error('Failed to get provider job logs:', err);
     return [];

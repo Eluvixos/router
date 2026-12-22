@@ -10,6 +10,7 @@ import {
   validateVllmRecipeHfId,
 } from '@eluvix/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { safeApiError } from '@/lib/api-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,6 +55,8 @@ export async function GET(req: Request) {
       try {
         validHfId = validateVllmRecipeHfId(hfIdParam);
       } catch (err) {
+        // L-9 allowlist: this is a safe validation message (static text
+        // plus the caller-supplied hfId), not an internal error.
         return NextResponse.json(
           { success: false, error: (err as Error).message },
           { status: 400 }
@@ -128,10 +131,12 @@ export async function GET(req: Request) {
       ...(detectedGpu ? { detectedGpu, recommendedHardware } : {}),
     });
   } catch (error) {
+    const { message, correlationId } = safeApiError(error, 'Failed to fetch vLLM recipes catalog.');
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to fetch vLLM recipes catalog.',
+        error: message,
+        correlationId,
       },
       { status: 502 }
     );

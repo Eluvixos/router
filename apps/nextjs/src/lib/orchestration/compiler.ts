@@ -1874,6 +1874,42 @@ function bifrostApiKeyReference(nodeId: string, apiKey: string): string {
   return `\${ELUVIX_UPSTREAM_API_KEY_${safeId}}`;
 }
 
+/**
+ * Audit M-8: YAML scalar emission for generateBifrostYaml. Node `data`
+ * is operator/imported-layout controlled, so interpolating it raw lets a
+ * crafted value (newline, quote, `:`) break out of its field and inject
+ * arbitrary YAML keys. Strings emit bare only when they match a safe
+ * plain-scalar shape (and are not YAML booleans/null/numbers, which
+ * would change type on parse); anything else is JSON.stringify-quoted,
+ * which is valid YAML and round-trips exactly. Numerics are coerced
+ * with Number() and fall back to the previous default on NaN/Infinity.
+ */
+const YAML_PLAIN_SCALAR = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*$/;
+function yamlScalar(value: unknown, fallback = ''): string {
+  const text = String(value ?? fallback);
+  if (
+    YAML_PLAIN_SCALAR.test(text) &&
+    !/^(?:true|false|null|~)$/i.test(text) &&
+    Number.isNaN(Number(text))
+  ) {
+    return text;
+  }
+  return JSON.stringify(text);
+}
+function yamlString(value: unknown, fallback = ''): string {
+  return JSON.stringify(String(value ?? fallback));
+}
+function yamlNumber(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+/** Finite number, or null when the value is absent/unparseable (optional numeric fields drop garbage instead of emitting it). */
+function yamlFiniteNumber(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 function generateBifrostYaml(
   nodes: Node[],
   localEngines: Node[] = [],
@@ -1901,7 +1937,7 @@ function generateBifrostYaml(
   
   const switchyard = switchyardNodes[0];
   const strategy = String(switchyard?.data?.strategy || 'cost-complexity');
-  let yaml = `version: 1.0\nrouting_strategy: ${strategy}\n`;
+  let yaml = `version: 1.0\nrouting_strategy: ${yamlScalar(strategy)}\n`;
 
   if (switchyard) {
     const swData = (switchyard.data || {}) as Record<string, any>;
@@ -1909,25 +1945,25 @@ function generateBifrostYaml(
     const routes: Array<{ id: string; name: string; costLabel?: string }> = 
       Array.isArray(swData.routes) ? swData.routes : [];
     
-    yaml += `switchyard_balancer:\n  strategy: ${strategy}\n  failover: enabled\n`;
-    yaml += `  timeout_ms: ${swData.timeoutMs ?? 60000}\n`;
-    yaml += `  retry_count: ${swData.retryCount ?? 1}\n`;
-    yaml += `  spillover_threshold_ms: ${swData.spilloverThresholdMs ?? 30000}\n`;
+    yaml += `switchyard_balancer:\n  strategy: ${yamlScalar(strategy)}\n  failover: enabled\n`;
+    yaml += `  timeout_ms: ${yamlNumber(swData.timeoutMs, 60000)}\n`;
+    yaml += `  retry_count: ${yamlNumber(swData.retryCount, 1)}\n`;
+    yaml += `  spillover_threshold_ms: ${yamlNumber(swData.spilloverThresholdMs, 30000)}\n`;
     yaml += `  code_escalation: ${swData.codeEscalation !== false}\n`;
-    yaml += `  max_cost_per_request: ${swData.maxCostPerRequest ?? 0.05}\n`;
+    yaml += `  max_cost_per_request: ${yamlNumber(swData.maxCostPerRequest, 0.05)}\n`;
     yaml += `  complexity_thresholds:\n`;
-    yaml += `    moderate: ${thresholds.moderate ?? 300}\n`;
-    yaml += `    heavy: ${thresholds.heavy ?? 1500}\n`;
-    yaml += `    frontier: ${thresholds.frontier ?? 6000}\n`;
+    yaml += `    moderate: ${yamlNumber(thresholds.moderate, 300)}\n`;
+    yaml += `    heavy: ${yamlNumber(thresholds.heavy, 1500)}\n`;
+    yaml += `    frontier: ${yamlNumber(thresholds.frontier, 6000)}\n`;
     yaml += `  tiers:\n`;
     routes.forEach(route => {
       const targets = edges
         .filter(e => e.source === switchyard.id && e.sourceHandle === route.id)
         .map(e => e.target);
-      yaml += `    - id: ${route.id}\n`;
-      yaml += `      name: "${route.name}"\n`;
-      yaml += `      cost_rate: "${route.costLabel || '$0.00'}"\n`;
-      yaml += `      targets: [${targets.map(t => `"${t}"`).join(', ')}]\n`;
+      yaml += `    - id: ${yamlScalar(route.id)}\n`;
+      yaml += `      name: ${yamlString(route.name)}\n`;
+      yaml += `      cost_rate: ${yamlString(route.costLabel || '$0.00')}\n`;
+      yaml += `      targets: [${targets.map(t => JSON.stringify(String(t))).join(', ')}]\n`;
     });
   }
   
@@ -1967,28 +2003,30 @@ function generateBifrostYaml(
       'http://localhost:11434'
     );
     const selected = data.selectedModel || '*';
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: ${type}\n`;
-    yaml += `    api_base: ${endpoint}\n`;
-    yaml += `    selected_model: "${selected}"\n`;
-    yaml += `    priority: ${data.priority || 20}\n`;
+    yaml += `    api_base: ${yamlScalar(endpoint)}\n`;
+    yaml += `    selected_model: ${yamlString(selected)}\n`;
+    yaml += `    priority: ${yamlNumber(data.priority || 20, 20)}\n`;
     if (type === 'ramalama') {
       const rCfg = (data.ramalama || {}) as Record<string, any>;
-      yaml += `    container_engine: ${rCfg.containerEngine || data.containerEngine || 'podman'}\n`;
-      yaml += `    runtime: ${rCfg.runtime || data.runtime || 'llama.cpp'}\n`;
-      yaml += `    oci_transport: ${rCfg.ociTransport || data.ociTransport || 'oci'}\n`;
-      yaml += `    accelerator: ${rCfg.accelerator || data.accelerator || 'auto'}\n`;
+      yaml += `    container_engine: ${yamlScalar(rCfg.containerEngine || data.containerEngine || 'podman')}\n`;
+      yaml += `    runtime: ${yamlScalar(rCfg.runtime || data.runtime || 'llama.cpp')}\n`;
+      yaml += `    oci_transport: ${yamlScalar(rCfg.ociTransport || data.ociTransport || 'oci')}\n`;
+      yaml += `    accelerator: ${yamlScalar(rCfg.accelerator || data.accelerator || 'auto')}\n`;
     }
     if (type === 'comfyui') {
       const cCfg = (data.comfyui || {}) as Record<string, any>;
-      yaml += `    workflow_preset: ${cCfg.workflowPreset || 'flux-txt2img'}\n`;
-      yaml += `    vram_mode: ${cCfg.vramMode || 'normalvram'}\n`;
+      yaml += `    workflow_preset: ${yamlScalar(cCfg.workflowPreset || 'flux-txt2img')}\n`;
+      yaml += `    vram_mode: ${yamlScalar(cCfg.vramMode || 'normalvram')}\n`;
     }
-    if (data.maxContextTokens) {
-      yaml += `    max_context_tokens: ${data.maxContextTokens}\n`;
+    const maxContextTokens = yamlFiniteNumber(data.maxContextTokens);
+    if (maxContextTokens !== null) {
+      yaml += `    max_context_tokens: ${maxContextTokens}\n`;
     }
-    if (data.maxParallelRequests) {
-      yaml += `    max_parallel_requests: ${data.maxParallelRequests}\n`;
+    const maxParallelRequests = yamlFiniteNumber(data.maxParallelRequests);
+    if (maxParallelRequests !== null) {
+      yaml += `    max_parallel_requests: ${maxParallelRequests}\n`;
     }
   });
 
@@ -1996,22 +2034,25 @@ function generateBifrostYaml(
     const data = (node.data || {}) as Record<string, any>;
     const endpoint = data.endpoint || 'https://api.billama.dev';
     const selected = data.selectedModel || '*';
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: billama\n`;
-    yaml += `    api_base: ${endpoint}\n`;
-    yaml += `    selected_model: "${selected}"\n`;
-    yaml += `    priority: ${data.priority ?? 15}\n`;
+    yaml += `    api_base: ${yamlScalar(endpoint)}\n`;
+    yaml += `    selected_model: ${yamlString(selected)}\n`;
+    yaml += `    priority: ${yamlNumber(data.priority ?? 15, 15)}\n`;
     if (data.apiKey) {
       yaml += `    api_key: "${bifrostApiKeyReference(node.id, data.apiKey)}"\n`;
     }
-    if (data.maxContextTokens) {
-      yaml += `    max_context_tokens: ${data.maxContextTokens}\n`;
+    const maxContextTokens = yamlFiniteNumber(data.maxContextTokens);
+    if (maxContextTokens !== null) {
+      yaml += `    max_context_tokens: ${maxContextTokens}\n`;
     }
-    if (data.maxParallelRequests) {
-      yaml += `    max_parallel_requests: ${data.maxParallelRequests}\n`;
+    const maxParallelRequests = yamlFiniteNumber(data.maxParallelRequests);
+    if (maxParallelRequests !== null) {
+      yaml += `    max_parallel_requests: ${maxParallelRequests}\n`;
     }
-    if (data.monthlySpendLimit) {
-      yaml += `    monthly_spend_limit: ${data.monthlySpendLimit}\n`;
+    const monthlySpendLimit = yamlFiniteNumber(data.monthlySpendLimit);
+    if (monthlySpendLimit !== null) {
+      yaml += `    monthly_spend_limit: ${monthlySpendLimit}\n`;
     }
   });
 
@@ -2019,22 +2060,25 @@ function generateBifrostYaml(
     const data = (node.data || {}) as Record<string, any>;
     const endpoint = data.endpoint || 'https://api.openai.com/v1';
     const selected = data.selectedModel || '*';
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: openai-compatible\n`;
-    yaml += `    api_base: ${endpoint}\n`;
-    yaml += `    selected_model: "${selected}"\n`;
-    yaml += `    priority: ${data.priority ?? 10}\n`;
+    yaml += `    api_base: ${yamlScalar(endpoint)}\n`;
+    yaml += `    selected_model: ${yamlString(selected)}\n`;
+    yaml += `    priority: ${yamlNumber(data.priority ?? 10, 10)}\n`;
     if (data.apiKey) {
       yaml += `    api_key: "${bifrostApiKeyReference(node.id, data.apiKey)}"\n`;
     }
-    if (data.maxContextTokens) {
-      yaml += `    max_context_tokens: ${data.maxContextTokens}\n`;
+    const maxContextTokens = yamlFiniteNumber(data.maxContextTokens);
+    if (maxContextTokens !== null) {
+      yaml += `    max_context_tokens: ${maxContextTokens}\n`;
     }
-    if (data.maxParallelRequests) {
-      yaml += `    max_parallel_requests: ${data.maxParallelRequests}\n`;
+    const maxParallelRequests = yamlFiniteNumber(data.maxParallelRequests);
+    if (maxParallelRequests !== null) {
+      yaml += `    max_parallel_requests: ${maxParallelRequests}\n`;
     }
-    if (data.monthlySpendLimit) {
-      yaml += `    monthly_spend_limit: ${data.monthlySpendLimit}\n`;
+    const monthlySpendLimit = yamlFiniteNumber(data.monthlySpendLimit);
+    if (monthlySpendLimit !== null) {
+      yaml += `    monthly_spend_limit: ${monthlySpendLimit}\n`;
     }
   });
 
@@ -2042,56 +2086,59 @@ function generateBifrostYaml(
     const data = (node.data || {}) as Record<string, any>;
     const endpoint = data.endpoint || 'https://api.anthropic.com/v1';
     const selected = data.selectedModel || 'claude-3-7-sonnet';
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: anthropic\n`;
-    yaml += `    api_base: ${endpoint}\n`;
-    yaml += `    selected_model: "${selected}"\n`;
-    yaml += `    priority: ${data.priority ?? 10}\n`;
+    yaml += `    api_base: ${yamlScalar(endpoint)}\n`;
+    yaml += `    selected_model: ${yamlString(selected)}\n`;
+    yaml += `    priority: ${yamlNumber(data.priority ?? 10, 10)}\n`;
     if (data.apiKey) {
       yaml += `    api_key: "${bifrostApiKeyReference(node.id, data.apiKey)}"\n`;
     }
-    if (data.maxContextTokens) {
-      yaml += `    max_context_tokens: ${data.maxContextTokens}\n`;
+    const maxContextTokens = yamlFiniteNumber(data.maxContextTokens);
+    if (maxContextTokens !== null) {
+      yaml += `    max_context_tokens: ${maxContextTokens}\n`;
     }
-    if (data.maxParallelRequests) {
-      yaml += `    max_parallel_requests: ${data.maxParallelRequests}\n`;
+    const maxParallelRequests = yamlFiniteNumber(data.maxParallelRequests);
+    if (maxParallelRequests !== null) {
+      yaml += `    max_parallel_requests: ${maxParallelRequests}\n`;
     }
-    if (data.monthlySpendLimit) {
-      yaml += `    monthly_spend_limit: ${data.monthlySpendLimit}\n`;
+    const monthlySpendLimit = yamlFiniteNumber(data.monthlySpendLimit);
+    if (monthlySpendLimit !== null) {
+      yaml += `    monthly_spend_limit: ${monthlySpendLimit}\n`;
     }
   });
 
   antigravityNodes.forEach(node => {
     const model = node.data?.model === 'custom' ? (node.data?.customModel || 'custom') : (node.data?.model || 'gemini-4-argon');
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: antigravity\n`;
-    yaml += `    model: "${model}"\n`;
-    yaml += `    effort: ${node.data?.effort || 'auto'}\n`;
+    yaml += `    model: ${yamlString(model)}\n`;
+    yaml += `    effort: ${yamlScalar(node.data?.effort || 'auto')}\n`;
     yaml += `    clean_headless: ${node.data?.cleanHeadless !== false}\n`;
-    yaml += `    sandbox_mode: ${node.data?.sandboxMode || 'standard'}\n`;
-    yaml += `    agent_behavior: ${node.data?.agentBehavior || 'autonomous'}\n`;
+    yaml += `    sandbox_mode: ${yamlScalar(node.data?.sandboxMode || 'standard')}\n`;
+    yaml += `    agent_behavior: ${yamlScalar(node.data?.agentBehavior || 'autonomous')}\n`;
     yaml += `    subagents: ${node.data?.enableSubagents !== false}\n`;
-    yaml += `    max_depth: ${node.data?.maxSubagentDepth ?? 2}\n`;
-    yaml += `    thinking_budget: ${node.data?.extendedThinking ? (node.data?.thinkingBudget ?? 2048) : 0}\n`;
+    yaml += `    max_depth: ${yamlNumber(node.data?.maxSubagentDepth ?? 2, 2)}\n`;
+    yaml += `    thinking_budget: ${yamlNumber(node.data?.extendedThinking ? (node.data?.thinkingBudget ?? 2048) : 0, 0)}\n`;
   });
 
   codexNodes.forEach(node => {
     const model = node.data?.model === 'custom' ? (node.data?.customModel || 'custom') : (node.data?.model || 'o3-mini');
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: codex\n`;
-    yaml += `    model: "${model}"\n`;
-    yaml += `    reasoning_effort: ${node.data?.reasoningEffort || 'medium'}\n`;
-    yaml += `    environment: ${node.data?.environment || 'local-sandbox'}\n`;
-    yaml += `    approval_mode: ${node.data?.approvalMode || 'confirm-risky'}\n`;
+    yaml += `    model: ${yamlString(model)}\n`;
+    yaml += `    reasoning_effort: ${yamlScalar(node.data?.reasoningEffort || 'medium')}\n`;
+    yaml += `    environment: ${yamlScalar(node.data?.environment || 'local-sandbox')}\n`;
+    yaml += `    approval_mode: ${yamlScalar(node.data?.approvalMode || 'confirm-risky')}\n`;
   });
 
   claudeCodeNodes.forEach(node => {
     const model = node.data?.model === 'custom' ? (node.data?.customModel || 'custom') : (node.data?.model || 'claude-3-7-sonnet');
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: claude-code\n`;
-    yaml += `    model: "${model}"\n`;
-    yaml += `    permission_mode: ${node.data?.permissionMode || 'accept-non-destructive'}\n`;
-    yaml += `    thinking_budget: ${node.data?.extendedThinking ? Number(node.data?.thinkingBudget ?? 4096) : 0}\n`;
+    yaml += `    model: ${yamlString(model)}\n`;
+    yaml += `    permission_mode: ${yamlScalar(node.data?.permissionMode || 'accept-non-destructive')}\n`;
+    yaml += `    thinking_budget: ${yamlNumber(node.data?.extendedThinking ? (node.data?.thinkingBudget ?? 4096) : 0, 0)}\n`;
   });
 
   harnessNodes.forEach(node => {
@@ -2099,13 +2146,13 @@ function generateBifrostYaml(
     const endpoint = String(node.data?.endpoint || (kind === 'trueforge' ? 'http://localhost:8790' : kind === 'opencode' ? 'http://localhost:4096' : kind === 'multica' ? 'http://localhost:8080' : kind === 'antigravity-sdk' ? 'antigravity-sdk://local' : 'acp://goose'));
     const agentId = String(node.data?.agentId || 'default');
     const approvalPolicy = String(node.data?.approvals || node.data?.approvalPolicy || 'auto-approve-readonly');
-    yaml += `  - id: ${node.id}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
     yaml += `    type: harness\n`;
-    yaml += `    harness_kind: ${kind}\n`;
-    yaml += `    api_base: ${endpoint}\n`;
-    yaml += `    agent_id: "${agentId}"\n`;
-    yaml += `    approval_policy: ${approvalPolicy}\n`;
-    yaml += `    priority: ${node.data?.priority ?? 30}\n`;
+    yaml += `    harness_kind: ${yamlScalar(kind)}\n`;
+    yaml += `    api_base: ${yamlScalar(endpoint)}\n`;
+    yaml += `    agent_id: ${yamlString(agentId)}\n`;
+    yaml += `    approval_policy: ${yamlScalar(approvalPolicy)}\n`;
+    yaml += `    priority: ${yamlNumber(node.data?.priority ?? 30, 30)}\n`;
   });
 
   nodes.forEach(node => {
@@ -2113,19 +2160,20 @@ function generateBifrostYaml(
     const primary = data.primaryModel || 'gpt-4o';
     const fallback = data.fallbackStrategy || 'cheaper';
     
-    yaml += `  - id: ${node.id}\n`;
-    yaml += `    primary_model: ${primary}\n`;
-    yaml += `    fallback_strategy: ${fallback}\n`;
+    yaml += `  - id: ${yamlScalar(node.id)}\n`;
+    yaml += `    primary_model: ${yamlScalar(primary)}\n`;
+    yaml += `    fallback_strategy: ${yamlScalar(fallback)}\n`;
     yaml += `    load_balancing: true\n`;
     if (data.cacheEnabled) {
       yaml += `    caching:\n`;
       yaml += `      enabled: true\n`;
-      yaml += `      ttl_seconds: ${data.cacheTtlSeconds ?? 3600}\n`;
-      yaml += `      similarity_threshold: ${data.cacheSimilarityThreshold ?? 0.95}\n`;
+      yaml += `      ttl_seconds: ${yamlNumber(data.cacheTtlSeconds ?? 3600, 3600)}\n`;
+      yaml += `      similarity_threshold: ${yamlNumber(data.cacheSimilarityThreshold ?? 0.95, 0.95)}\n`;
     }
-    if (data.rateLimitRpm) {
+    const maxRpm = yamlFiniteNumber(data.rateLimitRpm);
+    if (maxRpm !== null) {
       yaml += `    rate_limits:\n`;
-      yaml += `      max_rpm: ${data.rateLimitRpm}\n`;
+      yaml += `      max_rpm: ${maxRpm}\n`;
     }
     if (data.systemPromptPrepend) {
       yaml += `    system_prompt_prepend: ${JSON.stringify(data.systemPromptPrepend)}\n`;

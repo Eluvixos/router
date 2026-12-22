@@ -103,7 +103,7 @@ export async function executeInSandbox(
       body: JSON.stringify({
         code,
         runtime,
-        image: config?.image || 'node:22-alpine',
+        image: config?.image || 'node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498',
         networkPolicy: config?.allowNetwork ? (config?.networkPolicy || 'bridge') : (config?.networkPolicy || 'none'),
         allowNetwork: config?.allowNetwork ?? false,
         timeoutMs,

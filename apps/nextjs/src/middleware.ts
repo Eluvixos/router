@@ -27,6 +27,41 @@ function isLocalOrigin(origin: string): boolean {
   }
 }
 
+// M-7: global per-IP rate limiting for API routes. Previously there
+// was no rate limiting anywhere in the middleware, and per-key RPM/spend
+// caps were opt-in (keys defaulted to unlimited). This in-memory
+// sliding-window limiter (600 requests / minute per IP, generous for a
+// local dashboard that polls) bounds abuse from a single client; per-key
+// RPM now also defaults to 300/min at creation (see router-core auth.ts).
+// State is per-process and resets on restart, which is acceptable for a
+// single-admin local app. Behind a trusted proxy, req.ip is the proxy's
+// client IP as Next.js reports it; otherwise it is the peer address.
+const API_RATE_LIMIT_WINDOW_MS = 60_000;
+const API_RATE_LIMIT_MAX = 600;
+const apiRateLimitWindows = new Map<string, { count: number; resetAt: number }>();
+
+export function __resetApiRateLimitForTests(): void {
+  apiRateLimitWindows.clear();
+}
+
+function isApiRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const entry = apiRateLimitWindows.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    apiRateLimitWindows.set(ip, { count: 1, resetAt: now + API_RATE_LIMIT_WINDOW_MS });
+    return false;
+  }
+  if (entry.count >= API_RATE_LIMIT_MAX) return true;
+  entry.count += 1;
+  // Prune stale windows opportunistically so the map stays bounded.
+  if (apiRateLimitWindows.size > 10_000) {
+    for (const [k, v] of apiRateLimitWindows) {
+      if (v.resetAt <= now) apiRateLimitWindows.delete(k);
+    }
+  }
+  return false;
+}
+
 async function secureTokenCompare(provided: string, expected: string): Promise<boolean> {
   const enc = new TextEncoder();
   const [hashProvided, hashExpected] = await Promise.all([
@@ -127,6 +162,17 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith('/api/secrets/') ||
     pathname.startsWith('/api/orchestrator/')
   ) {
+    // M-7: global API rate limiting, before any auth work.
+    // Do not use X-Forwarded-For here: it is client-controlled (see M-5
+    // for the login throttle). Without a peer IP, all callers share the
+    // 'unknown' bucket, which fails closed for a single-admin local app.
+    const clientIp = (req as any).ip || 'unknown';
+    if (isApiRateLimited(clientIp)) {
+      return NextResponse.json(
+        { error: { message: 'Too many requests. Slow down and retry.', type: 'rate_limit_error', code: 'rate_limited' } },
+        { status: 429 }
+      );
+    }
     const normalizedApiPath = pathname.startsWith('/v1/') ? `/api${pathname}` : pathname;
     const authHeader = req.headers.get('authorization');
     const xApiKeyHeader = req.headers.get('x-api-key');
@@ -142,10 +188,24 @@ export async function middleware(req: NextRequest) {
     // Check Bearer token or Anthropic-compatible x-api-key header
     if (bearerToken !== null) {
       const token = bearerToken;
-      const legacyPassword = process.env.LEGACY_ADMIN_PASSWORD;
+      // L-1: the legacy Enclavix credential is removed; only the
+      // operator-supplied ADMIN_PASSWORD env is compared here.
       const isExpected = expectedPassword ? await secureTokenCompare(token, expectedPassword) : false;
-      const isLegacy = legacyPassword ? await secureTokenCompare(token, legacyPassword) : false;
-      if (isExpected || isLegacy) {
+      if (isExpected) {
+        return NextResponse.next();
+      }
+      // M-4: when no ADMIN_PASSWORD env is set, the admin password lives
+      // only as a scrypt hash in auth.json, which the Edge middleware
+      // cannot read. A non-elx_ bearer token is therefore passed through
+      // to the Node route handler, which verifies it via
+      // resolveBearerToken() / verifyAdminPassword(). Handlers must
+      // verify identity (see L-5); a forged token gets a 401 there,
+      // never data. When an env password IS set, the token above already
+      // matched or this passthrough is not reached for a wrong token.
+      // Non-elx_ tokens only: elx_ named keys must still go through
+      // the allowlist below, so an operator key cannot ride this
+      // passthrough into /api/secrets/* (not allowlisted; 401 there).
+      if (!expectedPassword && !/^elx_[A-Za-z]{24,64}$/.test(token)) {
         return NextResponse.next();
       }
       // Named API keys (elx_<32 letters>) are verified against keys.json inside Node route handlers

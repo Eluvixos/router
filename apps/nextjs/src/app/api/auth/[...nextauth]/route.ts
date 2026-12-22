@@ -7,20 +7,6 @@ import {
   recordLoginFailure,
   recordLoginSuccess
 } from "@/lib/login-throttle";
-import { migrateLegacyCredential } from "@/lib/legacy-credential";
-
-import crypto from "node:crypto";
-
-function secureCompare(a: string, b: string): boolean {
-  try {
-    const enc = new TextEncoder();
-    const hashA = crypto.createHash("sha256").update(enc.encode(a)).digest();
-    const hashB = crypto.createHash("sha256").update(enc.encode(b)).digest();
-    return crypto.timingSafeEqual(hashA, hashB);
-  } catch {
-    return false;
-  }
-}
 
 const authConfig = getOrCreateAuthConfig();
 
@@ -55,29 +41,6 @@ const handler = NextAuth({
         if (res.authenticated && res.userId) {
           recordLoginSuccess(throttleKey);
 
-          // Legacy Enclavix credential (audit L-4, decision D6): new main's
-          // authenticateEluvixCredentials already *accepts* the legacy
-          // password, but the migration half of D6 — writing it into the
-          // current auth.json and retiring the legacy files — still lives
-          // here. Migrate only for local break-glass logins whose password
-          // matches the legacy credential and not the current admin one.
-          const legacyPassword = process.env.LEGACY_ADMIN_PASSWORD;
-          const currentAuth = getOrCreateAuthConfig();
-          const currentPassword =
-            process.env.ADMIN_PASSWORD || currentAuth.adminPassword;
-          if (
-            res.authSource === 'local' &&
-            legacyPassword &&
-            secureCompare(credentials.password, legacyPassword) &&
-            !(currentPassword && secureCompare(credentials.password, currentPassword))
-          ) {
-            console.warn(
-              '[Auth] Login succeeded with the DEPRECATED legacy Enclavix credential. Migrating it to the current auth config...'
-            );
-            const migration = migrateLegacyCredential(legacyPassword);
-            console.warn(`[Auth] Legacy credential migration: ${migration.detail}`);
-          }
-
           return {
             id: res.userId,
             name: res.displayName || res.username || "Admin",
@@ -110,6 +73,10 @@ const handler = NextAuth({
     strategy: "jwt",
     // Audit L17: bound session lifetime (NextAuth's default is 30
     // days). 12h max, refreshed at most hourly while active.
+    // (Follow-up to the 41-findings audit L-2: the 24h session/JWT
+    // lifetime from that fix is NOT applied here — main's 12h bound
+    // is stricter. There is still no server-side revocation list;
+    // a logout only deletes the client cookie.)
     maxAge: 12 * 60 * 60,
     updateAge: 60 * 60
   },

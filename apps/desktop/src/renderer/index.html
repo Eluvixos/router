@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:* ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:;">
   <title>Eluvix Desktop</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -18,7 +18,7 @@
           <p class="subtitle">Local Token Routing &amp; OpenAI-Compatible Edge Proxy</p>
         </div>
       </div>
-      <div class="header-actions" style="display: flex; align-items: center; gap: 8px;">
+      <div class="header-actions flex-row-gap8">
         <button id="providerNavBtn" class="btn-sm btn-benchmark" title="Jump to Sell GPU Time panel">⚡ Sell GPU Time</button>
         <button id="openEditorBtn" class="btn-sm btn-accent" title="Open Visual Node Routing Editor">🔀 Node Routing Editor</button>
         <div class="status-pill" id="statusPill">
@@ -35,14 +35,14 @@
       <section class="config-section">
         <!-- Sell GPU Time Card -->
         <div class="card provider-card" id="providerCard">
-          <div class="card-badge" style="background: #d97706; color: #fff;">MONETIZE GPU</div>
+          <div class="card-badge card-badge-amber">MONETIZE GPU</div>
           <div class="provider-header">
             <div class="provider-title-group">
-              <span style="font-size: 20px;">⚡</span>
+              <span class="logo-emoji">⚡</span>
               <div>
                 <h2>Sell GPU Time with Billama</h2>
                 <div class="provider-badge offline" id="providerBadge">
-                  <span class="status-dot" style="background: #94a3b8; box-shadow: none;"></span>
+                  <span class="status-dot status-dot-idle"></span>
                   <span id="providerBadgeText">OFFLINE</span>
                 </div>
               </div>
@@ -61,42 +61,42 @@
           <div class="provider-grid">
             <div class="provider-stat">
               <div class="stat-label">Total Earned</div>
-              <div class="stat-value" id="providerEarnedVal" style="color: #34d399;">$0.0000</div>
+              <div class="stat-value stat-earned" id="providerEarnedVal">$0.0000</div>
               <div class="stat-sub" id="providerReputationSub">100% Reputation</div>
             </div>
             <div class="provider-stat">
               <div class="stat-label">Tokens Served</div>
-              <div class="stat-value" id="providerTokensVal" style="color: #38bdf8;">0</div>
+              <div class="stat-value stat-tokens" id="providerTokensVal">0</div>
               <div class="stat-sub" id="providerJobsSub">0 jobs</div>
             </div>
             <div class="provider-stat">
               <div class="stat-label">GPU Model</div>
-              <div class="stat-value" id="providerGpuVal" style="font-size: 11px;">Detecting...</div>
+              <div class="stat-value stat-small" id="providerGpuVal">Detecting...</div>
               <div class="stat-sub" id="providerVramSub">0 GB VRAM</div>
             </div>
             <div class="provider-stat">
               <div class="stat-label">GPU Temp</div>
-              <div class="stat-value" id="providerTempVal" style="color: #fbbf24;">--°C</div>
+              <div class="stat-value stat-temp" id="providerTempVal">--°C</div>
               <div class="stat-sub" id="providerTempSub">Safe limit: 82°C</div>
             </div>
           </div>
 
           <!-- Quick Action Buttons -->
-          <div style="display: flex; gap: 8px; justify-content: space-between; align-items: center;">
+          <div class="flex-row-space-between">
             <button id="providerBenchmarkBtn" class="btn-sm btn-benchmark">🧪 Run Local Benchmark</button>
             <button id="providerSettingsToggleBtn" class="btn-sm">⚙️ Provider Settings</button>
           </div>
 
           <!-- Expandable Settings Panel -->
           <div class="provider-settings-panel hidden" id="providerSettingsPanel">
-            <div class="form-group" style="margin-bottom: 8px;">
+            <div class="form-group form-group-tight">
               <label for="providerNodeToken">Billama Node Token (optional)</label>
               <input type="password" id="providerNodeToken" placeholder="blm_node_... (from web dashboard)" />
             </div>
-            <div class="form-group" style="margin-bottom: 8px;">
+            <div class="form-group form-group-tight">
               <label for="providerEngineType">Engine Type &amp; Endpoint</label>
-              <div style="display: flex; gap: 6px;">
-                <select id="providerEngineType" style="background: #0f172a; border: 1px solid var(--border); color: #fff; border-radius: 6px; padding: 6px;">
+              <div class="flex-row-gap6">
+                <select id="providerEngineType" class="select-dark">
                   <option value="ollama">Ollama (:11434)</option>
                   <option value="vllm">vLLM (:8000)</option>
                   <option value="llamacpp">llama.cpp (:8081)</option>
@@ -105,31 +105,31 @@
                   <option value="litert">LiteRT-LM (:9379)</option>
                   <option value="ramalama">RamaLama (:8080)</option>
                 </select>
-                <input type="text" id="providerEngineUrl" value="http://localhost:11434" style="flex: 1;" />
+                <input type="text" id="providerEngineUrl" value="http://localhost:11434" class="input-flex1" />
               </div>
             </div>
-            <div class="form-group" style="margin-bottom: 8px;">
+            <div class="form-group form-group-tight">
               <label for="providerPricingMode">Pricing Strategy</label>
-              <select id="providerPricingMode" style="background: #0f172a; border: 1px solid var(--border); color: #fff; border-radius: 6px; padding: 6px;">
+              <select id="providerPricingMode" class="select-dark">
                 <option value="market">Market Dynamic (Recommended)</option>
                 <option value="floor">Strict Floor Price</option>
               </select>
             </div>
-            <div class="form-group" style="margin-bottom: 8px;">
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+            <div class="form-group form-group-tight">
+              <label class="label-flex">
                 <input type="checkbox" id="providerPauseOnUser" checked />
                 <span>Pause when local desktop user queries Eluvix</span>
               </label>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="flex-row-gap8">
               <button id="providerSaveSettingsBtn" class="btn btn-primary btn-sm">Save Settings</button>
-              <span id="providerSaveMsg" style="font-size: 11px; color: #6ee7b7;"></span>
+              <span id="providerSaveMsg" class="save-msg"></span>
             </div>
           </div>
 
           <!-- Mini Job Log Feed -->
           <div class="provider-jobs-mini" id="providerJobsFeed">
-            <div style="color: #64748b; font-size: 10px; font-style: italic;">No provider jobs executed yet.</div>
+            <div class="muted-note">No provider jobs executed yet.</div>
           </div>
         </div>
 
@@ -154,7 +154,7 @@
         <div class="card">
           <div class="card-header-flex">
             <h2>Active Upstream Nodes</h2>
-            <div style="display: flex; gap: 8px;">
+            <div class="flex-row-gap8">
               <button id="detectAllBtn" class="btn-sm btn-accent" title="Detect models from all running local nodes">🔍 Detect All Models</button>
               <button id="addUpstreamBtn" class="btn-sm">+ Add Node</button>
             </div>

@@ -683,10 +683,28 @@ describe('hunt3 slice C regressions: C-L4 saveConfig failure, C-L15 deep merge',
   it('C-L15: config POST deep-merges nested sections instead of replacing them wholesale', async () => {
     const { POST } = await import('../../app/api/v1/config/route');
     const stamp = Date.now();
+    // M-1: config POST is admin-only now. An operator key must get 403;
+    // the deep-merge behaviour is exercised with an admin key.
     const operatorKey = core.createNamedApiKey({
       label: 'hunt3 c-l15 operator',
       userId: `hunt3-l15-${stamp}`,
       role: 'operator',
+    }).key;
+    const forbidden = await POST(
+      new Request('http://localhost:3000/api/v1/config', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${operatorKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ memory: { provider: 'mem0' } }),
+      })
+    );
+    expect(forbidden.status).toBe(403);
+    const adminKey = core.createNamedApiKey({
+      label: 'hunt3 c-l15 admin',
+      userId: `hunt3-l15-admin-${stamp}`,
+      role: 'admin',
     }).key;
     libRouter.saveConfig({
       strategy: 'lowest-latency',
@@ -712,7 +730,7 @@ describe('hunt3 slice C regressions: C-L4 saveConfig failure, C-L15 deep merge',
       new Request('http://localhost:3000/api/v1/config', {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${operatorKey}`,
+          authorization: `Bearer ${adminKey}`,
           'content-type': 'application/json',
         },
         body: JSON.stringify({ memory: { provider: 'mem0' } }),

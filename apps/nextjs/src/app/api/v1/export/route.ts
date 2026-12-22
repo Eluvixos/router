@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   getDb,
   listDistillationPairs,
@@ -121,6 +122,7 @@ export async function GET(req: Request) {
       },
     });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const { message, correlationId } = safeApiError(err, 'Failed to export data');
+    return NextResponse.json({ success: false, error: message, correlationId }, { status: 500 });
   }
 }

@@ -1,6 +1,14 @@
 services:
   ollama:
-    image: ollama/ollama:0.40.16
+    image: ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+    # L-7: do not run as root. uid 1000 with a non-root HOME; the data
+    # volume is mounted under that HOME (ollama stores models in
+    # $HOME/.ollama), with cap_drop/read_only/tmpfs hardening below.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
     container_name: eluvix-ollama
     profiles: ["inference", "all"]
     ports:
@@ -17,13 +25,14 @@ services:
       timeout: 3s
       retries: 3
     volumes:
-      - ollama_data:/root/.ollama
+      - ollama_data:/home/node/.ollama
     environment:
       # Only the dashboard's own origins may call Ollama from a browser
       # (audit L-16). "*" would let any visited website drive the local
       # Ollama API (pull/generate/delete) from the user's browser.
       - OLLAMA_ORIGINS=http://localhost:3588,http://127.0.0.1:3588,https://localhost:3588,https://127.0.0.1:3588,http://eluvix.local,https://eluvix.local,http://localhost,https://localhost
       - OLLAMA_HOST=0.0.0.0:11434
+      - HOME=/home/node
     restart: unless-stopped
     # Resource limits (audit M-16), matching the Helm limits in values.yaml.
     deploy:
@@ -65,13 +74,22 @@ services:
       retries: 3
 
   sglang:
-    image: lmsysorg/sglang:latest
+    image: lmsysorg/sglang:v1.0.0@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
     container_name: eluvix-sglang
     profiles: ["inference", "all"]
-    ipc: host
+    # L-7: do not run as root and do not share host IPC. shm_size gives
+    # the server the shared memory it needs without ipc: host. HF cache
+    # lives under the non-root HOME (see HOME below).
+    user: "1000:1000"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
+    shm_size: 1g
     ports:
       - "127.0.0.1:${SGLANG_PORT:-30000}:30000"
     environment:
+      - HOME=/home/node
       - HF_TOKEN=${HF_TOKEN:-}
     command:
       - python3
@@ -86,10 +104,10 @@ services:
       - --tp
       - "${SGLANG_TP_SIZE:-1}"
     volumes:
-      # Named volume, NOT the host's ~/.cache/huggingface (audit L-15):
-      # same credential-exposure class as the vllm sim mount. sglang runs
-      # as root, so its cache path stays /root/.cache/huggingface.
-      - vllm_hf_cache:/root/.cache/huggingface
+      # Named volume, NOT the host's ~/.cache/huggingface (audit L-15).
+      # L-7: sglang no longer runs as root; the cache lives under the
+      # non-root HOME set below.
+      - vllm_hf_cache:/home/node/.cache/huggingface
     restart: unless-stopped
     # Resource limits (audit M-16). GPU reservations (docker-compose override) are untouched.
     deploy:

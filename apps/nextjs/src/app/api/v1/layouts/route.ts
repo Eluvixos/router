@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeApiError } from '@/lib/api-error';
 import {
   listLayouts,
   writeLayout,
@@ -41,7 +42,7 @@ export async function GET(req: Request) {
   } catch (err: any) {
     console.error('[API /api/v1/layouts GET] Error:', err);
     return NextResponse.json(
-      { error: err.message || 'Failed to list layouts' },
+      { error: safeApiError(err, 'Failed to list layouts').message },
       { status: 500 }
     );
   }
@@ -110,7 +111,7 @@ export async function POST(req: Request) {
       );
     }
     return NextResponse.json(
-      { error: err.message || 'Failed to save layout' },
+      { error: safeApiError(err, 'Failed to save layout').message },
       { status: 500 }
     );
   }
