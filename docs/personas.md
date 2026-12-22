@@ -223,3 +223,20 @@ unsigned non-loopback delivery refused).
 - Connector summary endpoints (Phase 3) and OpenProject/Paperclip/
   Multica live shapes need operator verification against real
   deployments; fixture-tested only.
+
+## Housekeeping / stubs update (Dec 2026)
+
+- Connector verification fixes: Paperclip `scope=accessible` + board key,
+  GitHub/OpenProject pagination with partial disclosure, OpenProject mirror
+  `mirrorTypeId` required (fail-closed), Multica status/duplicate handling.
+- Calendar/reminders CRUD + briefing integration; designer mockup
+  layout-spec to escaped HTML; persona budgets enforced (opt-in,
+  429 `persona_budget_exceeded`); budget alerts from Paperclip spend fields.
+- Approvals framework: voice can never approve merge/payment/health/
+  finance/publish; payload-hash, expiry, idempotent; GitHub file-issue
+  adapter behind writeEnabled + dry-run default.
+- Residuals: H18 dispatch spend reservations, H10 key suspension,
+  S14 webview Origin allowlist (`ELUVIX_TRUSTED_WEBVIEW_ORIGINS`, default
+  empty), L9 OpenCode per-run password, H1 sandbox proxy (token server-side).
+  L21 desktop auto-update remains document-only pending signing decision.
+  TypeScript 7 attempted and reverted: typescript-eslint rejects TS 7.0.

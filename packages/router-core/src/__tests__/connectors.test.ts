@@ -108,7 +108,7 @@ describe('Paperclip connector', () => {
 
     // Default loopback base, SecretRef resolved into the header only, and
     // loopback egress explicitly permitted for the local Paperclip.
-    expect(calls[0]?.url).toBe('http://127.0.0.1:3100/api/companies');
+    expect(calls[0]?.url).toBe('http://127.0.0.1:3100/api/companies?scope=accessible');
     const headers = calls[0]?.init?.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer test-paperclip-key');
     expect(calls[0]?.init?.allowLoopbackAndLan).toBe(true);

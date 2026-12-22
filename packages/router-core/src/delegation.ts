@@ -133,7 +133,7 @@ export interface MulticaClient {
   }): Promise<{ key: string; status?: string }>;
   assignIssue(issueKey: string, agentId: string): Promise<unknown>;
   getIssue(issueKey: string): Promise<{ key: string; title?: string; status?: string }>;
-  listRuns(issueKey: string): Promise<Array<{ id: string; status: string }>>;
+  listRuns(issueKey: string): Promise<Array<{ id: string; status: string; createdAt?: string }>>;
 }
 
 // ---------------------------------------------------------------------------
@@ -562,7 +562,7 @@ export async function createMulticaDelegationClient(
     },
     async listRuns(issueKey) {
       const runs = await harness.multicaListRuns(runner, issueKey, timeoutMs);
-      return runs.map((r) => ({ id: r.id, status: r.status }));
+      return runs.map((r) => ({ id: r.id, status: r.status, ...(r.createdAt ? { createdAt: r.createdAt } : {}) }));
     },
   };
 }
@@ -622,7 +622,7 @@ export function createDelegationService(deps: {
     assertConfigured(deps.config, record ? persona : undefined);
     const client = await clientFor(persona);
     let issue: { key: string; title?: string; status?: string };
-    let runs: Array<{ id: string; status: string }>;
+    let runs: Array<{ id: string; status: string; createdAt?: string }>;
     try {
       [issue, runs] = await Promise.all([client.getIssue(id), client.listRuns(id)]);
     } catch (err) {
@@ -632,7 +632,15 @@ export function createDelegationService(deps: {
         id
       );
     }
-    const latestRun = runs[0];
+    // Latest = newest by createdAt when present; never assume runs[0].
+    const latestRun = [...runs].sort((a, b) => {
+      const am = a.createdAt ? Date.parse(a.createdAt) : NaN;
+      const bm = b.createdAt ? Date.parse(b.createdAt) : NaN;
+      if (Number.isFinite(am) && Number.isFinite(bm)) return bm - am;
+      if (Number.isFinite(am)) return -1;
+      if (Number.isFinite(bm)) return 1;
+      return 0;
+    })[0];
     const status = mapDelegationStatus(issue.status, latestRun?.status);
     const rawStatus = latestRun?.status ?? issue.status;
     if (record) {

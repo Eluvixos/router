@@ -29,6 +29,7 @@ export interface RequestLog {
   pc_agent_id?: string;
   pc_company_id?: string;
   pc_priority?: string;
+  persona_id?: string;
 }
 
 export interface SqliteDb {
@@ -389,9 +390,13 @@ function initSchema(db: SqliteDb) {
   if (!reqCols.some(c => c.name === 'pc_priority')) {
     db.exec('ALTER TABLE request_logs ADD COLUMN pc_priority TEXT');
   }
+  if (!reqCols.some(c => c.name === 'persona_id')) {
+    db.exec('ALTER TABLE request_logs ADD COLUMN persona_id TEXT');
+  }
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_user ON request_logs(user_id, id DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_timestamp ON request_logs(timestamp DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_correlation_id ON request_logs(correlation_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_persona ON request_logs(persona_id, timestamp DESC)');
   db.exec(`
     CREATE TABLE IF NOT EXISTS paperclip_assignment_outcomes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -553,9 +558,9 @@ export function logRequest(log: RequestLog) {
       INSERT INTO request_logs (
         model, upstream_id, status, duration_ms, prompt_tokens, completion_tokens,
         cache_read_tokens, cache_write_tokens, ttft_ms, itl_ms, kv_cache_kb, cost_usd,
-        user_id, correlation_id, pc_issue_id, pc_agent_id, pc_company_id, pc_priority
+        user_id, correlation_id, pc_issue_id, pc_agent_id, pc_company_id, pc_priority, persona_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     
     stmt.run(
@@ -576,7 +581,8 @@ export function logRequest(log: RequestLog) {
       log.pc_issue_id ?? null,
       log.pc_agent_id ?? null,
       log.pc_company_id ?? null,
-      log.pc_priority ?? null
+      log.pc_priority ?? null,
+      log.persona_id ?? null
     );
 
     try {
@@ -771,6 +777,21 @@ export function getRollingSpendUsd(windowHours = 24, userId?: string): number {
     console.error('Failed to query rolling spend from DB:', err.message);
     throw err;
   }
+}
+
+/** Rolling persona spend (persona budgets); throws on DB failure (fail closed). */
+export function getRollingPersonaSpendUsd(personaId: string, windowHours = 24, userId?: string): number {
+  const db = getDb();
+  const safeHours = Math.max(0.01, Number(windowHours) || 24);
+  const modifier = `-${safeHours} hours`;
+  const row = userId
+    ? (db.prepare(
+        "SELECT COALESCE(SUM(cost_usd), 0) AS total FROM request_logs WHERE persona_id = ? AND user_id = ? AND timestamp >= datetime('now', ?)"
+      ).get(personaId, userId, modifier) as { total?: number } | undefined)
+    : (db.prepare(
+        "SELECT COALESCE(SUM(cost_usd), 0) AS total FROM request_logs WHERE persona_id = ? AND timestamp >= datetime('now', ?)"
+      ).get(personaId, modifier) as { total?: number } | undefined);
+  return Math.max(0, Number(Number(row?.total || 0).toFixed(6)) || 0);
 }
 
 export function getRequestLogs(limit = 50, userId?: string): RequestLog[] {

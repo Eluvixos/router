@@ -23,8 +23,11 @@ function applyCors(req, res) {
         host === 'localhost' ||
         host === '127.0.0.1' ||
         host === '::1' ||
-        u.protocol === 'app:' ||
-        u.protocol === 'vscode-webview:'
+        (process.env.ELUVIX_TRUSTED_WEBVIEW_ORIGINS || '')
+          .split(',')
+          .map((o) => o.trim())
+          .filter(Boolean)
+          .includes(origin)
       ) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');

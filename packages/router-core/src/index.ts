@@ -63,6 +63,7 @@ import {
   type DelegationConfig,
 } from './delegation.js';
 import { createOpenProjectConnector, type OpenProjectConnectorConfig } from './openproject.js';
+import { listNamedApiKeys, tryReserveApiKeySpend } from './auth.js';
 import {
   filterToolsForPersona,
   filterToolChoiceForPersona,
@@ -318,6 +319,8 @@ export interface RouterConfig {
   delegation?: DelegationConfig;
   /** Proactive secretary briefings (Phase 4). */
   briefings?: BriefingsConfig;
+  /** Approvals / domain write-back (file-issue adapter). */
+  approvals?: import('./approvals.js').ApprovalsConfig;
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
 }
@@ -375,6 +378,9 @@ export * from './domain-connectors.js';
 export * from './delegation.js';
 export * from './openproject.js';
 export * from './briefings.js';
+export * from './calendar.js';
+export * from './mockup.js';
+export * from './approvals.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -1494,6 +1500,71 @@ export class Eluvix {
       scopes: options?.scope?.scopes,
       custom: this.config.personas,
     });
+    // Persona budget (opt-in via persona.budget.maxDailySpendUsd):
+    // invalid cap or unreadable spend fails closed; exceeded => 429.
+    if (resolved && resolved.persona.budget?.maxDailySpendUsd !== undefined) {
+      const cap = resolved.persona.budget.maxDailySpendUsd;
+      let spent = Number.POSITIVE_INFINITY;
+      if (typeof cap === 'number' && Number.isFinite(cap) && cap > 0) {
+        try {
+          spent = dbModule.getRollingPersonaSpendUsd(
+            resolved.persona.id, 24, options?.scope?.userId || 'default'
+          );
+        } catch { spent = Number.POSITIVE_INFINITY; }
+      }
+      if (!(spent < (cap as number))) {
+        return new Response(
+          JSON.stringify({ error: {
+            message: `Persona ${resolved.persona.id} daily budget exceeded.`,
+            type: 'budget_exceeded', code: 'persona_budget_exceeded',
+          } }),
+          { status: 429, headers: { 'Content-Type': 'application/json', 'x-eluvix-persona': resolved.persona.id } }
+        );
+      }
+    }
+    // H18: reserve estimated spend at dispatch for capped credentials
+    // so concurrent requests cannot all pass a check-before-spend cap.
+    // Amount = switchyard maxCostPerRequest when set, else a $0.05
+    // estimate. Released in finally after the inner path logs.
+    let releaseReservation: (() => void) | null = null;
+    const credentialId = options?.scope?.credentialId;
+    if (credentialId) {
+      try {
+        const key = listNamedApiKeys().find((k) => k.id === credentialId);
+        if (key && key.maxDailySpendUsd !== undefined) {
+          const maxCost = this.config.switchyard?.maxCostPerRequest;
+          const amount = typeof maxCost === 'number' && Number.isFinite(maxCost) && maxCost > 0 ? maxCost : 0.05;
+          releaseReservation = tryReserveApiKeySpend(
+            credentialId, amount, key.maxDailySpendUsd, key.userId || options?.scope?.userId || 'default'
+          );
+          if (!releaseReservation) {
+            return new Response(
+              JSON.stringify({ error: {
+                message: 'API key daily spend cap would be exceeded by concurrent requests.',
+                type: 'budget_exceeded', code: 'budget-exceeded',
+              } }),
+              { status: 429, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+        }
+      } catch {
+        // Key lookup failure must not break uncapped/legacy dispatch;
+        // resolveBearerToken already enforced the cap at auth time.
+        releaseReservation = null;
+      }
+    }
+    try {
+      return await this.routeChatCompletionWithPersona(request, options, resolved);
+    } finally {
+      releaseReservation?.();
+    }
+  }
+
+  private async routeChatCompletionWithPersona(
+    request: ChatRequest,
+    options: RouteChatCompletionOptions | undefined,
+    resolved: ReturnType<typeof resolvePersona>
+  ): Promise<Response> {
     if (!resolved) {
       return this.routeChatCompletionInner(request, options);
     }
@@ -1567,7 +1638,21 @@ export class Eluvix {
       userId: opts.userId,
       since,
       timeoutMs: opts.timeoutMs ?? this.config.connectors?.timeoutMs,
+      budgetAlertThresholdPct: this.config.connectors?.budgetAlertThresholdPct,
     });
+    // Calendar due reminders + pending approvals need the user too.
+    try {
+      const { createCalendarService, createDbCalendarStore, calendarBriefingSection } = await import('./calendar.js');
+      const { createApprovalService, createDbApprovalStore, pendingApprovalsNeedsUser } = await import('./approvals.js');
+      const cal = calendarBriefingSection(
+        createCalendarService({ store: createDbCalendarStore(dbModule.getDb()) }), opts.userId
+      );
+      const pending = createApprovalService({ store: createDbApprovalStore(dbModule.getDb()), config: this.config.approvals })
+        .listApprovals(opts.userId, 'pending', 10);
+      for (const item of [...cal.needsUser, ...pendingApprovalsNeedsUser(pending)]) {
+        if (!report.needsUser.includes(item) && report.needsUser.length < 10) report.needsUser.push(item);
+      }
+    } catch { /* calendar/approvals are additive; report stands alone */ }
     dbModule.setLastReportAt(opts.userId, report.generatedAt);
     return report;
   }
@@ -1636,7 +1721,9 @@ export class Eluvix {
       // Persona id/scopes come only from the wrapper's validated
       // resolution + proved credential, never request body/metadata.
       personaId: options?.scope?.personaId,
-      scopes: options?.scope?.scopes
+      scopes: options?.scope?.scopes,
+      credentialId: options?.scope?.credentialId,
+      role: options?.scope?.role
     };
     const rawPcCompany = (scope.companyId || '').trim();
     const sanitizedPcCompany = rawPcCompany
@@ -2614,6 +2701,7 @@ export class Eluvix {
           completion_tokens: (cached.response as any)?.usage?.completion_tokens || 0,
           cost_usd: 0,
           user_id: scope.userId,
+          persona_id: scope.personaId,
           ...paperclipLogFields(options?.paperclip),
         });
         return new Response(JSON.stringify(cached.response), {
@@ -2777,6 +2865,7 @@ export class Eluvix {
               itl_ms: undefined,
               kv_cache_kb: 0,
               user_id: scope.userId,
+              persona_id: scope.personaId,
               ...paperclipLogFields(options?.paperclip),
             });
           } else if (
@@ -2839,6 +2928,7 @@ export class Eluvix {
                   kv_cache_kb: 0,
                   cost_usd: consensusUsage?.costUsd ?? 0,
                   user_id: scope.userId,
+                  persona_id: scope.personaId,
                   ...paperclipLogFields(options?.paperclip),
                 });
               }
@@ -3050,6 +3140,7 @@ export class Eluvix {
                   ttft_ms: draftDurationMs,
                   cost_usd: draftCostUsd,
                   user_id: scope?.userId || 'default',
+                  persona_id: scope?.personaId,
                   ...paperclipLogFields(options?.paperclip),
                 });
 
@@ -3734,6 +3825,7 @@ export class Eluvix {
                 kv_cache_kb: kvCacheKb,
                 cost_usd: syncCostUsd,
                 user_id: scope?.userId || 'default',
+                persona_id: scope?.personaId,
                 ...paperclipLogFields(options?.paperclip),
               });
             } else if (
@@ -3794,6 +3886,7 @@ export class Eluvix {
                   kv_cache_kb: kvCacheKb,
                   cost_usd: cost,
                   user_id: scope?.userId || 'default',
+                  persona_id: scope?.personaId,
                   ...paperclipLogFields(options?.paperclip),
                 });
               };
@@ -5880,7 +5973,8 @@ export class Eluvix {
         timeoutMs,
         scope?.userId ?? 'default',
         paperclip,
-        hops
+        hops,
+        scope?.personaId
       );
     }
 
@@ -6200,7 +6294,8 @@ export class Eluvix {
     upstreamTimeoutMs = 60000,
     userId = 'default',
     paperclip?: PaperclipRequestContext,
-    hops = 0
+    hops = 0,
+    personaId?: string
   ): Promise<Response> {
     const startTime = Date.now();
     // The config-supplied cliPath is resolved through the central gate:
@@ -6494,6 +6589,7 @@ export class Eluvix {
               completion_tokens: exactCompletionTokens,
               cost_usd: 0,
               user_id: userId,
+              persona_id: personaId,
               ...paperclipLogFields(paperclip),
             });
             return;
@@ -6559,6 +6655,7 @@ export class Eluvix {
             completion_tokens: exactCompletionTokens,
             cost_usd: 0,
             user_id: userId,
+            persona_id: personaId,
             ...paperclipLogFields(paperclip),
           });
         });
@@ -7157,6 +7254,7 @@ export class Eluvix {
               res.ok ? 256 : 0
             ),
             user_id: options?.userId ?? 'default',
+            persona_id: options?.scope?.personaId,
           });
         } catch {}
         const remotePeerUpstream = res.headers.get('x-eluvix-upstream');
@@ -7239,7 +7337,8 @@ export class Eluvix {
           duration_ms,
           prompt_tokens: estPromptTokens,
           completion_tokens: 0,
-          user_id: options?.userId ?? 'default'
+          user_id: options?.userId ?? 'default',
+          persona_id: options?.scope?.personaId
         });
       } catch {}
       return new Response(
@@ -7326,7 +7425,8 @@ export class Eluvix {
         completion_tokens: imageCompletionTokens,
         ttft_ms: duration_ms,
         cost_usd: imageCostUsd,
-        user_id: options?.userId ?? 'default'
+        user_id: options?.userId ?? 'default',
+        persona_id: options?.scope?.personaId
       });
     } catch {}
 

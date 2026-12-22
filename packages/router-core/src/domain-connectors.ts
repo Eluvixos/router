@@ -1155,36 +1155,7 @@ export function filterSummariesByDomainScope(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Budget alert helper (Phase 4 item)
-// ---------------------------------------------------------------------------
-
-/**
- * Whether a summary-like object reports spend at/over `thresholdPct`
- * (default 80%) of its budget, i.e. the user should be alerted.
- * Reads numeric `spendUsd|spentUsd|currentSpendUsd|spend` and
- * `budgetUsd|monthlyBudgetUsd|limitUsd|budget` fields. The Phase 1
- * Paperclip `ConnectorSummary` carries no spend/budget fields, so this
- * returns false for it today; it becomes live once a connector (or an
- * extended summary type) populates those fields. Missing/invalid
- * numbers or a non-positive budget => false (never alert on no data).
- */
-export function budgetAlertNeedsUser(
-  summary: unknown,
-  thresholdPct: number = 80
-): boolean {
-  if (!isRecord(summary)) return false;
-  const threshold =
-    typeof thresholdPct === 'number' && Number.isFinite(thresholdPct) && thresholdPct > 0
-      ? thresholdPct
-      : 80;
-  const spend = numField([summary], ['spendUsd', 'spentUsd', 'currentSpendUsd', 'spend']);
-  const budget = numField([summary], [
-    'budgetUsd',
-    'monthlyBudgetUsd',
-    'limitUsd',
-    'budget',
-  ]);
-  if (spend === undefined || budget === undefined || budget <= 0) return false;
-  return (spend / budget) * 100 >= threshold;
-}
+// Budget alert helper moved to connectors.ts (avoids an import cycle
+// when composeProgressReport wires it into needsUser); re-exported
+// here for compatibility.
+export { budgetAlertNeedsUser } from './connectors.js';

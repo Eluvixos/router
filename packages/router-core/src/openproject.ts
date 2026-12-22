@@ -43,6 +43,13 @@ export interface OpenProjectConnectorConfig {
   mirrorEnabled?: boolean;
   /** OpenProject project id mirrored work packages are created in. */
   mirrorProjectId?: string | number;
+  /**
+   * OpenProject work-package type id for mirrored packages
+   * (_links.type -> /api/v3/types/<id>). Required when mirrorEnabled:
+   * OpenProject rejects creates without a type (422), so the mirror
+   * refuses up front (fail closed) instead of failing per-goal.
+   */
+  mirrorTypeId?: string | number;
 }
 
 export const OPENPROJECT_ID = 'openproject';
@@ -346,7 +353,10 @@ async function fetchWorkPackages(
   fetchImpl: ConnectorFetch,
   resolved: ResolvedOpenProject,
   signal?: AbortSignal
-): Promise<{ ok: true; packages: OpenProjectWorkPackage[] } | { ok: false; status?: number; reason: string }> {
+): Promise<
+  | { ok: true; packages: OpenProjectWorkPackage[]; total: number; partial: boolean }
+  | { ok: false; status?: number; reason: string }
+> {
   const filters = encodeURIComponent(
     JSON.stringify([{ status: { operator: 'o', values: [] } }])
   );
@@ -357,17 +367,40 @@ async function fetchWorkPackages(
       signal,
       timeoutMs: resolved.timeoutMs,
     });
-  let result = await get(`/api/v3/work_packages?pageSize=100&filters=${filters}`);
-  if (!result.ok && result.status !== 401 && result.status !== 403) {
-    // Older/other instances may reject the filter grammar; one plain retry.
-    result = await get('/api/v3/work_packages?pageSize=100');
+  // Follow HAL pagination (offset = 1-based page) up to the scan cap;
+  // disclose partial coverage when the server total exceeds what was
+  // fetched instead of silently undercounting.
+  const packages: OpenProjectWorkPackage[] = [];
+  let total = 0;
+  let useFilters = true;
+  for (let offset = 1; packages.length < MAX_WORK_PACKAGES_SCANNED; offset++) {
+    const path = useFilters
+      ? `/api/v3/work_packages?pageSize=100&offset=${offset}&filters=${filters}`
+      : `/api/v3/work_packages?pageSize=100&offset=${offset}`;
+    let result = await get(path);
+    if (!result.ok && offset === 1 && useFilters && result.status !== 401 && result.status !== 403) {
+      // Older/other instances may reject the filter grammar; one plain retry.
+      useFilters = false;
+      result = await get('/api/v3/work_packages?pageSize=100&offset=1');
+    }
+    if (!result.ok) {
+      if (offset === 1) return result;
+      break; // later-page failure: report what we have as partial
+    }
+    const page = parseOpenProjectWorkPackages(result.json);
+    if (!page) {
+      if (offset === 1) return { ok: false, reason: 'unrecognized /api/v3/work_packages payload' };
+      break;
+    }
+    const totalRaw = isRecord(result.json) ? result.json.total : undefined;
+    if (typeof totalRaw === 'number' && Number.isFinite(totalRaw)) total = totalRaw;
+    packages.push(...page);
+    if (page.length < 100) break;
+    if (total > 0 && packages.length >= total) break;
   }
-  if (!result.ok) return result;
-  const packages = parseOpenProjectWorkPackages(result.json);
-  if (!packages) {
-    return { ok: false, reason: 'unrecognized /api/v3/work_packages payload' };
-  }
-  return { ok: true, packages };
+  const capped = packages.slice(0, MAX_WORK_PACKAGES_SCANNED);
+  const effectiveTotal = Math.max(total, capped.length);
+  return { ok: true, packages: capped, total: effectiveTotal, partial: effectiveTotal > capped.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -417,10 +450,16 @@ export function createOpenProjectConnector(
       if (counts.blocked > 0) {
         nextActions.push(`Review ${plural(counts.blocked, 'blocked OpenProject work package')}.`);
       }
+      if (fetched.partial) {
+        nextActions.push(
+          `OpenProject list is partial: showing ${fetched.packages.length} of ${fetched.total} work packages.`
+        );
+      }
       const headline =
         `OpenProject: ${plural(counts.open, 'open work package')}, ` +
         `${counts.overdue} overdue, ${counts.dueSoon} due within ${DUE_SOON_DAYS} days, ` +
-        `${counts.blocked} blocked.`;
+        `${counts.blocked} blocked.` +
+        (fetched.partial ? ` (partial: ${fetched.packages.length} of ${fetched.total} shown)` : '');
       return {
         connectorId: OPENPROJECT_ID,
         domain: OPENPROJECT_DOMAIN,
@@ -446,7 +485,6 @@ export interface PaperclipGoalLike {
   companyId?: string;
   companyName?: string;
   status?: string;
-  dueDate?: string;
   description?: string;
 }
 
@@ -498,7 +536,7 @@ async function fetchPaperclipGoals(
       signal,
       timeoutMs: clampTimeoutMs(config.timeoutMs),
     });
-  const companiesResult = await get('/api/companies');
+  const companiesResult = await get('/api/companies?scope=accessible');
   if (!companiesResult.ok) return null;
   const companyRows = Array.isArray(companiesResult.json)
     ? companiesResult.json
@@ -539,7 +577,6 @@ async function fetchPaperclipGoals(
         companyId,
         companyName,
         ...(typeof goal.status === 'string' ? { status: goal.status } : {}),
-        ...(typeof goal.dueDate === 'string' ? { dueDate: goal.dueDate } : {}),
       });
     }
   }
@@ -582,6 +619,15 @@ export async function mirrorPaperclipGoalsToOpenProject(opts: {
   const resolved = await resolveOpenProject(opts.config);
   if (!resolved.ok) {
     return { ...empty, refused: true, reason: resolved.headline };
+  }
+  const typeId = opts.config.mirrorTypeId;
+  if (typeId === undefined || typeId === null || String(typeId).trim() === '') {
+    return {
+      ...empty,
+      refused: true,
+      reason:
+        'OpenProject mirror is enabled but no work-package type id is configured (connectors.openproject.mirrorTypeId); refusing rather than creating typeless packages OpenProject would reject (422).',
+    };
   }
   const projectId = opts.projectId ?? opts.config.mirrorProjectId;
   if (!dryRun && (projectId === undefined || projectId === null || String(projectId).trim() === '')) {
@@ -634,14 +680,17 @@ export async function mirrorPaperclipGoalsToOpenProject(opts: {
     const externalId = mirrorExternalId(goal);
     const body: Record<string, unknown> = {
       subject: mirrorSubject(goal),
-      _links: { project: { href: `/api/v3/projects/${encodeURIComponent(String(projectId))}` } },
+      _links: {
+        project: { href: `/api/v3/projects/${encodeURIComponent(String(projectId))}` },
+        type: { href: `/api/v3/types/${encodeURIComponent(String(typeId))}` },
+      },
       description: {
+        format: 'markdown',
         raw:
           `Mirrored from Paperclip goal ${goal.id}` +
           (goal.companyName ? ` (${goal.companyName})` : '') +
           '. Paperclip is the source of truth; edits here are not synced back.',
       },
-      ...(goal.dueDate ? { dueDate: goal.dueDate } : {}),
     };
     const result = await fetchJson(fetchImpl, `${resolved.value.base}/api/v3/work_packages`, {
       method: 'POST',

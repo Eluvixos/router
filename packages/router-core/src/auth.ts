@@ -31,6 +31,10 @@ export type ApiKeyScope =
   | 'paperclip'
   | 'report'
   | 'delegate'
+  | 'calendar'
+  | 'reminders'
+  | 'mockup'
+  | 'domain-write'
   // Persona/domain scopes (personas Phase 1): `persona:<id>` restricts a
   // key to the listed personas; `domain:<name>` grants read access to a
   // memory/report domain (health/finance/farm/grants/...). Keys without
@@ -311,6 +315,8 @@ export interface NamedApiKey {
   memoryProfile?: string;
   scopes?: ApiKeyScope[];
   expiresAt?: string;
+  /** H10: containment suspension expiry; resolveBearerToken refuses while future. */
+  suspendedUntil?: string;
   maxDailySpendUsd?: number;
   rpm?: number;
   paperclip?: PaperclipKeyPolicy;
@@ -586,6 +592,59 @@ function reservedSpendUsd(keyId: string, nowMs: number): number {
   spendReservations.set(keyId, list);
   return list.reduce((sum, r) => sum + r.amountUsd, 0);
 }
+export function reservedApiKeySpendUsd(keyId: string, nowMs = Date.now()): number {
+  return reservedSpendUsd(keyId, nowMs);
+}
+
+/**
+ * H18 dispatch-time reservation: atomically (in-process) check
+ * rolling spend + outstanding reservations + this amount against the
+ * key cap and reserve. Returns a release fn, or null when the cap
+ * would be exceeded (caller must refuse, 429). Release in a finally
+ * after the request is logged, so actual spend then counts via
+ * request_logs instead of the reservation.
+ */
+export function tryReserveApiKeySpend(
+  keyId: string,
+  amountUsd: number,
+  capUsd: number,
+  userId = 'default',
+  nowMs = Date.now()
+): (() => void) | null {
+  if (!keyId || !(amountUsd > 0) || !Number.isFinite(amountUsd)) return () => {};
+  if (!(typeof capUsd === 'number' && Number.isFinite(capUsd) && capUsd > 0)) return null;
+  let rolling: number;
+  try {
+    rolling = getRollingSpendUsd(24, userId);
+  } catch {
+    return null; // fail closed: cannot prove headroom
+  }
+  if (rolling + reservedSpendUsd(keyId, nowMs) + amountUsd > capUsd) return null;
+  return reserveApiKeySpend(keyId, amountUsd, nowMs);
+}
+
+/** H10: suspend a named key until `untilIso` (containment). Returns false if no such key. */
+export function suspendNamedApiKey(id: string, untilIso: string, appName = 'eluvix'): boolean {
+  const keys = listNamedApiKeys(appName);
+  const target = keys.find((k) => k.id === id);
+  if (!target) return false;
+  target.suspendedUntil = untilIso;
+  writeKeysFileAtomic(getKeysFilePath(appName), keys);
+  return true;
+}
+
+/** H10: clear a key suspension (uncontain). Returns false if no such key. */
+export function clearNamedApiKeySuspension(id: string, appName = 'eluvix'): boolean {
+  const keys = listNamedApiKeys(appName);
+  const target = keys.find((k) => k.id === id);
+  if (!target) return false;
+  if (target.suspendedUntil) {
+    delete target.suspendedUntil;
+    writeKeysFileAtomic(getKeysFilePath(appName), keys);
+  }
+  return true;
+}
+
 export function reserveApiKeySpend(keyId: string, amountUsd: number, nowMs = Date.now()): () => void {
   if (!keyId || !(amountUsd > 0) || !Number.isFinite(amountUsd)) return () => {};
   const entry = { amountUsd, expiresAtMs: nowMs + 10 * 60_000 };
@@ -625,7 +684,7 @@ export function resolveBearerToken(
   options?: ResolveBearerTokenOptions
 ): {
   valid: boolean;
-  reason?: 'invalid-key' | 'expired' | 'insufficient-scope' | 'rate-limited' | 'budget-exceeded';
+  reason?: 'invalid-key' | 'expired' | 'suspended' | 'insufficient-scope' | 'rate-limited' | 'budget-exceeded';
   isAdmin?: boolean;
   userId: string;
   role?: EluvixRole;
@@ -634,6 +693,8 @@ export function resolveBearerToken(
   keyLabel?: string;
   scopes?: ApiKeyScope[];
   expiresAt?: string;
+  /** H10: containment suspension expiry; resolveBearerToken refuses while future. */
+  suspendedUntil?: string;
   maxDailySpendUsd?: number;
   rpm?: number;
   paperclip?: PaperclipKeyPolicy;
@@ -701,6 +762,23 @@ export function resolveBearerToken(
             keyId: entry.id,
             keyLabel: entry.label,
             expiresAt: entry.expiresAt,
+          };
+        }
+      }
+
+      // 1b. H10 containment suspension (unparseable = fail closed).
+      if (entry.suspendedUntil) {
+        const suspMs = Date.parse(entry.suspendedUntil);
+        if (!Number.isFinite(suspMs) || nowMs < suspMs) {
+          return {
+            valid: false,
+            reason: 'suspended',
+            userId: entry.userId || 'default',
+            role: entry.role || 'operator',
+            origin: entry.origin || 'client',
+            keyId: entry.id,
+            keyLabel: entry.label,
+            expiresAt: entry.suspendedUntil,
           };
         }
       }

@@ -417,6 +417,7 @@ export async function executeEmbeddingsForward(
         ttft_ms: duration_ms,
         cost_usd: costUsd,
         user_id: options?.scope?.userId || 'default',
+        persona_id: options?.scope?.personaId,
       });
 
       const remotePeerUpstream =
@@ -750,6 +751,7 @@ export async function executeAudioTranscriptionForward(
           ttft_ms: duration_ms,
           cost_usd: costUsd,
           user_id: options?.scope?.userId || 'default',
+        persona_id: options?.scope?.personaId,
         });
         return new Response(finalText, {
           status: 200,
@@ -782,6 +784,7 @@ export async function executeAudioTranscriptionForward(
         ttft_ms: duration_ms,
         cost_usd: costUsd,
         user_id: options?.scope?.userId || 'default',
+        persona_id: options?.scope?.personaId,
       });
 
       return new Response(JSON.stringify(jsonPayload), {
@@ -1101,6 +1104,7 @@ export async function executeAudioSpeechForward(
         ttft_ms: duration_ms,
         cost_usd: costUsd,
         user_id: options?.scope?.userId || 'default',
+        persona_id: options?.scope?.personaId,
       });
 
       const mimeType = res.headers.get('content-type') || inferAudioMimeType(format);

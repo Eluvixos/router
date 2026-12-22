@@ -1658,7 +1658,12 @@ function generateEluvixConfig(
         timeoutMs: Number(sbData.timeoutMs ?? 30000),
         memoryLimitMb: Number(sbData.memoryLimitMb ?? 512),
         networkPolicy: String(sbData.networkPolicy || 'none'),
-        autoCleanup: sbData.autoCleanup !== false
+        autoCleanup: sbData.autoCleanup !== false,
+        // H1: token distribution is server-side only. The compiled
+        // config carries requireAuth + the proxy endpoint, never an
+        // authToken (any token in node data is dropped here).
+        requireAuth: true,
+        proxyEndpoint: '/api/v1/sandbox/execute'
       }
     : undefined;
 

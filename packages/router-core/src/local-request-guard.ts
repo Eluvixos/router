@@ -27,7 +27,21 @@ export const DESKTOP_ADMIN_TOKEN_FILENAME = 'desktop-admin-token';
  * Next.js middleware's local-origin set, plus `file:` — the desktop
  * renderer itself is a `file://` page.
  */
+/**
+ * S14: webview/app schemes are NOT blanket-trusted (any app/webview
+ * could claim them). Operators allowlist exact origins via
+ * ELUVIX_TRUSTED_WEBVIEW_ORIGINS (comma-separated, e.g.
+ * "vscode-webview://<id>,app://."); default empty = none trusted.
+ */
+export function trustedWebviewOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.ELUVIX_TRUSTED_WEBVIEW_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+}
+
 export function isTrustedLocalOrigin(origin: string): boolean {
+  if (trustedWebviewOrigins().includes(origin.trim())) return true;
   try {
     const url = new URL(origin);
     const host = url.hostname.replace(/^\[|\]$/g, '');
@@ -36,8 +50,6 @@ export function isTrustedLocalOrigin(origin: string): boolean {
       host === '127.0.0.1' ||
       host === '::1' ||
       host === 'eluvix.local' ||
-      url.protocol === 'app:' ||
-      url.protocol === 'vscode-webview:' ||
       url.protocol === 'file:'
     );
   } catch {

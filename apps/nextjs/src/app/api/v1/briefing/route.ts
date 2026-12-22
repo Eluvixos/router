@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { composeBriefing } from '@eluvix/router-core';
+import {
+  composeBriefing, calendarBriefingSection,
+  createDelegationService, createDbDelegationStore, delegatedWorkReportSection,
+} from '@eluvix/router-core';
+import { calendarService } from '@/lib/persona-routes';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
@@ -11,7 +15,7 @@ export const dynamic = 'force-dynamic';
  * GET /api/v1/briefing — `report`-scope key (admin/session pass),
  * readonly blocked, same auth shape as POST /api/v1/report. Returns
  * the composed briefing (progress report + delegated-work/calendar
- * sections, stubbed until wired) plus nextScheduledAt from
+ * sections: calendar + delegated work wired) plus nextScheduledAt from
  * config.briefings.times. There is no internal scheduler: an external
  * scheduler (cron/systemd timer/WatchTalk) polls or triggers this.
  *
@@ -67,8 +71,20 @@ export async function GET(req: Request) {
         scopes: identity.scopes,
         ...(sinceParam !== null ? { since: sinceParam || null } : {}),
       }),
-    // delegatedWork (Slice A) and calendar providers are wired by the
-    // integrator; until then composeBriefing emits honest stub sections.
+    calendar: async () => calendarBriefingSection(calendarService(), identity.userId),
+    delegatedWork: async () => {
+      const { getDb } = await import('@eluvix/router-core');
+      const service = createDelegationService({
+        config: config?.delegation, store: createDbDelegationStore(getDb()),
+      });
+      const delegations = await service.listDelegations(identity.userId, 20);
+      const section = delegatedWorkReportSection(delegations);
+      return {
+        id: 'delegated-work' as const,
+        status: section.status === 'ok' ? 'ok' as const : 'unavailable' as const,
+        headline: section.headline, items: section.blockers, needsUser: section.nextActions,
+      };
+    },
   });
   return NextResponse.json(briefing, {
     headers: { 'x-eluvix-persona': briefing.persona },
