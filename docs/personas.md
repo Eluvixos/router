@@ -1,4 +1,6 @@
-# Eluvix Personas & Secretary Progress Report (Phase 1)
+# Eluvix Personas & Secretary Mode (1.0 → 2.0)
+
+> **Secretary Mode 2.0 is live.** For the complete reference covering `/secretary`, `SecretaryPersonaNode`, `?peek=1`/`?tz=`/`?format=audio` briefings, automatic in-chat tools, bidirectional CalDAV/`.ics` sync, recurring/snoozed reminders, idempotent scheduling, voice safety invariants, diagnostics, MCP tools, and Desktop daemon parity, see **[`apps/githubio/src/app/docs/secretary/page.mdx`](../apps/githubio/src/app/docs/secretary/page.mdx)** (published at `/docs/secretary`) and the offline in-app docs at `/docs` (`secretary-mode`).
 
 Eluvix is growing from a router into distinct personalities with memory.
 Phase 1 lands the persona registry, memory scopes, the domain-connector

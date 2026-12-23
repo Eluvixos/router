@@ -88,6 +88,12 @@ export default function DocsLayout({
                 </Link>
               </li>
               <li>
+                <Link href="/docs/secretary" className="text-slate-400 hover:text-sky-400 transition-colors flex items-center justify-between">
+                  <span>Secretary Mode 2.0</span>
+                  <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded-sm bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">New</span>
+                </Link>
+              </li>
+              <li>
                 <Link href="/docs/playground" className="text-slate-400 hover:text-sky-400 transition-colors">
                   Trace Playground &amp; Datasets
                 </Link>

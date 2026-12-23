@@ -158,6 +158,7 @@ docker compose --profile core --profile inference --profile harnesses --profile 
 - [**Zero-Trust Confidential Silicon (TEE)**](docs/confidential-computing-tee.md): AMD SEV-SNP RMP, Intel TDX S-EPT, NVIDIA H100 `SWIOTLB` vs. B200 `TEE-I/O`, and IETF RATS Dual-Attestation.
 - [**Disaggregated Serving & RDMA Fabrics**](docs/disaggregated-serving-rdma.md): Roofline math, DeepSeek MLA compression, NIXL/Mooncake pipelining, and RoCEv2 tuning.
 - [**Next-Gen Routing Nodes & Agent Mesh**](docs/next-gen-nodes.md): Harness, Memory, Sandbox, KnowledgeBase, Consensus, and Fallback nodes.
+- [**Secretary Mode 2.0**](apps/githubio/src/app/docs/secretary/page.mdx): Full guide to `/secretary`, `SecretaryPersonaNode`, spoken briefings, in-chat tool loop, bidirectional CalDAV/`.ics` sync, recurring reminders, approvals & voice safety, and MCP tools.
 - [**Personas & Secretary Progress Report**](docs/personas.md): Coder/designer/secretary personas with memory scopes, domain connectors (Paperclip, GitHub), and the voice-ready progress report for WatchTalk.
 - [**Paperclip Integration & E2E Runbook**](docs/paperclip/e2e.md): `eluvix/*` virtual Switchyard models, `eluvix_local` OpenCode adapter, `@eluvix/paperclip-plugin`, HMAC context signing, and offline E2E harness.
 - [**Modular Docker Compose Guide**](docs/docker-modular-compose.md): Pick-and-choose deployment recipes and profile management.

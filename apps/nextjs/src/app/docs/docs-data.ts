@@ -1351,4 +1351,78 @@ curl https://127.0.0.1:3588/api/v1/chat/completions \\
       ],
     },
   },
+  {
+    id: 'secretary-mode',
+    title: 'Secretary Mode 2.0',
+    category: 'Agent Ecosystem',
+    icon: '🗓️',
+    badge: 'NEW',
+    summary: 'Voice-first executive briefings (?peek=1, ?tz=, ?format=audio), automatic scope-gated in-chat tool loop, recurring/snoozed reminders, SSRF-guarded bidirectional CalDAV & .ics sync, idempotent scheduler, and tap-to-approve queue.',
+    content: {
+      overview: 'Secretary Mode 2.0 turns Eluvix into a voice-first executive assistant accessible via the /secretary console, the SecretaryPersonaNode in the Eluvix Visual Node Routing Editor (/editor), Configurator key presets (/configurator), REST API (/api/v1/*), Desktop daemon (/v1/*), and 4 MCP tools plus eluvix://briefing/latest.',
+      subsections: [
+        {
+          title: 'Key Scopes & Presets',
+          body: 'Dynamic scope validation (isValidApiKeyScope) supports persona:<id> and domain:<name> scopes. Unknown persona IDs fail closed (400 unknown_persona); ungranted personas fail closed (403 persona_forbidden).',
+          table: {
+            headers: ['Preset', 'Scopes Granted'],
+            rows: [
+              ['WatchTalk Secretary', 'chat, audio, report, delegate, calendar, reminders, domain-write, persona:secretary (plus optional domain:* selections)'],
+              ['Coder Agent', 'chat, mcp, persona:coder, domain:code'],
+              ['Designer Agent', 'chat, images, mockup, persona:designer, domain:design'],
+            ],
+          },
+        },
+        {
+          title: 'Briefings & Spoken Audio (/api/v1/briefing)',
+          body: 'GET /api/v1/briefing composes a deterministic 4-section executive briefing (progress, delegated-work, calendar, approvals) with no LLM call. Pass ?peek=1 for non-destructive previews, ?tz=<IANA> for timezone-aware calendar boundaries, ?since=<iso> for custom delta windows, and ?format=audio (requires audio + report scopes) to synthesize spokenSummary via TTS (default voice af_bella). POST /api/v1/briefing/speak accepts custom text or composes a briefing directly.',
+          code: {
+            language: 'bash',
+            content: `# Non-destructive briefing preview in America/Chicago
+curl -sS "https://127.0.0.1:3588/api/v1/briefing?peek=1&tz=America/Chicago" \\
+  -H "Authorization: Bearer $SECRETARY_KEY"
+
+# Spoken MP3 briefing (requires report + audio scopes)
+curl -sS "https://127.0.0.1:3588/api/v1/briefing?peek=1&format=audio&audio_format=mp3" \\
+  -H "Authorization: Bearer $SECRETARY_KEY" -o briefing.mp3`,
+          },
+          note: 'The idempotent SQLite scheduler (briefing_deliveries) ensures each (userId, YYYY-MM-DDTHH:MM@timezone) slot fires at most once across restarts. Unsigned non-loopback briefing.ready webhooks are refused.',
+        },
+        {
+          title: 'Automatic In-Chat Tool Loop',
+          body: 'Requests with x-eluvix-persona: secretary (or body persona: "secretary") automatically receive a scope-intersected subset of the 15 built-in Secretary tools with a bounded 2-hop tool loop. Send header x-eluvix-secretary-tools: off to disable injection for a request. Tool outputs are scanned with scanToolOutputSecrets and truncated to 8,000 characters.',
+          table: {
+            headers: ['Scope', 'Tools'],
+            rows: [
+              ['report', 'report_get, briefing_get'],
+              ['calendar', 'calendar_list, calendar_create_event, calendar_sync'],
+              ['reminders', 'reminders_list, reminders_create, reminders_complete, reminders_snooze'],
+              ['delegate', 'delegate_list, delegate_create'],
+              ['domain-write', 'approvals_list, approvals_create, approvals_decide_voice'],
+              ['memory', 'secretary_remember_preference'],
+            ],
+          },
+        },
+        {
+          title: 'Calendar Sync & Recurring Reminders',
+          body: 'POST /api/v1/calendar/sync syncs read-only .ics feeds and bidirectional CalDAV. Outbound CalDAV PUT/DELETE writes require both config.calendar.caldav.writeEnabled=true and the domain-write scope (bidirectional downgrades to pull without domain-write; explicit push returns 403). PATCH /api/v1/reminders/:id supports action: "complete" (advances dueAt for daily/weekdays/weekly/monthly recurrence) and action: "snooze" (minutes or until).',
+        },
+        {
+          title: 'Approvals & Voice Safety Boundary',
+          body: 'Approvals are payload-hashed, expiring, and decided idempotently. approvals_decide_voice hardcodes channel: "voice" and ignores any channel argument from the LLM. Write adapters default to approvalsWriteEnabled: false and approvalsDryRun: true. ZTAgent cross-gates /api/v1/approvals/:id/decide and /api/v1/delegate when active.',
+          table: {
+            headers: ['Category', 'Action Kinds'],
+            rows: [
+              ['Voice-Approvable', 'file-issue, run-report, delegate-work, reminder-complete'],
+              ['Tap-to-Approve Only', 'merge, github-merge-pr (SHA-pinned), deploy, payment, publish, health-write, finance-write, close-delegation, openproject-work-package'],
+            ],
+          },
+        },
+        {
+          title: 'Visual Node, Diagnostics & MCP Tools',
+          body: 'SecretaryPersonaNode exposes times, timezone, schedulerEnabled, webhookUrl, webhookSecret, ttsVoice (default af_bella), approvalsWriteEnabled, approvalsDryRun, caldav, and icsFeedUrl. Diagnostics report SECRETARY_INVALID_TIME, SECRETARY_WEBHOOK_MISSING_URL, and SECRETARY_INSECURE_CALDAV_WRITE. MCP exposes eluvix_secretary_briefing, eluvix_secretary_calendar, eluvix_secretary_reminders, eluvix_secretary_approvals, and resource eluvix://briefing/latest. DesktopRouterServer mirrors /v1/briefing, /v1/calendar/sync, /v1/keys, and /v1/reminders/:id.',
+        },
+      ],
+    },
+  },
 ];
