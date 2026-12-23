@@ -52,6 +52,16 @@ jobs:
     - name: Build Paperclip Plugin & Adapter
       run: pnpm --filter @eluvix/paperclip-plugin build && pnpm --filter @eluvix/paperclip-adapter build
 
+    # The plugin/adapter unit suites were built but never run in CI, so
+    # a red suite (adapter redactSecrets, Dec 2026) stayed invisible
+    # until a manual run. Adapter tests import router-core/dist, which
+    # the Build Router Core step above already produced.
+    - name: Run Unit Tests (Paperclip Plugin)
+      run: pnpm --filter @eluvix/paperclip-plugin test
+
+    - name: Run Unit Tests (Paperclip Adapter)
+      run: pnpm --filter @eluvix/paperclip-adapter test
+
     - name: Run Offline Paperclip E2E
       run: node scripts/paperclip-e2e.mjs
 
@@ -76,9 +86,7 @@ jobs:
     # Hunt-2 L27: lint both Next.js apps. githubio previously defined a
     # `lint` script but shipped no ESLint config (so `next lint` would
     # prompt interactively); it now uses the same config as nextjs, and
-    # two unused imports it flagged were removed. Desktop has no test or
-    # lint harness at all, so it stays ungated — desktop tests are a
-    # follow-up, not something to fabricate here.
+    # two unused imports it flagged were removed.
     - name: Lint Next.js Dashboard
       run: pnpm --filter nextjs lint
 
@@ -92,6 +100,11 @@ jobs:
 
     - name: Build Desktop Application
       run: pnpm --filter @eluvix/desktop build
+
+    # Desktop unit tests existed but were never run in CI (same gap as
+    # the paperclip suites above).
+    - name: Run Unit Tests (Desktop)
+      run: pnpm --filter @eluvix/desktop test
 
     # Hunt-3 D-H3-01: the changelog once advertised four releases that
     # never shipped (v1.1.0-v1.3.1) while omitting the four that did.
