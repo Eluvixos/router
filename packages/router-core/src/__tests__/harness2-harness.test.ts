@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   Eluvix,
   forwardHarness2Harness,
@@ -472,4 +473,23 @@ describe('harness2 process-group kill', () => {
     await expect(promise).rejects.toThrow('Client aborted');
     await expectGrandchildDead(upstream);
   }, 20000);
+});
+
+describe('shipped runner OpenCode provider config shape', () => {
+  // Regression: the runner originally wrote the OpenCode v2 config shape
+  // ("providers" + "@opencode/ai/providers/openai-compatible"), which
+  // Harness²'s pinned OpenCode v1.14.18 rejects at startup with
+  // 'Configuration is invalid … Unrecognized key: "providers"'
+  // (found live on pallando, 2026-12-22). The workspace opencode.json
+  // must use the v1 shape: "provider" + "@ai-sdk/openai-compatible" +
+  // options.baseURL/apiKey env reference.
+  it('writes the v1 provider shape the pinned OpenCode accepts', () => {
+    const runnerPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'harness2-runner.py');
+    const source = fs.readFileSync(runnerPath, 'utf8');
+    expect(source).toContain('"provider": {');
+    expect(source).toContain('"npm": "@ai-sdk/openai-compatible"');
+    expect(source).toContain('"apiKey": "{env:ELUVIX_API_KEY}"');
+    expect(source).not.toContain('"providers"');
+    expect(source).not.toContain('@opencode/ai/providers');
+  });
 });

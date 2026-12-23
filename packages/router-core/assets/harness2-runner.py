@@ -375,12 +375,14 @@ class EluvixTaskAdapter:
                 json.dumps(
                     {
                         "$schema": "https://opencode.ai/config.json",
-                        "providers": {
+                        "provider": {
                             "eluvix": {
                                 "name": "Eluvix",
-                                "env": ["ELUVIX_API_KEY"],
-                                "package": "@opencode/ai/providers/openai-compatible",
-                                "settings": {"baseURL": self.job["gateway_url"]},
+                                "npm": "@ai-sdk/openai-compatible",
+                                "options": {
+                                    "baseURL": self.job["gateway_url"],
+                                    "apiKey": "{env:ELUVIX_API_KEY}",
+                                },
                                 "models": models,
                             }
                         },

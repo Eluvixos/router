@@ -91,7 +91,6 @@ export default function SecretaryConsolePage() {
   const [delBody, setDelBody] = useState('');
 
   const refreshAll = useCallback(async (commitBriefing = false) => {
-    setErrorMsg('');
     try {
       const bUrl = commitBriefing
         ? `/api/v1/briefing?tz=${encodeURIComponent(browserTz)}`
@@ -108,14 +107,21 @@ export default function SecretaryConsolePage() {
       if (dRes.ok) setDelegations((await dRes.json()).delegations ?? []);
       if (cRes.ok) setEvents((await cRes.json()).events ?? []);
       if (rRes.ok) setReminders((await rRes.json()).reminders ?? []);
+      setErrorMsg('');
       if (commitBriefing) setStatusMsg('Briefing report window committed.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load Secretary console data.');
     }
   }, [browserTz]);
 
+  // Initial fetch. Kicked off from a timer callback rather than
+  // synchronously in the effect body (react-hooks/set-state-in-effect);
+  // the first load still starts before the next paint.
   useEffect(() => {
-    void refreshAll(false);
+    const timer = setTimeout(() => {
+      void refreshAll(false);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [refreshAll]);
 
   const handlePlayBriefing = async () => {
