@@ -64,11 +64,49 @@ Outputs:
 - **Portable .exe**
 
 ### macOS
+
+CI only builds the macOS leg on version tags and release dispatches (GitHub's hosted macOS runners intermittently fail to be acquired at all, which used to turn PRs and `main` red with zero steps run). For PR-time or local verification, build it on a Mac:
+
+**Prerequisites**
+
+- macOS on Apple Silicon or Intel
+- Xcode Command Line Tools (`xcode-select --install`) — `electron-builder` rebuilds native dependencies (better-sqlite3, via `@eluvix/router-core`) for Electron
+- Node.js 22.24.0 (pinned in `.nvmrc`; `engines` requires `>=22`)
+- pnpm 11.24.0 (pinned in `packageManager`) — `corepack enable` picks it up automatically
+
+**Build**
+
 ```bash
-pnpm --filter @eluvix/desktop run dist:mac
+git clone https://github.com/Eluvixrouter/eluvix.git
+cd eluvix
+pnpm install --frozen-lockfile
+
+# Build the shared routing engine first — the desktop app consumes its dist/
+pnpm --filter @eluvix/router-core build
+
+# Compile + package the desktop app (unsigned; see below)
+CSC_IDENTITY_AUTO_DISCOVERY=false pnpm --filter @eluvix/desktop run dist:mac
 ```
-Outputs:
-- **.dmg** disk image (Apple Silicon and Intel architectures)
+
+Outputs land in `apps/desktop/release/` (per `directories.output` in `apps/desktop/electron-builder.yml`), named `Eluvix-<version>-mac-<arch>.<ext>`:
+
+- **.dmg** disk image — `arm64` (Apple Silicon) and `x64` (Intel)
+- **.zip** archive — `arm64` and `x64`
+
+Both architectures are always built; there is no separate per-arch script. To iterate without packaging, run from source instead:
+
+```bash
+pnpm --filter @eluvix/desktop build
+pnpm --filter @eluvix/desktop start
+```
+
+**Unsigned-build caveats**
+
+No Apple Developer ID is provisioned yet, so `identity: null` in `electron-builder.yml` makes every macOS build unsigned (hardened runtime and Gatekeeper assessment are already enabled so the build is ready to sign later). `CSC_IDENTITY_AUTO_DISCOVERY=false` — the same setting CI uses — stops electron-builder from hunting for a signing identity in your keychain. Consequences:
+
+- Gatekeeper will refuse a downloaded copy on first launch ("Apple cannot check it for malicious software" / "app is damaged"). Right-click the app and choose **Open**, or clear the quarantine flag: `xattr -dr com.apple.quarantine /Applications/Eluvix.app`
+- There is no notarization and no auto-update (electron-updater is not wired); updates ship as new release artifacts, with minisign-signed `SHA256SUMS.txt` as the verification channel.
+- Signing/notarization is operator provisioning work: it needs a Developer ID certificate and notarization credentials, after which `identity` in `electron-builder.yml` is set and the CI macOS leg (tags/release dispatches) produces signed builds.
 
 ---
 
