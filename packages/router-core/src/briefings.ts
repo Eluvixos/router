@@ -274,6 +274,84 @@ export async function recordDesignerPreference(
 }
 
 // ---------------------------------------------------------------------------
+// Secretary preference memory (persona:secretary partition)
+// ---------------------------------------------------------------------------
+
+export interface SecretaryPreferenceInput {
+  userId: string;
+  kind: 'preference' | 'rule' | 'schedule';
+  /** What the preference/rule is about, e.g. 'morning briefing' / 'quiet hours'. */
+  subject: string;
+  /** The preference or rule itself, in the user's words where possible. */
+  detail: string;
+  now?: Date;
+}
+
+export interface SecretaryPreferenceMemory {
+  /** Storage partition: `<user>::persona:secretary`. */
+  partition: string;
+  scope: 'persona:secretary';
+  /** Turn shape ContextProvider.remember() accepts. */
+  turn: { user: { role: 'user'; content: string }; assistant: string };
+  /** RequestScope-shaped scope for remember(); userId is the partition. */
+  requestScope: { userId: string; origin: 'client'; personaId: 'secretary' };
+  text: string;
+}
+
+/**
+ * Pure builder for a secretary preference/rule/schedule memory record.
+ * Throws on empty subject/detail (fail closed — never store noise).
+ */
+export function buildSecretaryPreferenceMemory(
+  input: SecretaryPreferenceInput
+): SecretaryPreferenceMemory {
+  const subject = cleanMemoryText(input.subject, 200);
+  const detail = cleanMemoryText(input.detail, 1000);
+  if (!subject || !detail) {
+    throw new Error('Secretary preference memory requires a non-empty subject and detail.');
+  }
+  const partition = personaMemoryPartition(input.userId, 'secretary');
+  const label =
+    input.kind === 'rule'
+      ? 'Rule'
+      : input.kind === 'schedule'
+        ? 'Schedule preference'
+        : 'Preference';
+  const text = `Secretary ${input.kind} — ${subject}: ${detail}`;
+  return {
+    partition,
+    scope: 'persona:secretary',
+    turn: {
+      user: { role: 'user', content: `${label} (${subject}): ${detail}` },
+      assistant: `Noted. I'll remember this secretary ${input.kind} for ${subject}.`,
+    },
+    requestScope: { userId: partition, origin: 'client', personaId: 'secretary' },
+    text,
+  };
+}
+
+/**
+ * Record a secretary preference via an injected remember().
+ * No provider = explicit { stored: false }, never a silent pretend-write.
+ */
+export async function recordSecretaryPreference(
+  input: SecretaryPreferenceInput,
+  deps: {
+    remember?: (
+      turn: SecretaryPreferenceMemory['turn'],
+      scope: SecretaryPreferenceMemory['requestScope']
+    ) => Promise<void>;
+  } = {}
+): Promise<{ stored: boolean; partition: string; reason?: string }> {
+  const memory = buildSecretaryPreferenceMemory(input);
+  if (!deps.remember) {
+    return { stored: false, partition: memory.partition, reason: 'no memory provider wired' };
+  }
+  await deps.remember(memory.turn, memory.requestScope);
+  return { stored: true, partition: memory.partition };
+}
+
+// ---------------------------------------------------------------------------
 // Briefings
 // ---------------------------------------------------------------------------
 
@@ -288,10 +366,14 @@ export interface BriefingsConfig {
   webhookUrl?: string;
   /** Literal secret or SecretRef (`env:BRIEFING_WEBHOOK_SECRET`, ...). */
   webhookSecret?: string;
+  /** Enable the internal idempotent webhook scheduler daemon. Default false. */
+  schedulerEnabled?: boolean;
+  /** Target user id for scheduled briefings. Default 'default'. */
+  userId?: string;
 }
 
 export interface BriefingSection {
-  id: 'progress' | 'delegated-work' | 'calendar';
+  id: 'progress' | 'delegated-work' | 'calendar' | 'approvals';
   status: 'ok' | 'unavailable';
   headline: string;
   items: string[];
@@ -378,6 +460,8 @@ export interface BriefingDeps {
   delegatedWork?: () => Promise<BriefingSection>;
   /** Calendar section provider (calendar.ts); absent = honest stub. */
   calendar?: () => Promise<BriefingSection>;
+  /** Pending approvals section provider (approvals.ts); appended only when provided. */
+  approvals?: () => Promise<BriefingSection>;
 }
 
 const DELEGATED_STUB: BriefingSection = {
@@ -390,6 +474,12 @@ const CALENDAR_STUB: BriefingSection = {
   id: 'calendar',
   status: 'unavailable',
   headline: 'Calendar section is unavailable right now.',
+  items: [],
+};
+const APPROVALS_STUB: BriefingSection = {
+  id: 'approvals',
+  status: 'unavailable',
+  headline: 'Approvals section is unavailable right now.',
   items: [],
 };
 
@@ -445,25 +535,34 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
       return { ...stub, items: [] };
     }
   };
-  const [delegated, calendar] = await Promise.all([
+  const [delegated, calendar, approvals] = await Promise.all([
     safeSection(deps.delegatedWork, DELEGATED_STUB),
     safeSection(deps.calendar, CALENDAR_STUB),
+    deps.approvals ? safeSection(deps.approvals, APPROVALS_STUB) : Promise.resolve(null),
   ]);
 
+  const sections: BriefingSection[] = [progressSection, delegated, calendar];
+  if (approvals) sections.push(approvals);
+
   const needsUser = [...(report?.needsUser ?? [])];
-  for (const item of [...(delegated.needsUser ?? []), ...(calendar.needsUser ?? [])]) {
+  for (const item of [
+    ...(delegated.needsUser ?? []),
+    ...(calendar.needsUser ?? []),
+    ...(approvals?.needsUser ?? []),
+  ]) {
     if (!needsUser.includes(item)) needsUser.push(item);
   }
   const spoken = [progressSection.headline];
   if (delegated.status === 'ok') spoken.push(delegated.headline);
   if (calendar.status === 'ok') spoken.push(calendar.headline);
+  if (approvals && approvals.status === 'ok' && approvals.headline) spoken.push(approvals.headline);
 
   return {
     generatedAt: now.toISOString(),
     persona,
     enabled,
     nextScheduledAt: next ? next.toISOString() : null,
-    sections: [progressSection, delegated, calendar],
+    sections,
     spokenSummary: spoken.join(' ').replace(/\s+/g, ' ').trim(),
     needsUser,
     ...(report ? { report } : {}),

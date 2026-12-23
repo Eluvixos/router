@@ -126,3 +126,11 @@ The **Loop Guard** pipeline stage enforces:
 2. **Hop Counting**: Each proxy hop through Eluvix increments the `x-eluvix-hops` tracking counter.
 3. **Threshold Enforcement**: When `x-eluvix-hops` reaches or exceeds the configured limit (default: `2`), the request is rejected immediately with an HTTP `429 Too Many Requests` error and an `agent_recursion_limit_exceeded` code.
 
+---
+
+## Secretary Mode 2.0 Safety Invariants
+
+- **Hard Voice-vs-Tap Approval Boundary**: The automatic in-chat `approvals_decide_voice` tool hardcodes `channel: "voice"` and ignores any LLM-supplied `channel` argument. Voice may approve only `file-issue`, `run-report`, `delegate-work`, and `reminder-complete`. High-impact kinds (`merge`, `github-merge-pr`, `deploy`, `payment`, `publish`, `health-write`, `finance-write`, `close-delegation`, `openproject-work-package`) strictly require human `tap` or authorized `api` approval.
+- **CalDAV & `.ics` SSRF / HTTPS Enforcement**: Every external calendar fetch runs through `validateUpstreamHttpEndpoint` and `fetchWithPinnedDnsAndRedirects`, requires `https://` off-loopback, verifies same-origin `remoteHref` values, and gates outbound `PUT`/`DELETE` writes behind `calendar.caldav.writeEnabled === true` plus `domain-write` scope.
+- **ZTAgent Cross-Gating**: When `ztAgent.enabled` is true, `POST /api/v1/delegate`, `POST /api/v1/approvals`, and `POST /api/v1/approvals/:id/decide` run through `evaluateZtAgentGate` and block contained identities with HTTP `403` (`ztagent_denied`).
+

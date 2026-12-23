@@ -13,8 +13,23 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const c = await caller(req); if (!c.ok) return c.response;
   const parsed = await parseJsonBody(req); if (!parsed.ok) return parsed.response;
-  try { return NextResponse.json(calendarService().updateReminder(c.identity.userId, (await ctx.params).id, parsed.body)); }
-  catch (err) { return personaErrorResponse(err); }
+  const id = (await ctx.params).id;
+  const body = parsed.body ?? {};
+  try {
+    const svc = calendarService();
+    if (body.action === 'complete') {
+      return NextResponse.json(svc.completeReminder(c.identity.userId, id));
+    }
+    if (body.action === 'snooze') {
+      return NextResponse.json(
+        svc.snoozeReminder(c.identity.userId, id, {
+          until: typeof (body.until ?? body.snoozedUntil) === 'string' ? (body.until ?? body.snoozedUntil) : undefined,
+          minutes: typeof body.minutes === 'number' ? body.minutes : undefined,
+        })
+      );
+    }
+    return NextResponse.json(svc.updateReminder(c.identity.userId, id, body));
+  } catch (err) { return personaErrorResponse(err); }
 }
 export const PUT = PATCH;
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {

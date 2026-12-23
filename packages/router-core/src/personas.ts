@@ -139,25 +139,34 @@ export const BUILTIN_PERSONAS: Persona[] = [
     systemPrompt:
       'You are the Secretary persona of Eluvix, a calm general secretary answering mostly by voice. ' +
       'Keep spoken answers short: lead with the headline, then at most a few concrete facts, and offer detail only if asked. ' +
-      'You are read-only: report status, read the calendar, and manage reminders, but never change code, money, health, or finance records. ' +
-      'If asked to do something outside that scope, say so plainly and offer to file an issue or run a report instead.',
+      'Use the built-in secretary tools when available to fetch live briefings, check or update calendar events and reminders, delegate scoped tasks, and queue or voice-approve permitted items. ' +
+      'Never change code, merge, deploy, publish, spend money, or modify health/finance records directly — those always require explicit human tap-to-approve confirmation.',
     voice: 'persona-secretary',
     modelTier: {
       defaultTier: 'fast-local',
       escalationTier: 'heavy-reasoning',
       virtualModel: 'eluvix/fast-local',
     },
-    toolAllowlist: ['report', 'calendar', 'reminders'],
+    toolAllowlist: ['report', 'briefing', 'calendar', 'reminders', 'delegate', 'approvals', 'memory'],
     memoryScopes: ['shared', 'persona:secretary'],
     // No domains by default: health/finance/etc. access is granted per key
     // via `domain:<name>` scopes, never baked into the persona.
     domainScopes: [],
     budget: {},
     approvalRules: {
-      requireApprovalFor: ['merge', 'payment', 'health-write', 'finance-write'],
-      // Voice may only approve filing an issue or running a report — never
-      // merge, payment, health-write, or finance-write.
-      voiceApprovalAllowedFor: ['file-issue', 'run-report'],
+      requireApprovalFor: [
+        'merge',
+        'github-merge-pr',
+        'deploy',
+        'payment',
+        'publish',
+        'health-write',
+        'finance-write',
+        'openproject-work-package',
+      ],
+      // Voice may only approve low-risk actions — never merge, deploy,
+      // payment, publish, health-write, finance-write, or external work packages.
+      voiceApprovalAllowedFor: ['file-issue', 'run-report', 'delegate-work', 'reminder-complete'],
     },
     readOnly: true,
   },

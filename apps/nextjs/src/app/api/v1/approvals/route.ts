@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { hasDomainWriteScopes, pendingApprovalsNeedsUser } from '@eluvix/router-core';
-import { approvalService, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
+import { approvalService, checkSecretaryZtAgentGate, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /** Approvals: POST create pending (payload-hashed), GET list. Key needs domain-write + persona:secretary. */
 export async function GET(req: Request) {
@@ -17,6 +17,13 @@ export async function POST(req: Request) {
   if (!caller.ok) return caller.response;
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.response;
+  const ztDenial = await checkSecretaryZtAgentGate(
+    caller.identity,
+    'approvals.create',
+    '/api/v1/approvals',
+    [parsed.body?.kind, parsed.body?.title, JSON.stringify(parsed.body?.payload ?? {})].join('\n')
+  );
+  if (ztDenial) return ztDenial;
   try {
     const approval = approvalService().createApproval(caller.identity.userId, parsed.body);
     return NextResponse.json(approval, { status: 201 });

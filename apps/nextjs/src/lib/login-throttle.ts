@@ -50,6 +50,13 @@ export function recordLoginFailure(
   const lockoutMs = lockoutForFailure(record.failures);
   record.lockedUntil = lockoutMs > 0 ? now + lockoutMs : record.lockedUntil;
   records.set(key, record);
+  if (records.size > 10_000) {
+    for (const [k, v] of records) {
+      if (v.lockedUntil <= now && now - v.lastFailureAt > MAX_LOCKOUT_MS) {
+        records.delete(k);
+      }
+    }
+  }
   return { failures: record.failures, lockoutMs };
 }
 

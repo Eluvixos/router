@@ -100,6 +100,12 @@ export default function RoutingEditorPage() {
             <span>⚙️</span> Harness Studio
           </Link>
           <Link
+            href="/secretary"
+            className="bg-indigo-500/20 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-400/40 font-semibold text-xs px-3 py-1.5 rounded-lg transition flex items-center gap-1.5"
+          >
+            <span>🎙️</span> Secretary
+          </Link>
+          <Link
             href="/playground"
             className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 font-semibold text-xs px-3 py-1.5 rounded-lg transition flex items-center gap-1.5"
           >

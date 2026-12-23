@@ -38,7 +38,7 @@ function cacheSecret(key: string, value: string, expiresAtMs: number): void {
 // own upstream/HMAC secrets that way (e.g. env:PAPERCLIP_ELUVIX_HMAC_SECRET
 // is the documented Paperclip HMAC reference), and denying the whole
 // namespace broke legitimate SecretRefs (paperclip-e2e).
-const ENV_SECRET_DENY = /^(ADMIN_PASSWORD|LEGACY_ADMIN_PASSWORD|NEXTAUTH_SECRET|AWS_.*|GOOGLE_APPLICATION_CREDENTIALS|GCP_.*|AZURE_.*|BAO_.*|VAULT_.*|ELUVIX_ADMIN.*|.*_ADMIN_PASSWORD)$/;
+const ENV_SECRET_DENY = /^(ADMIN_PASSWORD|LEGACY_ADMIN_PASSWORD|NEXTAUTH_SECRET|AWS_.*|GOOGLE_APPLICATION_CREDENTIALS|GCP_.*|AZURE_.*|BAO_.*|VAULT_.*|ELUVIX_ADMIN.*|.*_ADMIN_PASSWORD)$/i;
 
 /**
  * Classifies whether a credential string is a Secret Reference URI (`env:`, `file:`,

@@ -1327,9 +1327,49 @@ print(response.choices[0].message.content)
                   </div>
 
                   <div>
-                    <div className="text-[11px] text-slate-400 mb-1.5">Granted Scopes</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <div className="text-[11px] text-slate-400">Granted Scopes</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKeyLabel('WatchTalk Secretary');
+                            setKeyScopes(['chat', 'audio', 'report', 'delegate', 'calendar', 'reminders', 'domain-write', 'persona:secretary']);
+                          }}
+                          className="text-[10px] px-2 py-0.5 rounded-sm bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 hover:bg-indigo-500/30 font-mono"
+                        >
+                          WatchTalk Secretary Preset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKeyLabel('Coder Agent');
+                            setKeyScopes(['chat', 'mcp', 'persona:coder', 'domain:code']);
+                          }}
+                          className="text-[10px] px-2 py-0.5 rounded-sm bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 font-mono"
+                        >
+                          Coder Preset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKeyLabel('Designer Agent');
+                            setKeyScopes(['chat', 'images', 'mockup', 'persona:designer', 'domain:design']);
+                          }}
+                          className="text-[10px] px-2 py-0.5 rounded-sm bg-pink-500/20 border border-pink-400/40 text-pink-200 hover:bg-pink-500/30 font-mono"
+                        >
+                          Designer Preset
+                        </button>
+                      </div>
+                    </div>
                     <div className="flex flex-wrap gap-2">
-                      {['chat', 'paperclip', 'embeddings', 'audio', 'mcp', 'evals:live', 'export', 'batches', 'rerank', 'prompts', 'webhooks', 'admin:config'].map(
+                      {[
+                        'chat', 'paperclip', 'embeddings', 'audio', 'images', 'mcp', 'evals:live', 'export',
+                        'batches', 'rerank', 'prompts', 'webhooks', 'admin:config',
+                        'report', 'delegate', 'calendar', 'reminders', 'mockup', 'domain-write',
+                        'persona:secretary', 'persona:coder', 'persona:designer',
+                        'domain:code', 'domain:design', 'domain:projects', 'domain:health', 'domain:finance', 'domain:farm', 'domain:grants',
+                      ].map(
                         (s) => (
                           <label
                             key={s}

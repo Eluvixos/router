@@ -188,6 +188,41 @@ export function decompileConfigToGraph(config: RouterConfig): {
     prevPipelineNodeId = ztId;
   }
 
+  if (
+    config.briefings?.enabled ||
+    config.calendar?.caldav?.enabled ||
+    (Array.isArray(config.calendar?.icsFeeds) && config.calendar.icsFeeds.length > 0)
+  ) {
+    const secId = 'secretary-1';
+    nodes.push({
+      id: secId,
+      type: 'secretaryPersonaNode',
+      position: { x: 600, y: 820 },
+      data: {
+        enabled: config.briefings?.enabled !== false,
+        times: Array.isArray(config.briefings?.times) ? config.briefings.times : ['08:00', '17:30'],
+        timezone: config.briefings?.timezone || config.calendar?.timezone || 'UTC',
+        schedulerEnabled: Boolean(config.briefings?.schedulerEnabled),
+        ...(config.briefings?.webhookUrl ? { webhookUrl: config.briefings.webhookUrl } : {}),
+        ttsVoice: (config as any)?.audio?.personaVoices?.['persona-secretary'] || 'af_bella',
+        approvalsWriteEnabled: Boolean(config.approvals?.writeEnabled),
+        approvalsDryRun: config.approvals?.dryRun !== false,
+        ...(config.calendar?.icsFeeds?.[0]?.url
+          ? { icsFeedUrl: config.calendar.icsFeeds[0].url }
+          : {}),
+        ...(config.calendar?.caldav
+          ? { caldav: { ...config.calendar.caldav } }
+          : {}),
+      },
+    });
+    edges.push({
+      id: `e-${prevPipelineNodeId}-${secId}`,
+      source: prevPipelineNodeId,
+      target: secId,
+      animated: true,
+    });
+  }
+
   // 3. Column 2: Switchyard Balancer Node
   const swId = 'switchyard-1';
   const swCfg = config.switchyard || {};

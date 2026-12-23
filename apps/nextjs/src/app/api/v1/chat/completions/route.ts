@@ -240,6 +240,10 @@ export async function POST(req: Request) {
       signal: req.signal,
       persona: req.headers.get('x-eluvix-persona') || undefined,
       keyPersona,
+      secretaryTools:
+        req.headers.get('x-eluvix-secretary-tools')?.trim().toLowerCase() === 'off'
+          ? 'off'
+          : 'auto',
       scope,
       hops: effectiveHops,
       peerChain,

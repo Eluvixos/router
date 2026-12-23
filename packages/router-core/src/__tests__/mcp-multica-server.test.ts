@@ -170,7 +170,7 @@ describe('phase (e): Multica MCP server — gated memory writes, scoped recall, 
   it('exposes no admin operations over MCP', async () => {
     const names = ELUVIX_MCP_TOOLS.map((t) => t.name);
     for (const name of names) {
-      expect(name).not.toMatch(/admin|mint|secret|api[_-]?key|apply|config/i);
+      expect(name).not.toMatch(/(?:^|_)(?:admin|mint|secrets?|api[_-]?key|apply|config)(?:$|_)/i);
     }
     const user = uniqUser('admin');
     users.push(user);

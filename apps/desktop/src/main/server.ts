@@ -54,6 +54,14 @@ import {
   createDbMockupStore,
   createApprovalService,
   createDbApprovalStore,
+  approvalsBriefingSection,
+  delegatedWorkReportSection,
+  isValidApiKeyScope,
+  syncCalDavCalendar,
+  syncIcsFeed,
+  CalendarSyncError,
+  isDedicatedAudioUpstreamType,
+  resolvePersonaTtsVoice,
   pendingApprovalsNeedsUser,
   listNamedApiKeys,
   createNamedApiKey,
@@ -2401,13 +2409,16 @@ export class DesktopRouterServer extends EventEmitter {
                   : {}),
               }
             : undefined;
+          const requestedScopes = Array.isArray(body?.scopes)
+            ? body.scopes.map((s: unknown) => String(s).trim().toLowerCase()).filter(isValidApiKeyScope)
+            : (['chat'] as ApiKeyScope[]);
           const created = createNamedApiKey(
             {
               label: typeof body?.label === 'string' ? body.label : 'Scoped API Key',
               origin: body?.origin === 'harness' || body?.origin === 'playground' ? body.origin : 'client',
               userId: typeof body?.userId === 'string' && body.userId.trim() ? body.userId.trim() : 'default',
               role: body?.role,
-              scopes: Array.isArray(body?.scopes) ? (body.scopes as ApiKeyScope[]) : ['chat'],
+              scopes: requestedScopes.length > 0 ? requestedScopes : (['chat'] as ApiKeyScope[]),
               expiresAt: typeof body?.expiresAt === 'string' && body.expiresAt.trim() ? body.expiresAt.trim() : undefined,
               maxDailySpendUsd:
                 typeof body?.maxDailySpendUsd === 'number' && Number.isFinite(body.maxDailySpendUsd)
@@ -2583,14 +2594,116 @@ export class DesktopRouterServer extends EventEmitter {
         return;
       }
       if ((pathname === '/v1/briefing' || pathname === '/api/v1/briefing') && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const peekParam = url.searchParams.get('peek')?.trim().toLowerCase();
+        const isPeek = peekParam === '1' || peekParam === 'true';
+        const cfg = this.router.getConfig() as any;
+        const timeZone =
+          url.searchParams.get('tz')?.trim() || cfg?.briefings?.timezone || cfg?.calendar?.timezone;
+        const sinceParam = url.searchParams.get('since');
+        const calSvc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+        const delSvc = createDelegationService({
+          config: cfg?.delegation,
+          store: createDbDelegationStore(getDb()),
+        });
+        const aprSvc = createApprovalService({
+          store: createDbApprovalStore(getDb()),
+          config: cfg?.approvals,
+          delegationService: cfg?.delegation?.multica ? delSvc : undefined,
+          calendarService: calSvc,
+        });
         const briefing = await composeBriefing({
-          config: (this.router.getConfig() as any)?.briefings,
-          progressReport: () => this.router.progressReport({ userId: 'default', scopes: ['*'] }),
-          calendar: async () => calendarBriefingSection(
-            createCalendarService({ store: createDbCalendarStore(getDb()) }), 'default'),
-        } as any);
-        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': (briefing as any).persona ?? 'secretary' });
+          config: cfg?.briefings,
+          progressReport: () =>
+            this.router.progressReport({
+              userId: 'default',
+              scopes: ['*'],
+              commitSince: !isPeek,
+              timeZone,
+              ...(sinceParam !== null ? { since: sinceParam || null } : {}),
+            }),
+          calendar: async () => calendarBriefingSection(calSvc, 'default', new Date(), { timeZone }),
+          delegatedWork: async () => {
+            const delegations = await delSvc.listDelegations('default', 20);
+            const section = delegatedWorkReportSection(delegations);
+            return {
+              id: 'delegated-work' as const,
+              status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+              headline: section.headline,
+              items: section.blockers,
+              needsUser: section.nextActions,
+            };
+          },
+          approvals: async () => approvalsBriefingSection(aprSvc.listApprovals('default', 'pending', 20)),
+        });
+        if (url.searchParams.get('format')?.trim().toLowerCase() === 'audio') {
+          const hasTts = this.router.getUpstreams().some(
+            (u: any) =>
+              isDedicatedAudioUpstreamType(u.type) ||
+              (Array.isArray(u.capabilities) && u.capabilities.includes('tts')) ||
+              u.type === 'eluvix'
+          );
+          if (!hasTts) {
+            res.writeHead(503, { 'Content-Type': 'application/json', 'x-eluvix-persona': briefing.persona });
+            res.end(JSON.stringify({ error: { message: 'No TTS audio upstream configured.', code: 'tts_unconfigured' } }));
+            return;
+          }
+          const voice =
+            url.searchParams.get('voice')?.trim() ||
+            resolvePersonaTtsVoice('persona-secretary', cfg?.audio);
+          const audioRes = await this.router.routeAudioSpeech(
+            { input: briefing.spokenSummary, voice, response_format: (url.searchParams.get('audio_format') as any) || 'mp3' },
+            { scope: { userId: 'default', scopes: ['*'], personaId: 'secretary' }, hops: 1 }
+          );
+          const buf = Buffer.from(await audioRes.arrayBuffer());
+          res.writeHead(audioRes.status, {
+            'Content-Type': audioRes.headers.get('content-type') || 'audio/mpeg',
+            'x-eluvix-persona': briefing.persona,
+            'x-eluvix-persona-voice': voice,
+          });
+          res.end(buf);
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': briefing.persona });
         res.end(JSON.stringify(briefing));
+        return;
+      }
+      if ((pathname === '/v1/calendar/sync' || pathname === '/api/v1/calendar/sync') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+          return;
+        }
+        const direction =
+          body?.direction === 'pull' || body?.direction === 'push' || body?.direction === 'bidirectional'
+            ? body.direction
+            : 'bidirectional';
+        const calendarConfig = (this.router.getConfig() as any)?.calendar;
+        const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+        const icsResults = [];
+        for (const feed of calendarConfig?.icsFeeds ?? []) {
+          if (feed.enabled === false) continue;
+          try { icsResults.push(await syncIcsFeed(svc, 'default', feed)); } catch {}
+        }
+        let caldavResult = null;
+        if (calendarConfig?.caldav?.enabled) {
+          try {
+            caldavResult = await syncCalDavCalendar(svc, 'default', calendarConfig.caldav, { direction });
+          } catch (err) {
+            if (err instanceof CalendarSyncError) {
+              const status = err.code === 'write_disabled' || err.code === 'ssrf_blocked' ? 403 : err.code === 'invalid_config' ? 400 : 502;
+              res.writeHead(status, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+              return;
+            }
+          }
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify({ syncedAt: new Date().toISOString(), direction, ics: icsResults, caldav: caldavResult }));
         return;
       }
       if ((pathname === '/v1/mirror/openproject' || pathname === '/api/v1/mirror/openproject') && req.method === 'POST') {
@@ -2652,7 +2765,15 @@ export class DesktopRouterServer extends EventEmitter {
               } else if (id && req.method === 'GET') {
                 send(200, isCal ? svc.getEvent('default', id) : svc.getReminder('default', id));
               } else if (id && (req.method === 'PATCH' || req.method === 'PUT')) {
-                send(200, isCal ? svc.updateEvent('default', id, body) : svc.updateReminder('default', id, body));
+                if (isCal) {
+                  send(200, svc.updateEvent('default', id, body));
+                } else if (body?.action === 'complete') {
+                  send(200, svc.completeReminder('default', id));
+                } else if (body?.action === 'snooze') {
+                  send(200, svc.snoozeReminder('default', id, { until: body.until ?? body.snoozedUntil, minutes: body.minutes }));
+                } else {
+                  send(200, svc.updateReminder('default', id, body));
+                }
               } else if (id && req.method === 'DELETE') {
                 if (isCal) svc.deleteEvent('default', id); else svc.deleteReminder('default', id);
                 send(200, { deleted: true });
@@ -2674,9 +2795,16 @@ export class DesktopRouterServer extends EventEmitter {
               return;
             }
             if (apprMatch) {
+              const cfg = this.router.getConfig() as any;
+              const delSvc = cfg?.delegation?.multica
+                ? createDelegationService({ config: cfg.delegation, store: createDbDelegationStore(getDb()) })
+                : undefined;
+              const calSvc = createCalendarService({ store: createDbCalendarStore(getDb()) });
               const svc = createApprovalService({
                 store: createDbApprovalStore(getDb()),
-                config: (this.router.getConfig() as any)?.approvals,
+                config: cfg?.approvals,
+                delegationService: delSvc,
+                calendarService: calSvc,
               });
               const id = apprMatch[1] ? decodeURIComponent(apprMatch[1]) : null;
               if (!id && req.method === 'GET') {

@@ -119,6 +119,26 @@ Rank candidate agents by capability, cost, latency, load, and sensitivity.
 
 ---
 
+## 5b. Secretary Mode 2.0 Tools
+
+### `eluvix_secretary_briefing`
+Compose the executive briefing (`progress`, `delegated-work`, `calendar`, `approvals`). Defaults to `peek: true` (non-destructive).
+- `peek` *(boolean, default `true`)*, `timezone` *(string, IANA)*, `since` *(string, ISO-8601)*.
+
+### `eluvix_secretary_calendar`
+List events, create a local calendar event, or trigger CalDAV / `.ics` synchronization.
+- `action` *(`"list"` | `"create"` | `"sync"`, required)*, `from`, `to`, `title`, `startsAt`, `endsAt`, `location`, `direction` *(`"pull"` | `"bidirectional"`)*.
+
+### `eluvix_secretary_reminders`
+List, create (with optional recurrence: `daily`, `weekdays`, `weekly`, `monthly`), complete, or snooze reminders.
+- `action` *(`"list"` | `"create"` | `"complete"` | `"snooze"`, required)*, `id`, `title`, `dueAt`, `recurrence`, `minutes`, `status`.
+
+### `eluvix_secretary_approvals`
+List pending/decided approvals or propose a new payload-hashed approval for human review (cannot bypass tap-to-approve).
+- `action` *(`"list"` | `"propose"`, required)*, `status`, `kind`, `title`, `payload`.
+
+---
+
 ## 6. Read-Only MCP Resources & URI Templates (`2025-06-18`)
 
 Use `list_resources` / `read_resource` instead of spending LLM tokens to inspect router state:
@@ -131,6 +151,7 @@ Use `list_resources` / `read_resource` instead of spending LLM tokens to inspect
 | `eluvix://telemetry/cluster` | Egress policy, strategy, 24h rolling spend USD, upstream count, VRAM arbiter, Bandit count |
 | `eluvix://observability/spend` | User-scoped 24h and 30d rolling USD spend + Switchyard `maxCostPerRequest` & `maxDailySpendUsd` |
 | `eluvix://config/topology` | Full `RouterConfig` snapshot with `apiKey`, `webhookSecret`, `bearerToken`, and passwords redacted to `[REDACTED]` |
+| `eluvix://briefing/latest` | Non-destructive (`peek`) Secretary Mode 2.0 executive briefing snapshot |
 
 ### Dynamic Resource Template (`resources/templates/list`)
 - `eluvix://route-explain/{prompt}` — Pass a URL-encoded prompt to `read_resource` (e.g., `read_resource({ ServerName: "eluvix_eluvix", Uri: "eluvix://route-explain/Write%20a%20Rust%20parser" })`) for an immediate `$0.00` Switchyard `explainRoute` trace.

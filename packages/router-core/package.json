@@ -178,6 +178,11 @@
       "types": "./dist/approvals.d.ts",
       "import": "./dist/approvals.js",
       "default": "./dist/approvals.js"
+    },
+    "./secretary-types": {
+      "types": "./dist/secretary-types.d.ts",
+      "import": "./dist/secretary-types.js",
+      "default": "./dist/secretary-types.js"
     }
   },
   "files": [

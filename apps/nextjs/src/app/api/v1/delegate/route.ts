@@ -1,17 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
-  createDelegationService,
-  createDbDelegationStore,
-  createInMemoryDelegationStore,
   hasDelegationScopes,
   DelegationError,
-  getDb,
-  type ApiKeyScope,
-  type DelegationConfig,
-  type DelegationStore,
 } from '@eluvix/router-core';
-import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { checkSecretaryZtAgentGate, delegationService } from '@/lib/persona-routes';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,24 +26,6 @@ export const dynamic = 'force-dynamic';
 // Fallback only if the SQLite db is unavailable; records then do not
 // survive restart (GET by id still works for admin/session callers via
 // the Multica issue key). Normal path is the db-backed store.
-const fallbackStore: DelegationStore = createInMemoryDelegationStore();
-
-function delegationStore(): DelegationStore {
-  try {
-    return createDbDelegationStore(getDb());
-  } catch {
-    return fallbackStore;
-  }
-}
-
-function delegationService() {
-  // RouterConfig.delegation is added by the integrator (see slice notes);
-  // until then read it structurally so this route compiles either way.
-  const config = (getRouter().getConfig() as { delegation?: DelegationConfig })
-    ?.delegation;
-  return createDelegationService({ config, store: delegationStore() });
-}
-
 async function requireDelegateCaller(req: Request) {
   // 'delegate' joins ApiKeyScope with the integrator wiring; cast keeps
   // this route compiling before that one-line union addition lands.
@@ -142,6 +117,21 @@ function delegationErrorResponse(err: unknown) {
   throw err;
 }
 
+export async function GET(req: Request) {
+  const caller = await requireDelegateCaller(req);
+  if (!caller.ok) return caller.response;
+  const limit = Number(new URL(req.url).searchParams.get('limit')) || 20;
+  try {
+    const delegations = await delegationService().listDelegations(caller.identity.userId, limit);
+    return NextResponse.json(
+      { delegations },
+      { headers: { 'x-eluvix-persona': 'secretary' } }
+    );
+  } catch (err) {
+    return delegationErrorResponse(err);
+  }
+}
+
 export async function POST(req: Request) {
   const caller = await requireDelegateCaller(req);
   if (!caller.ok) return caller.response;
@@ -163,6 +153,14 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
+
+  const ztDenial = await checkSecretaryZtAgentGate(
+    caller.identity,
+    'delegate.create',
+    '/api/v1/delegate',
+    [body?.title, body?.body, body?.context].filter(Boolean).join('\n')
+  );
+  if (ztDenial) return ztDenial;
 
   try {
     const delegation = await delegationService().createDelegation({

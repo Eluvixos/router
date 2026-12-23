@@ -43,6 +43,47 @@ export type ApiKeyScope =
   | `domain:${string}`
   | '*';
 
+export const LITERAL_API_KEY_SCOPES: ReadonlyArray<ApiKeyScope> = [
+  '*',
+  'chat',
+  'embeddings',
+  'audio',
+  'images',
+  'mcp',
+  'evals:live',
+  'export',
+  'admin:config',
+  'batches',
+  'rerank',
+  'prompts',
+  'webhooks',
+  'paperclip',
+  'report',
+  'delegate',
+  'calendar',
+  'reminders',
+  'mockup',
+  'domain-write',
+];
+
+const LITERAL_API_KEY_SCOPE_SET = new Set<string>(LITERAL_API_KEY_SCOPES);
+const PERSONA_SCOPE_PATTERN = /^persona:[a-z0-9][a-z0-9._-]{0,63}$/;
+const DOMAIN_SCOPE_PATTERN = /^domain:(\*|[a-z0-9][a-z0-9._-]{0,63})$/;
+
+/**
+ * Validates whether a raw scope string is a valid ApiKeyScope, including
+ * dynamic `persona:<id>` and `domain:<name>` (or `domain:*`) scopes.
+ */
+export function isValidApiKeyScope(raw: unknown): raw is ApiKeyScope {
+  if (typeof raw !== 'string') return false;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return false;
+  if (LITERAL_API_KEY_SCOPE_SET.has(normalized)) return true;
+  if (PERSONA_SCOPE_PATTERN.test(normalized)) return true;
+  if (DOMAIN_SCOPE_PATTERN.test(normalized)) return true;
+  return false;
+}
+
 export interface AuthConfig {
   adminPassword?: string;
   /**

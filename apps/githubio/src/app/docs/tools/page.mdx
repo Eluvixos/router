@@ -143,3 +143,14 @@ Eluvix includes zero-dependency native tools served directly from `/api/v1/tools
 ### 2. Web Scraper
 - Fetches external URLs, strips boilerplate HTML markup, and extracts clean, readable markdown or plain text.
 - Formats extracted content directly into the model's context for summarization or comparative analysis.
+
+---
+
+## Secretary Mode 2.0 MCP Tools & Resource
+
+Eluvix exposes 4 Secretary tools and 1 read-only resource over MCP (`@eluvix/router-core/mcp-server`):
+- `eluvix_secretary_briefing`: Composes the executive briefing (`progress`, `delegated-work`, `calendar`, `approvals`). Defaults to `peek: true` (non-destructive).
+- `eluvix_secretary_calendar`: Supports `list`, `create`, and `sync` (read-only `.ics` feeds and bidirectional CalDAV).
+- `eluvix_secretary_reminders`: Supports `list`, `create` (optional recurrence: `daily`, `weekdays`, `weekly`, `monthly`), `complete`, and `snooze`.
+- `eluvix_secretary_approvals`: Supports `list` and `propose` for payload-hashed approvals (never bypasses human tap-to-approve).
+- Resource `eluvix://briefing/latest`: Returns the latest non-destructive JSON briefing snapshot.

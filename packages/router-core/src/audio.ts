@@ -37,6 +37,8 @@ export interface AudioVoiceConfig {
   defaultSttModel?: string;
   defaultTtsModel?: string;
   defaultVoice?: string;
+  /** Optional per-persona TTS voice overrides keyed by persona voice id (e.g. `persona-secretary`). */
+  personaVoices?: Record<string, string>;
   responseFormat?: AudioResponseFormat;
   sampleRateHz?: number;
   scrubTranscriptPii?: boolean;
@@ -108,6 +110,25 @@ export const TTS_BACKEND_PRESETS: Record<TtsBackendPreset, AudioPresetMetadata> 
     estimatedVramGb: 0,
   },
 };
+
+export const PERSONA_VOICE_DEFAULTS: Record<string, string> = {
+  'persona-secretary': 'af_bella',
+  'persona-coder': 'am_adam',
+  'persona-designer': 'af_sarah',
+};
+
+export function resolvePersonaTtsVoice(
+  personaVoiceId?: string,
+  audioConfig?: AudioVoiceConfig
+): string {
+  if (personaVoiceId && audioConfig?.personaVoices?.[personaVoiceId]) {
+    return audioConfig.personaVoices[personaVoiceId];
+  }
+  if (personaVoiceId && PERSONA_VOICE_DEFAULTS[personaVoiceId]) {
+    return PERSONA_VOICE_DEFAULTS[personaVoiceId];
+  }
+  return audioConfig?.defaultVoice || 'af_heart';
+}
 
 export function isDedicatedAudioUpstreamType(type?: string): boolean {
   return (

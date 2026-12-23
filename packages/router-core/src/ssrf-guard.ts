@@ -68,6 +68,11 @@ export function isBlockedSsrfHost(hostname: string, options?: SsrfGuardOptions):
   }
   if (!host) return true;
 
+  // Reject IPv6 zone identifiers (e.g. %eth0, %lo0, %25lo0) to avoid literal-match bypasses
+  if (host.includes('%')) {
+    return true;
+  }
+
   // NAT64 well-known prefix (RFC 6052 / RFC 8215: 64:ff9b::/96 and 64:ff9b:1::/48)
   if (host.startsWith('64:ff9b:') || host.startsWith('64:ff9b::')) {
     return true;
@@ -186,14 +191,10 @@ export function isBlockedSsrfHost(hostname: string, options?: SsrfGuardOptions):
   // L10: IPv6 prefix checks only for IPv6 literals (contains ':') — a DNS
   // name like fe80.example.com / fc.example.com is not an IPv6 address.
   if (host.includes(':')) {
-    // S11: 6to4 (2002::/16) and Teredo (2001:0000::/32) embed an IPv4
-    // address; block when the embedded address is itself blocked.
-    const embedded = host.match(/^(?:2002|2001:0{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/i);
-    if (embedded) {
-      const high = parseInt(embedded[1], 16);
-      const low = parseInt(embedded[2], 16);
-      const ipv4 = `${(high >>> 8) & 255}.${high & 255}.${(low >>> 8) & 255}.${low & 255}`;
-      if (isBlockedSsrfHost(ipv4, options)) return true;
+    // Block 6to4 (2002::/16) and Teredo (2001:0000::/32) transition prefixes outright
+    // to prevent embedded-IPv4 obfuscation or misparsing across HTTP clients.
+    if (/^2002:/i.test(host) || /^2001:0{1,4}(?::|$)/i.test(host)) {
+      return true;
     }
     const firstHextet = parseInt(host.split(':')[0] || '0', 16);
     // fe80::/10 link-local, ff00::/8 multicast — ALWAYS blocked

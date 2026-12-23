@@ -10,6 +10,18 @@ import {
   getPaperclipOutcomePriors,
   PAPERCLIP_VIRTUAL_MODELS,
   type PaperclipCandidateAgent,
+  composeBriefing,
+  calendarBriefingSection,
+  approvalsBriefingSection,
+  delegatedWorkReportSection,
+  createCalendarService,
+  createDbCalendarStore,
+  createApprovalService,
+  createDbApprovalStore,
+  createDelegationService,
+  createDbDelegationStore,
+  syncCalDavCalendar,
+  syncIcsFeed,
 } from './index.js';
 import { getEffectiveCostPer1kTokens, isLocalUpstream, isVisionCapableUpstream } from './cost.js';
 import { detectUpstreamModels } from './discovery.js';
@@ -618,6 +630,100 @@ export const ELUVIX_MCP_TOOLS: McpToolDefinition[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'eluvix_secretary_briefing',
+    description:
+      'Compose the Secretary executive briefing (progress + delegated work + calendar + pending approvals). Defaults to peek=true (non-destructive).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        peek: { type: 'boolean', description: 'When true (default), do not advance the last-report delta timestamp.' },
+        timezone: { type: 'string', description: 'Optional IANA timezone override (e.g. America/Chicago).' },
+        since: { type: 'string', description: 'Optional ISO-8601 delta bound.' },
+      },
+    },
+    annotations: {
+      title: 'Secretary Executive Briefing',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'eluvix_secretary_calendar',
+    description:
+      'List local events, create a calendar event, or trigger CalDAV / .ics synchronization for the Secretary persona.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'create', 'sync'], description: 'Operation to perform.' },
+        from: { type: 'string', description: 'ISO-8601 start bound (for list).' },
+        to: { type: 'string', description: 'ISO-8601 end bound (for list).' },
+        title: { type: 'string', description: 'Event title (for create).' },
+        startsAt: { type: 'string', description: 'ISO-8601 start timestamp (for create).' },
+        endsAt: { type: 'string', description: 'Optional ISO-8601 end timestamp (for create).' },
+        location: { type: 'string', description: 'Optional location (for create).' },
+        direction: { type: 'string', enum: ['pull', 'bidirectional'], description: 'Sync direction (for sync).' },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Secretary Calendar',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: 'eluvix_secretary_reminders',
+    description:
+      'Manage Secretary reminders: list, create (with optional recurrence), complete (advances recurring reminders), or snooze.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'create', 'complete', 'snooze'] },
+        id: { type: 'string', description: 'Reminder id (for complete/snooze).' },
+        title: { type: 'string', description: 'Reminder title (for create).' },
+        dueAt: { type: 'string', description: 'ISO-8601 due timestamp (for create).' },
+        recurrence: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'monthly'] },
+        minutes: { type: 'number', description: 'Snooze duration in minutes (for snooze).' },
+        status: { type: 'string', enum: ['pending', 'done'] },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Secretary Reminders',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'eluvix_secretary_approvals',
+    description:
+      'List pending approval requests or propose a new payload-hashed approval for human review. Cannot bypass tap-to-approve.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'propose'] },
+        status: { type: 'string', enum: ['pending', 'approved', 'rejected', 'executed', 'failed', 'expired'] },
+        kind: { type: 'string', description: 'Approval action kind (for propose).' },
+        title: { type: 'string', description: 'Human-readable title (for propose).' },
+        payload: { type: 'object', description: 'Structured action payload (for propose).' },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Secretary Approvals Queue',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
 ];
 
 export const ELUVIX_MCP_RESOURCES = [
@@ -655,6 +761,12 @@ export const ELUVIX_MCP_RESOURCES = [
     uri: 'eluvix://config/topology',
     name: 'Redacted Eluvix Router Topology Configuration',
     description: 'Sanitized RouterConfig JSON snapshot with upstream, memory, knowledge, and webhook secrets redacted.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'eluvix://briefing/latest',
+    name: 'Secretary Latest Briefing (Peek)',
+    description: 'Non-destructive executive briefing snapshot (progress, delegated work, calendar, pending approvals).',
     mimeType: 'application/json',
   },
 ];
@@ -985,6 +1097,151 @@ async function executeMcpToolCall(
   };
 
   switch (toolName) {
+    case 'eluvix_secretary_briefing': {
+      try {
+        const { getDb } = await import('./db.js');
+        const db = getDb();
+        const isPeek = args.peek !== false;
+        const timeZone =
+          typeof args.timezone === 'string' && args.timezone.trim()
+            ? args.timezone.trim()
+            : ctx.config?.briefings?.timezone ?? ctx.config?.calendar?.timezone;
+        const calSvc = createCalendarService({ store: createDbCalendarStore(db) });
+        const delSvc = createDelegationService({
+          config: ctx.config?.delegation,
+          store: createDbDelegationStore(db),
+        });
+        const aprSvc = createApprovalService({
+          store: createDbApprovalStore(db),
+          config: ctx.config?.approvals,
+          delegationService: ctx.config?.delegation?.multica ? delSvc : undefined,
+          calendarService: calSvc,
+        });
+        const briefing = await composeBriefing({
+          config: ctx.config?.briefings,
+          progressReport: () =>
+            ctx.router.progressReport({
+              userId,
+              scopes: ctx.scope?.scopes ?? ['*'],
+              commitSince: !isPeek,
+              timeZone,
+              ...(typeof args.since === 'string' ? { since: args.since || null } : {}),
+            }),
+          calendar: async () => calendarBriefingSection(calSvc, userId, new Date(), { timeZone }),
+          delegatedWork: async () => {
+            const section = delegatedWorkReportSection(await delSvc.listDelegations(userId, 20));
+            return {
+              id: 'delegated-work' as const,
+              status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+              headline: section.headline,
+              items: section.blockers,
+              needsUser: section.nextActions,
+            };
+          },
+          approvals: async () => approvalsBriefingSection(aprSvc.listApprovals(userId, 'pending', 20)),
+        });
+        return mcpTextResult(briefing);
+      } catch (err) {
+        return mcpTextResult({ error: err instanceof Error ? err.message : 'briefing failed' }, true);
+      }
+    }
+    case 'eluvix_secretary_calendar': {
+      try {
+        const { getDb } = await import('./db.js');
+        const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+        if (args.action === 'list') {
+          return mcpTextResult({
+            events: svc.listEvents(userId, {
+              from: typeof args.from === 'string' ? args.from : undefined,
+              to: typeof args.to === 'string' ? args.to : undefined,
+            }),
+          });
+        }
+        if (args.action === 'create') {
+          return mcpTextResult(svc.createEvent(userId, args));
+        }
+        if (args.action === 'sync') {
+          const direction = args.direction === 'bidirectional' ? 'bidirectional' : 'pull';
+          const ics = [];
+          for (const feed of ctx.config?.calendar?.icsFeeds ?? []) {
+            if (feed.enabled === false) continue;
+            ics.push(await syncIcsFeed(svc, userId, feed));
+          }
+          const caldav = ctx.config?.calendar?.caldav?.enabled
+            ? await syncCalDavCalendar(svc, userId, ctx.config.calendar.caldav, { direction })
+            : null;
+          return mcpTextResult({ ics, caldav });
+        }
+        return mcpTextResult({ error: 'action must be list, create, or sync' }, true);
+      } catch (err) {
+        return mcpTextResult({ error: err instanceof Error ? err.message : 'calendar failed' }, true);
+      }
+    }
+    case 'eluvix_secretary_reminders': {
+      try {
+        const { getDb } = await import('./db.js');
+        const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+        if (args.action === 'list') {
+          return mcpTextResult({
+            reminders: svc.listReminders(userId, {
+              status: typeof args.status === 'string' ? args.status : undefined,
+            }),
+          });
+        }
+        if (args.action === 'create') {
+          return mcpTextResult(svc.createReminder(userId, args));
+        }
+        if (args.action === 'complete') {
+          return mcpTextResult(svc.completeReminder(userId, String(args.id || '')));
+        }
+        if (args.action === 'snooze') {
+          return mcpTextResult(
+            svc.snoozeReminder(userId, String(args.id || ''), {
+              minutes: typeof args.minutes === 'number' ? args.minutes : undefined,
+            })
+          );
+        }
+        return mcpTextResult({ error: 'action must be list, create, complete, or snooze' }, true);
+      } catch (err) {
+        return mcpTextResult({ error: err instanceof Error ? err.message : 'reminders failed' }, true);
+      }
+    }
+    case 'eluvix_secretary_approvals': {
+      try {
+        const { getDb } = await import('./db.js');
+        const db = getDb();
+        const calSvc = createCalendarService({ store: createDbCalendarStore(db) });
+        const svc = createApprovalService({
+          store: createDbApprovalStore(db),
+          config: ctx.config?.approvals,
+          calendarService: calSvc,
+        });
+        if (args.action === 'list') {
+          return mcpTextResult({
+            approvals: svc.listApprovals(
+              userId,
+              typeof args.status === 'string' ? args.status : undefined,
+              20
+            ),
+          });
+        }
+        if (args.action === 'propose') {
+          return mcpTextResult(
+            svc.createApproval(userId, {
+              kind: String(args.kind || ''),
+              title: String(args.title || ''),
+              payload:
+                args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
+                  ? args.payload
+                  : {},
+            })
+          );
+        }
+        return mcpTextResult({ error: 'action must be list or propose' }, true);
+      } catch (err) {
+        return mcpTextResult({ error: err instanceof Error ? err.message : 'approvals failed' }, true);
+      }
+    }
     case 'eluvix_route_chat': {
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
       if (!prompt) {
@@ -2070,6 +2327,58 @@ export async function handleEluvixMcpMessage(
                   uri,
                   mimeType: 'application/json',
                   text: JSON.stringify(summary, null, 2),
+                },
+              ],
+            },
+          };
+        }
+
+        if (uri === 'eluvix://briefing/latest') {
+          const { getDb } = await import('./db.js');
+          const db = getDb();
+          const userId = ctx.scope?.userId || 'default';
+          const timeZone = ctx.config?.briefings?.timezone ?? ctx.config?.calendar?.timezone;
+          const calSvc = createCalendarService({ store: createDbCalendarStore(db) });
+          const delSvc = createDelegationService({
+            config: ctx.config?.delegation,
+            store: createDbDelegationStore(db),
+          });
+          const aprSvc = createApprovalService({
+            store: createDbApprovalStore(db),
+            config: ctx.config?.approvals,
+            calendarService: calSvc,
+          });
+          const briefing = await composeBriefing({
+            config: ctx.config?.briefings,
+            progressReport: () =>
+              ctx.router.progressReport({
+                userId,
+                scopes: ctx.scope?.scopes ?? ['*'],
+                commitSince: false,
+                timeZone,
+              }),
+            calendar: async () => calendarBriefingSection(calSvc, userId, new Date(), { timeZone }),
+            delegatedWork: async () => {
+              const section = delegatedWorkReportSection(await delSvc.listDelegations(userId, 20));
+              return {
+                id: 'delegated-work' as const,
+                status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+                headline: section.headline,
+                items: section.blockers,
+                needsUser: section.nextActions,
+              };
+            },
+            approvals: async () => approvalsBriefingSection(aprSvc.listApprovals(userId, 'pending', 20)),
+          });
+          return {
+            jsonrpc: '2.0',
+            id: reqId,
+            result: {
+              contents: [
+                {
+                  uri,
+                  mimeType: 'application/json',
+                  text: JSON.stringify(briefing, null, 2),
                 },
               ],
             },

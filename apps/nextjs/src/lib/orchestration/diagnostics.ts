@@ -14,7 +14,9 @@ export type DiagnosticFixKind =
   | 'enable-vllm-offload'
   | 'align-vllm-offload-connector'
   | 'fix-vllm-offload-prefetch'
-  | 'fix-vllm-offload-block-size';
+  | 'fix-vllm-offload-block-size'
+  | 'fix-secretary-times'
+  | 'disable-insecure-caldav-write';
 
 export interface DiagnosticFixAction {
   kind: DiagnosticFixKind;
@@ -36,6 +38,9 @@ export interface GraphDiagnostic {
     | 'ELUVIX_PEER_SELF_LOOP'
     | 'ZTAGENT_INVALID_URL'
     | 'ZTAGENT_WEAK_ENFORCEMENT'
+    | 'SECRETARY_INVALID_TIME'
+    | 'SECRETARY_WEBHOOK_MISSING_URL'
+    | 'SECRETARY_INSECURE_CALDAV_WRITE'
     | 'ANTIGRAVITY_SDK_MISCONFIGURED'
     | 'HARNESS2_UNRESTRICTED_EXECUTOR';
   message: string;
@@ -496,6 +501,63 @@ export function analyzeGraphDiagnostics(
     }
   }
 
+  for (const secNode of nodes.filter((n) => n.type === 'secretaryPersonaNode')) {
+    const d = (secNode.data || {}) as Record<string, any>;
+    const rawTimes: string[] = Array.isArray(d.times)
+      ? d.times.map((t: unknown) => String(t).trim()).filter(Boolean)
+      : typeof d.times === 'string'
+        ? d.times.split(',').map((t: string) => t.trim()).filter(Boolean)
+        : [];
+    const invalidTimes = rawTimes.filter((t) => !/^([01]?\d|2[0-3]):([0-5]\d)$/.test(t));
+    if (invalidTimes.length > 0) {
+      diagnostics.push({
+        id: `secretary-invalid-time-${secNode.id}`,
+        severity: 'error',
+        code: 'SECRETARY_INVALID_TIME',
+        message: `Secretary node "${secNode.id}" has invalid briefing time(s): ${invalidTimes.join(', ')}. Use 24h HH:MM format.`,
+        nodeIds: [secNode.id],
+        fixAction: {
+          kind: 'fix-secretary-times',
+          label: 'Reset to 08:00, 17:30',
+          description: 'Remove malformed entries and fall back to valid HH:MM briefing times.',
+        },
+      });
+    }
+    if (d.schedulerEnabled && !String(d.webhookUrl || '').trim()) {
+      diagnostics.push({
+        id: `secretary-missing-webhook-${secNode.id}`,
+        severity: 'warning',
+        code: 'SECRETARY_WEBHOOK_MISSING_URL',
+        message: `Secretary node "${secNode.id}" enables the scheduler without a webhookUrl.`,
+        nodeIds: [secNode.id],
+      });
+    }
+    if (d.caldav?.enabled && d.caldav?.writeEnabled) {
+      const colUrl = String(d.caldav.collectionUrl || '').trim();
+      try {
+        const u = new URL(colUrl);
+        const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        const isLoop = host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+        if (u.protocol === 'http:' && !isLoop) {
+          diagnostics.push({
+            id: `secretary-insecure-caldav-${secNode.id}`,
+            severity: 'error',
+            code: 'SECRETARY_INSECURE_CALDAV_WRITE',
+            message: `Secretary node "${secNode.id}" enables bidirectional CalDAV writes over plain http:// on non-loopback host "${host}".`,
+            nodeIds: [secNode.id],
+            fixAction: {
+              kind: 'disable-insecure-caldav-write',
+              label: 'Disable CalDAV Writes',
+              description: 'Turn off writeEnabled until collectionUrl uses HTTPS.',
+            },
+          });
+        }
+      } catch {
+        // Ignore unparseable URL when still typing
+      }
+    }
+  }
+
   for (const harnessNode of nodes.filter((n) => n.type === 'harnessNode')) {
     const d = (harnessNode.data || {}) as Record<string, any>;
     if (d.kind === 'harness2') {
@@ -896,6 +958,39 @@ export function applyDiagnosticFix(
       nodes: nextNodes,
       edges,
       summary: 'Set vllmOffload.kvOffload.blockSize = 64 for 64 KiB ARM64 page alignment.',
+    };
+  }
+
+  if (kind === 'fix-secretary-times') {
+    const affectedSet = new Set(diagnostic.nodeIds);
+    const nextNodes = nodes.map((n) => {
+      if (!affectedSet.has(n.id) || n.type !== 'secretaryPersonaNode') return n;
+      const data = { ...(n.data || {}) } as Record<string, any>;
+      const valid = (Array.isArray(data.times) ? data.times : [])
+        .map((t: unknown) => String(t).trim())
+        .filter((t: string) => /^([01]?\d|2[0-3]):([0-5]\d)$/.test(t));
+      data.times = valid.length > 0 ? valid : ['08:00', '17:30'];
+      return { ...n, data };
+    });
+    return {
+      nodes: nextNodes,
+      edges,
+      summary: 'Sanitized Secretary briefing times to valid 24h HH:MM values.',
+    };
+  }
+
+  if (kind === 'disable-insecure-caldav-write') {
+    const affectedSet = new Set(diagnostic.nodeIds);
+    const nextNodes = nodes.map((n) => {
+      if (!affectedSet.has(n.id) || n.type !== 'secretaryPersonaNode') return n;
+      const data = { ...(n.data || {}) } as Record<string, any>;
+      data.caldav = { ...(data.caldav || {}), writeEnabled: false };
+      return { ...n, data };
+    });
+    return {
+      nodes: nextNodes,
+      edges,
+      summary: 'Disabled bidirectional CalDAV writes over insecure non-loopback HTTP.',
     };
   }
 

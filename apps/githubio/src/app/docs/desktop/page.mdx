@@ -69,3 +69,13 @@ pnpm --filter @eluvix/desktop run dist:mac
 ```
 Outputs:
 - **.dmg** disk image (Apple Silicon and Intel architectures)
+
+---
+
+## Secretary Mode 2.0 Daemon Parity
+
+`DesktopRouterServer` mirrors the Next.js Secretary Mode 2.0 API surface:
+- `GET /v1/briefing` supports `?peek=1`, `?tz=` (IANA timezone), `?format=audio` (TTS synthesis with `x-eluvix-persona-voice`), and composes all 4 sections (`progress`, `delegated-work`, `calendar`, `approvals`).
+- `POST /v1/calendar/sync` runs configured `.ics` feeds and bidirectional CalDAV sync.
+- `PATCH /v1/reminders/:id` handles `{ "action": "complete" }` and `{ "action": "snooze" }`.
+- `POST /v1/keys` validates dynamic `persona:*` and `domain:*` scopes via `isValidApiKeyScope`.

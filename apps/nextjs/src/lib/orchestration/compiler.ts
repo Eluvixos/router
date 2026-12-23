@@ -162,6 +162,7 @@ export function compileGraph(nodes: Node[], edges: Edge[]): CompilationResult {
   const privacyGuards = nodes.filter(n => n.type === 'privacyGuardNode');
   const privacyGuardConfig = generatePrivacyGuardSetup(privacyGuards);
   const ztAgentNodes = nodes.filter(n => n.type === 'ztAgentNode');
+  const secretaryPersonaNodes = nodes.filter(n => n.type === 'secretaryPersonaNode');
 
   // 6. Extract Agent Gateway Configurations
   const agentGateways = nodes.filter(n => n.type === 'agentGatewayNode');
@@ -205,7 +206,8 @@ export function compileGraph(nodes: Node[], edges: Edge[]): CompilationResult {
     speculativeCascadeNodes,
     observabilityNodes,
     paperclipBridgeNodes,
-    ztAgentNodes
+    ztAgentNodes,
+    secretaryPersonaNodes
   );
 
   const allUpstreamCapableNodes = [
@@ -298,7 +300,8 @@ function generateEluvixConfig(
   speculativeCascadeNodes: Node[] = [],
   observabilityNodes: Node[] = [],
   paperclipBridgeNodes: Node[] = [],
-  ztAgentNodes: Node[] = []
+  ztAgentNodes: Node[] = [],
+  secretaryPersonaNodes: Node[] = []
 ): any {
   const upstreams: any[] = [];
   const switchyard = switchyardNodes[0];
@@ -1895,6 +1898,56 @@ function generateEluvixConfig(
             })
           ),
         }
+      : {}),
+    ...(secretaryPersonaNodes.length > 0
+      ? (() => {
+          const sd = (secretaryPersonaNodes[0].data || {}) as Record<string, any>;
+          const times = Array.isArray(sd.times)
+            ? sd.times.map((t: unknown) => String(t).trim()).filter(Boolean)
+            : typeof sd.times === 'string'
+              ? sd.times.split(',').map((t: string) => t.trim()).filter(Boolean)
+              : ['08:00', '17:30'];
+          const icsUrl = typeof sd.icsFeedUrl === 'string' ? sd.icsFeedUrl.trim() : '';
+          const caldavCfg = sd.caldav && typeof sd.caldav === 'object' ? sd.caldav : undefined;
+          const out: Record<string, unknown> = {
+            briefings: {
+              enabled: sd.enabled !== false,
+              times,
+              timezone: typeof sd.timezone === 'string' && sd.timezone.trim() ? sd.timezone.trim() : 'UTC',
+              persona: 'secretary',
+              ...(sd.schedulerEnabled ? { schedulerEnabled: true } : {}),
+              ...(typeof sd.webhookUrl === 'string' && sd.webhookUrl.trim()
+                ? { webhookUrl: sd.webhookUrl.trim() }
+                : {}),
+              ...(typeof sd.webhookSecret === 'string' && sd.webhookSecret.trim()
+                ? { webhookSecret: sd.webhookSecret.trim() }
+                : {}),
+            },
+            approvals: {
+              writeEnabled: sd.approvalsWriteEnabled === true,
+              dryRun: sd.approvalsDryRun !== false,
+            },
+          };
+          if (caldavCfg?.enabled || icsUrl) {
+            out.calendar = {
+              ...(typeof sd.timezone === 'string' && sd.timezone.trim() ? { timezone: sd.timezone.trim() } : {}),
+              ...(icsUrl ? { icsFeeds: [{ id: 'ics-1', url: icsUrl, enabled: true }] } : {}),
+              ...(caldavCfg?.enabled
+                ? {
+                    caldav: {
+                      enabled: true,
+                      ...(caldavCfg.collectionUrl ? { collectionUrl: String(caldavCfg.collectionUrl).trim() } : {}),
+                      ...(caldavCfg.username ? { username: String(caldavCfg.username).trim() } : {}),
+                      ...(caldavCfg.password ? { password: String(caldavCfg.password).trim() } : {}),
+                      writeEnabled: caldavCfg.writeEnabled === true,
+                      autoPush: caldavCfg.autoPush === true,
+                    },
+                  }
+                : {}),
+            };
+          }
+          return out;
+        })()
       : {})
   };
 }

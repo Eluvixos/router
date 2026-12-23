@@ -23,6 +23,7 @@ import AgentNode from './nodes/AgentNode';
 import SwitchyardNode from './nodes/SwitchyardNode';
 import SemanticGuardNode from './nodes/SemanticGuardNode';
 import ZtAgentNode from './nodes/ZtAgentNode';
+import SecretaryPersonaNode from './nodes/SecretaryPersonaNode';
 import TaskRouterNode from './nodes/TaskRouterNode';
 import AgentGatewayNode from './nodes/AgentGatewayNode';
 import McpToolNode from "./nodes/McpToolNode";
@@ -356,6 +357,21 @@ const DEFAULT_NODE_DATA: Record<string, any> = {
       endpoint: 'http://127.0.0.1:8090',
       timeoutMs: 2000,
       syncContainment: true,
+    },
+  },
+  secretaryPersonaNode: {
+    enabled: true,
+    times: ['08:00', '17:30'],
+    timezone: 'UTC',
+    schedulerEnabled: false,
+    ttsVoice: 'af_bella',
+    approvalsWriteEnabled: false,
+    approvalsDryRun: true,
+    caldav: {
+      enabled: false,
+      collectionUrl: '',
+      writeEnabled: false,
+      autoPush: false,
     },
   },
   privacyGuardNode: {
@@ -748,6 +764,7 @@ const nodeTypes = {
   semanticGuardNode: SemanticGuardNode,
   privacyGuardNode: PrivacyGuardNode,
   ztAgentNode: ZtAgentNode,
+  secretaryPersonaNode: SecretaryPersonaNode,
   taskRouterNode: TaskRouterNode,
   agentGatewayNode: AgentGatewayNode,
   mcpToolNode: McpToolNode,
@@ -1585,13 +1602,14 @@ export default function RoutingEditor() {
 
       // Define valid target types for each source type
       const allUpstreamTargets = ['lemonadeNode', 'litertNode', 'vllmNode', 'sglangNode', 'ollamaNode', 'llamacppNode', 'eluvixPeerNode', 'ramalamaNode', 'comfyuiNode', 'audioVoiceNode', 'modelGatewayNode', 'billamaNode', 'openaiNode', 'claudeNode', 'antigravityNode', 'codexNode', 'claudeCodeNode', 'harnessNode', 'agentNode', 'consensusNode', 'fallbackChainNode'];
-      const preRouteTargets = ['privacyGuardNode', 'semanticGuardNode', 'ztAgentNode', 'memoryNode', 'knowledgeBaseNode', 'semanticCacheNode', 'confidentialEnclaveNode', 'crsNode', 'taskRouterNode', 'switchyardNode', ...allUpstreamTargets];
+      const preRouteTargets = ['privacyGuardNode', 'semanticGuardNode', 'ztAgentNode', 'secretaryPersonaNode', 'memoryNode', 'knowledgeBaseNode', 'semanticCacheNode', 'confidentialEnclaveNode', 'crsNode', 'taskRouterNode', 'switchyardNode', ...allUpstreamTargets];
 
       const rules: Record<string, string[]> = {
         inputNode: preRouteTargets,
         privacyGuardNode: preRouteTargets,
         semanticGuardNode: preRouteTargets,
         ztAgentNode: preRouteTargets,
+        secretaryPersonaNode: preRouteTargets,
         memoryNode: [...preRouteTargets, 'observabilityNode'],
         knowledgeBaseNode: [...preRouteTargets, 'observabilityNode'],
         semanticCacheNode: [...preRouteTargets, 'observabilityNode'],
@@ -2028,6 +2046,23 @@ export default function RoutingEditor() {
                 </div>
               </div>
               <span className="text-[10px] text-slate-400 group-hover:text-rose-400 font-mono">+ Add</span>
+            </div>
+
+            {/* Secretary Persona 2.0 */}
+            <div
+              className="p-2.5 mb-2 border border-indigo-400/80 bg-indigo-950/25 rounded-lg cursor-grab hover:bg-indigo-900/35 transition flex items-center justify-between group"
+              onDragStart={(e) => onDragStart(e, 'secretaryPersonaNode')}
+              onClick={() => addNode('secretaryPersonaNode')}
+              draggable
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-lg">🎙️</span>
+                <div>
+                  <div className="font-semibold text-xs text-indigo-300 group-hover:text-indigo-200">Secretary Persona 2.0</div>
+                  <div className="text-[10px] text-slate-400 font-mono">Briefings • CalDAV • Approvals</div>
+                </div>
+              </div>
+              <span className="text-[10px] text-slate-400 group-hover:text-indigo-300 font-mono">+ Add</span>
             </div>
 
             {/* Confidential Silicon Enclave (TEE) */}
@@ -3087,6 +3122,7 @@ export default function RoutingEditor() {
                  if (n.type === 'privacyGuardNode') return '#10b981';
                  if (n.type === 'semanticGuardNode') return '#f97316';
                  if (n.type === 'ztAgentNode') return '#e11d48';
+                 if (n.type === 'secretaryPersonaNode') return '#818cf8';
                  if (n.type === 'switchyardNode') return '#3b82f6';
                  if (n.type === 'lemonadeNode') return '#eab308';
                  if (n.type === 'litertNode') return '#14b8a6';

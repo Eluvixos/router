@@ -59,18 +59,30 @@ import {
 } from './domain-connectors.js';
 import {
   createDelegationConnector,
+  createDelegationService,
   createDbDelegationStore,
+  delegatedWorkReportSection,
   type DelegationConfig,
 } from './delegation.js';
 import { createOpenProjectConnector, type OpenProjectConnectorConfig } from './openproject.js';
 import { listNamedApiKeys, tryReserveApiKeySpend } from './auth.js';
 import {
+  composeBriefing,
   filterToolsForPersona,
   filterToolChoiceForPersona,
   recordDesignerPreference as recordDesignerPreferenceImpl,
+  recordSecretaryPreference as recordSecretaryPreferenceImpl,
   type BriefingsConfig,
   type DesignerPreferenceInput,
+  type SecretaryPreferenceInput,
 } from './briefings.js';
+import type { CalendarConfig } from './secretary-types.js';
+import {
+  buildSecretaryChatTools,
+  executeSecretaryToolCall,
+  isBuiltinSecretaryTool,
+  type OpenAiToolDefinition,
+} from './secretary-tools.js';
 
 function paperclipLogFields(paperclip?: PaperclipRequestContext) {
   if (!paperclip) return {};
@@ -319,7 +331,9 @@ export interface RouterConfig {
   delegation?: DelegationConfig;
   /** Proactive secretary briefings (Phase 4). */
   briefings?: BriefingsConfig;
-  /** Approvals / domain write-back (file-issue adapter). */
+  /** External calendar sync (bidirectional CalDAV + read-only .ics feeds). */
+  calendar?: CalendarConfig;
+  /** Approvals / domain write-back (file-issue, merge PR, OpenProject, delegate, reminder-complete). */
   approvals?: import('./approvals.js').ApprovalsConfig;
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
@@ -379,6 +393,10 @@ export * from './delegation.js';
 export * from './openproject.js';
 export * from './briefings.js';
 export * from './calendar.js';
+export * from './caldav-sync.js';
+export * from './secretary-types.js';
+export * from './secretary-tools.js';
+export * from './briefing-scheduler.js';
 export * from './mockup.js';
 export * from './approvals.js';
 export * from './ztagent.js';
@@ -1027,6 +1045,8 @@ export interface RouteChatCompletionOptions {
   persona?: string;
   /** Persona bound to the caller's API key, if any. */
   keyPersona?: string;
+  /** Control automatic built-in tool injection for the secretary persona. Default `'auto'`. */
+  secretaryTools?: 'auto' | 'off';
 }
 
 /**
@@ -1572,31 +1592,252 @@ export class Eluvix {
     const modelIsAuto =
       !request.model || request.model === 'auto' || request.model === this.config.defaultModel;
     const personaTools = filterToolsForPersona(persona, request.tools);
-    const personaRequest: ChatRequest = {
-      ...request,
-      ...(modelIsAuto ? { model: persona.modelTier.virtualModel } : {}),
-      tools: personaTools ?? undefined,
-      tool_choice: filterToolChoiceForPersona(persona, request.tool_choice, personaTools),
-      messages: [
-        { role: 'system', content: persona.systemPrompt },
-        ...(request.messages || []),
-      ],
+
+    const canAutoInjectSecretaryTools =
+      persona.id === 'secretary' &&
+      request.stream !== true &&
+      options?.secretaryTools !== 'off' &&
+      (options?.hops ?? 0) < 2;
+
+    let mergedTools: any[] | undefined = personaTools ?? undefined;
+    let injectedSecretaryTools: OpenAiToolDefinition[] = [];
+    if (canAutoInjectSecretaryTools) {
+      injectedSecretaryTools = buildSecretaryChatTools(options?.scope?.scopes);
+      if (injectedSecretaryTools.length > 0) {
+        const existingNames = new Set(
+          (mergedTools ?? [])
+            .map((t: any) => t?.function?.name || t?.name)
+            .filter((n: any): n is string => typeof n === 'string')
+        );
+        const extras = injectedSecretaryTools.filter(
+          (t) => !existingNames.has(t.function.name)
+        );
+        mergedTools = [...(mergedTools ?? []), ...extras];
+      }
+    }
+
+    const baseMessages = [
+      { role: 'system', content: persona.systemPrompt },
+      ...(request.messages || []),
+    ];
+
+    const stampPersonaHeaders = (
+      res: Response,
+      executedTools: string[],
+      escalatedTo?: string
+    ): Response => {
+      const headers = new Headers(res.headers);
+      headers.set('x-eluvix-persona', persona.id);
+      headers.set('x-eluvix-persona-voice', persona.voice);
+      if (executedTools.length > 0) {
+        headers.set('x-eluvix-secretary-tool-calls', executedTools.join(','));
+      }
+      if (escalatedTo) {
+        headers.set('x-eluvix-secretary-escalated', escalatedTo);
+      }
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
     };
-    const response = await this.routeChatCompletionInner(personaRequest, {
-      ...options,
-      scope: {
-        ...options?.scope,
-        personaId: persona.id,
-      },
-    });
-    const headers = new Headers(response.headers);
-    headers.set('x-eluvix-persona', persona.id);
-    headers.set('x-eluvix-persona-voice', persona.voice);
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
+
+    if (!canAutoInjectSecretaryTools || injectedSecretaryTools.length === 0) {
+      const personaRequest: ChatRequest = {
+        ...request,
+        ...(modelIsAuto ? { model: persona.modelTier.virtualModel } : {}),
+        tools: mergedTools,
+        tool_choice: filterToolChoiceForPersona(persona, request.tool_choice, mergedTools),
+        messages: baseMessages,
+      };
+      const response = await this.routeChatCompletionInner(personaRequest, {
+        ...options,
+        scope: { ...options?.scope, personaId: persona.id },
+      });
+      return stampPersonaHeaders(response, []);
+    }
+
+    // Automatic 2-hop Secretary in-chat tool execution loop
+    const messages: ChatMessage[] = [...baseMessages];
+    const executedTools: string[] = [];
+    let escalatedTo: string | undefined;
+    let currentModel = modelIsAuto ? persona.modelTier.virtualModel : request.model;
+    const userId = options?.scope?.userId || 'default';
+    const scopes = options?.scope?.scopes;
+
+    const buildToolContext = async () => {
+      const { createCalendarService, createDbCalendarStore, calendarBriefingSection } =
+        await import('./calendar.js');
+      const { createApprovalService, createDbApprovalStore, approvalsBriefingSection } =
+        await import('./approvals.js');
+      const db = dbModule.getDb();
+      const calSvc = createCalendarService({ store: createDbCalendarStore(db) });
+      const delSvc = this.config.delegation?.multica
+        ? createDelegationService({
+            config: this.config.delegation,
+            store: createDbDelegationStore(db),
+          })
+        : undefined;
+      const aprSvc = createApprovalService({
+        store: createDbApprovalStore(db),
+        config: this.config.approvals,
+        delegationService: delSvc,
+        calendarService: calSvc,
+      });
+      return {
+        userId,
+        scopes,
+        calendarService: calSvc,
+        delegationService: delSvc,
+        approvalService: aprSvc,
+        calendarConfig: this.config.calendar,
+        getReport: (opts: { peek?: boolean; since?: string | null }) =>
+          this.progressReport({
+            userId,
+            scopes,
+            since: opts.since,
+            commitSince: opts.peek === false,
+          }),
+        getBriefing: (opts: { peek?: boolean; timeZone?: string }) =>
+          composeBriefing({
+            config: this.config.briefings,
+            progressReport: () =>
+              this.progressReport({
+                userId,
+                scopes,
+                timeZone: opts.timeZone ?? this.config.briefings?.timezone,
+                commitSince: opts.peek === false,
+              }),
+            calendar: async () =>
+              calendarBriefingSection(calSvc, userId, new Date(), {
+                timeZone: opts.timeZone ?? this.config.briefings?.timezone,
+              }),
+            delegatedWork: async () => {
+              if (!delSvc) {
+                return {
+                  id: 'delegated-work' as const,
+                  status: 'unavailable' as const,
+                  headline: 'Delegated work is not configured.',
+                  items: [],
+                };
+              }
+              const section = delegatedWorkReportSection(
+                await delSvc.listDelegations(userId, 20)
+              );
+              return {
+                id: 'delegated-work' as const,
+                status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+                headline: section.headline,
+                items: section.blockers,
+                needsUser: section.nextActions,
+              };
+            },
+            approvals: async () =>
+              approvalsBriefingSection(aprSvc.listApprovals(userId, 'pending', 20)),
+          }),
+        rememberPreference: (input: SecretaryPreferenceInput) =>
+          this.recordSecretaryPreference(input),
+      };
+    };
+
+    const maxRounds = 2;
+    let lastResponse: Response | null = null;
+    for (let round = 0; round <= maxRounds; round++) {
+      const roundRequest: ChatRequest = {
+        ...request,
+        model: currentModel,
+        tools: mergedTools,
+        tool_choice: filterToolChoiceForPersona(persona, request.tool_choice, mergedTools),
+        messages,
+      };
+      let response = await this.routeChatCompletionInner(roundRequest, {
+        ...options,
+        hops: (options?.hops ?? 0) + (round > 0 ? 1 : 0),
+        bypassCache: round > 0 ? true : options?.bypassCache,
+        skipMemoryWriteBack: round < maxRounds ? true : options?.skipMemoryWriteBack,
+        scope: { ...options?.scope, personaId: persona.id },
+      });
+
+      // Auto-escalate once if fast-local fails on round 0
+      if (
+        round === 0 &&
+        !response.ok &&
+        modelIsAuto &&
+        persona.modelTier.escalationTier &&
+        !escalatedTo
+      ) {
+        escalatedTo = `eluvix/${persona.modelTier.escalationTier}`;
+        currentModel = escalatedTo;
+        response = await this.routeChatCompletionInner(
+          { ...roundRequest, model: currentModel },
+          {
+            ...options,
+            bypassCache: true,
+            skipMemoryWriteBack: true,
+            scope: { ...options?.scope, personaId: persona.id },
+          }
+        );
+      }
+
+      lastResponse = response;
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.includes('application/json') || round === maxRounds) {
+        return stampPersonaHeaders(response, executedTools, escalatedTo);
+      }
+
+      const rawText = await readCappedText(response.clone());
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return stampPersonaHeaders(response, executedTools, escalatedTo);
+      }
+
+      const assistantMsg = parsed?.choices?.[0]?.message;
+      const toolCalls: any[] = Array.isArray(assistantMsg?.tool_calls)
+        ? assistantMsg.tool_calls
+        : [];
+      if (toolCalls.length === 0) {
+        return stampPersonaHeaders(response, executedTools, escalatedTo);
+      }
+
+      const allBuiltin = toolCalls.every((tc) =>
+        isBuiltinSecretaryTool(String(tc?.function?.name || ''))
+      );
+      if (!allBuiltin) {
+        // Leave client-defined tool calls to the caller
+        return stampPersonaHeaders(response, executedTools, escalatedTo);
+      }
+
+      const toolCtx = await buildToolContext();
+      messages.push({
+        role: 'assistant',
+        content: typeof assistantMsg.content === 'string' ? assistantMsg.content : '',
+        tool_calls: toolCalls,
+      });
+
+      for (const tc of toolCalls.slice(0, 6)) {
+        const fnName = String(tc?.function?.name || '');
+        const fnArgs = tc?.function?.arguments;
+        const outcome = await executeSecretaryToolCall(fnName, fnArgs, toolCtx);
+        executedTools.push(fnName);
+        messages.push({
+          role: 'tool',
+          tool_call_id: String(tc?.id || `call_${executedTools.length}`),
+          content: outcome.output,
+        });
+      }
+    }
+
+    return stampPersonaHeaders(
+      lastResponse ??
+        new Response(JSON.stringify({ error: { message: 'Secretary tool loop ended unexpectedly.' } }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      executedTools,
+      escalatedTo
+    );
   }
 
   /**
@@ -1612,6 +1853,10 @@ export class Eluvix {
     timeoutMs?: number;
     /** Key scopes for domain gating; admin/session callers pass ['*']. */
     scopes?: string[];
+    /** When false (`?peek=1`), do not advance the user's last-report timestamp. Default true. */
+    commitSince?: boolean;
+    /** Optional IANA timezone for calendar day boundaries. Defaults to briefings.timezone or UTC. */
+    timeZone?: string;
   }): Promise<ProgressReport> {
     const since =
       opts.since !== undefined ? opts.since : dbModule.getLastReportAt(opts.userId);
@@ -1645,7 +1890,10 @@ export class Eluvix {
       const { createCalendarService, createDbCalendarStore, calendarBriefingSection } = await import('./calendar.js');
       const { createApprovalService, createDbApprovalStore, pendingApprovalsNeedsUser } = await import('./approvals.js');
       const cal = calendarBriefingSection(
-        createCalendarService({ store: createDbCalendarStore(dbModule.getDb()) }), opts.userId
+        createCalendarService({ store: createDbCalendarStore(dbModule.getDb()) }),
+        opts.userId,
+        new Date(),
+        { timeZone: opts.timeZone ?? this.config.briefings?.timezone ?? this.config.calendar?.timezone }
       );
       const pending = createApprovalService({ store: createDbApprovalStore(dbModule.getDb()), config: this.config.approvals })
         .listApprovals(opts.userId, 'pending', 10);
@@ -1653,13 +1901,25 @@ export class Eluvix {
         if (!report.needsUser.includes(item) && report.needsUser.length < 10) report.needsUser.push(item);
       }
     } catch { /* calendar/approvals are additive; report stands alone */ }
-    dbModule.setLastReportAt(opts.userId, report.generatedAt);
+    if (opts.commitSince !== false) {
+      dbModule.setLastReportAt(opts.userId, report.generatedAt);
+    }
     return report;
   }
 
   /** Record a designer preference/rejection into persona:designer memory. */
   public async recordDesignerPreference(input: DesignerPreferenceInput) {
     return recordDesignerPreferenceImpl(input, {
+      remember:
+        (this as any).contextProvider && this.config.memory?.enabled
+          ? (turn: any, scope: any) => (this as any).contextProvider.remember(turn, { ...scope })
+          : undefined,
+    });
+  }
+
+  /** Record a secretary preference/rule/schedule into persona:secretary memory. */
+  public async recordSecretaryPreference(input: SecretaryPreferenceInput) {
+    return recordSecretaryPreferenceImpl(input, {
       remember:
         (this as any).contextProvider && this.config.memory?.enabled
           ? (turn: any, scope: any) => (this as any).contextProvider.remember(turn, { ...scope })

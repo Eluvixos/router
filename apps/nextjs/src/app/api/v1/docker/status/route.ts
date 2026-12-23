@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import util from 'util';
 import {
   DOCKER_SERVICE_CATALOG,
@@ -10,7 +10,7 @@ import { getConfig } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { safeApiError } from '@/lib/api-error';
 
-const execAsync = util.promisify(exec);
+const execFileAsync = util.promisify(execFile);
 
 export const dynamic = 'force-dynamic';
 
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
     // 1. Check if docker binary exists
     let version = '';
     try {
-      const { stdout } = await execAsync('docker --version', { timeout: 3000 });
+      const { stdout } = await execFileAsync('docker', ['--version'], { timeout: 3000 });
       version = stdout.trim();
     } catch {
       return NextResponse.json({
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
     // 2. Check docker compose version
     let composeVersion = '';
     try {
-      const { stdout } = await execAsync('docker compose version', { timeout: 3000 });
+      const { stdout } = await execFileAsync('docker', ['compose', 'version'], { timeout: 3000 });
       composeVersion = stdout.trim();
     } catch {
       composeVersion = 'unavailable';
@@ -70,7 +70,7 @@ export async function GET(req: Request) {
     // 3. Check if docker daemon is running
     let daemonRunning = false;
     try {
-      await execAsync('docker info', { timeout: 4000 });
+      await execFileAsync('docker', ['info'], { timeout: 4000 });
       daemonRunning = true;
     } catch {
       return NextResponse.json({
@@ -91,10 +91,10 @@ export async function GET(req: Request) {
     let allContainers: string[] = [];
 
     try {
-      const { stdout: psOut } = await execAsync('docker ps --format "{{.Names}}"', { timeout: 3000 });
+      const { stdout: psOut } = await execFileAsync('docker', ['ps', '--format', '{{.Names}}'], { timeout: 3000 });
       runningContainers = psOut.split('\n').map(s => s.trim()).filter(Boolean);
 
-      const { stdout: psAllOut } = await execAsync('docker ps -a --format "{{.Names}}"', { timeout: 3000 });
+      const { stdout: psAllOut } = await execFileAsync('docker', ['ps', '-a', '--format', '{{.Names}}'], { timeout: 3000 });
       allContainers = psAllOut.split('\n').map(s => s.trim()).filter(Boolean);
     } catch (e) {
       console.error('Error inspecting docker containers:', e);

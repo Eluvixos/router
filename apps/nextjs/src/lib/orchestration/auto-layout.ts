@@ -16,6 +16,7 @@ const NODE_CARD_HEIGHT_ESTIMATE: Record<string, number> = {
   privacyGuardNode: 290,
   semanticGuardNode: 290,
   ztAgentNode: 300,
+  secretaryPersonaNode: 340,
   memoryNode: 310,
   knowledgeBaseNode: 320,
   paperclipBridgeNode: 340,
@@ -85,6 +86,7 @@ export function getSemanticBaseRank(node: Node, incomingSources: Node[]): number
     t === 'privacyGuardNode' ||
     t === 'semanticGuardNode' ||
     t === 'ztAgentNode' ||
+    t === 'secretaryPersonaNode' ||
     t === 'memoryNode' ||
     t === 'knowledgeBaseNode' ||
     t === 'paperclipBridgeNode' ||

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   createNamedApiKey,
+  isValidApiKeyScope,
   listNamedApiKeys,
   revokeNamedApiKey,
   sanitizePaperclipKeyPolicyForDisplay,
@@ -12,22 +13,6 @@ import {
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
-
-const VALID_SCOPES = new Set<ApiKeyScope>([
-  '*',
-  'chat',
-  'embeddings',
-  'audio',
-  'mcp',
-  'evals:live',
-  'export',
-  'admin:config',
-  'batches',
-  'rerank',
-  'prompts',
-  'webhooks',
-  'paperclip',
-]);
 
 const VALID_TIERS = new Set<PaperclipStepTier>([
   'fast-local',
@@ -158,13 +143,23 @@ export async function POST(req: Request) {
       : 'Scoped API Key';
 
   let scopes: ApiKeyScope[] = ['chat'];
-  if (Array.isArray(body.scopes)) {
+  if (Array.isArray(body.scopes) && body.scopes.length > 0) {
     const filtered = body.scopes
-      .map((s) => String(s).trim())
-      .filter((s): s is ApiKeyScope => VALID_SCOPES.has(s as ApiKeyScope));
-    if (filtered.length > 0) {
-      scopes = Array.from(new Set(filtered));
+      .map((s) => String(s).trim().toLowerCase())
+      .filter((s): s is ApiKeyScope => isValidApiKeyScope(s));
+    if (filtered.length === 0) {
+      return NextResponse.json(
+        {
+          error: {
+            message: 'No valid scopes were provided.',
+            type: 'invalid_request_error',
+            code: 'invalid_scope',
+          },
+        },
+        { status: 400 }
+      );
     }
+    scopes = Array.from(new Set(filtered));
   }
 
   const role: EluvixRole =

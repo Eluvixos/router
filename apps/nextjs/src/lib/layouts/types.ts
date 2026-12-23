@@ -33,6 +33,7 @@ export const KNOWN_NODE_TYPES: ReadonlySet<string> = new Set([
   'semanticGuardNode',
   'privacyGuardNode',
   'ztAgentNode',
+  'secretaryPersonaNode',
   'taskRouterNode',
   'agentGatewayNode',
   'mcpToolNode',

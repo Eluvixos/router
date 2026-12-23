@@ -10,14 +10,37 @@ import { redactZtAgentConfigForApi } from '@eluvix/router-core/ztagent-types';
  * files and must never carry sidecar/OPA keys or the containment
  * webhook secret/URL, even if a crafted/legacy layout contains them.
  */
+function isSecretRefLike(val: unknown): boolean {
+  if (typeof val !== 'string') return false;
+  return /^(env|file|vault|bao):/i.test(val.trim());
+}
+
 function stripZtAgentSecretsFromNodes(nodes: unknown): unknown {
   if (!Array.isArray(nodes)) return nodes;
   return nodes.map((node: any) => {
-    if (!node || node.type !== 'ztAgentNode' || !node.data || typeof node.data !== 'object') {
-      return node;
+    if (!node || !node.data || typeof node.data !== 'object') return node;
+    if (node.type === 'ztAgentNode') {
+      const redacted = redactZtAgentConfigForApi(node.data) as any;
+      return { ...node, data: { ...node.data, ...redacted } };
     }
-    const redacted = redactZtAgentConfigForApi(node.data) as any;
-    return { ...node, data: { ...node.data, ...redacted } };
+    if (node.type === 'secretaryPersonaNode') {
+      const nextData: Record<string, any> = { ...node.data };
+      if (nextData.webhookSecret && !isSecretRefLike(nextData.webhookSecret)) {
+        delete nextData.webhookSecret;
+      }
+      if (nextData.caldav && typeof nextData.caldav === 'object') {
+        const nextCaldav = { ...nextData.caldav };
+        if (nextCaldav.password && !isSecretRefLike(nextCaldav.password)) {
+          delete nextCaldav.password;
+        }
+        if (nextCaldav.bearerToken && !isSecretRefLike(nextCaldav.bearerToken)) {
+          delete nextCaldav.bearerToken;
+        }
+        nextData.caldav = nextCaldav;
+      }
+      return { ...node, data: nextData };
+    }
+    return node;
   });
 }
 import { EXAMPLE_LAYOUTS } from './examples';

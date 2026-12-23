@@ -38,6 +38,7 @@ export interface ConfigDiff {
   promptGuardChanged?: boolean;
   privacyGuardChanged?: boolean;
   ztAgentChanged?: boolean;
+  secretaryChanged?: boolean;
   switchyardChanged?: boolean;
   modelGatewayChanged?: boolean;
   isEmpty: boolean;
@@ -201,6 +202,11 @@ export function diffRouterConfigs(current: RouterConfig | null, next: RouterConf
   const promptGuardChanged = fieldDiffers((current as any)?.promptGuard, (next as any).promptGuard) || undefined;
   const privacyGuardChanged = fieldDiffers((current as any)?.privacyGuard, (next as any).privacyGuard) || undefined;
   const ztAgentChanged = fieldDiffers((current as any)?.ztAgent, (next as any).ztAgent) || undefined;
+  const secretaryChanged =
+    (fieldDiffers((current as any)?.briefings, (next as any).briefings) ||
+      fieldDiffers((current as any)?.calendar, (next as any).calendar) ||
+      fieldDiffers((current as any)?.approvals, (next as any).approvals)) ||
+    undefined;
   const switchyardChanged = fieldDiffers((current as any)?.switchyard, (next as any).switchyard) || undefined;
   const modelGatewayChanged = fieldDiffers((current as any)?.modelGateway, (next as any).modelGateway) || undefined;
   const paperclipChanged =
@@ -233,6 +239,7 @@ export function diffRouterConfigs(current: RouterConfig | null, next: RouterConf
     promptGuardChanged,
     privacyGuardChanged,
     ztAgentChanged,
+    secretaryChanged,
     switchyardChanged,
     modelGatewayChanged,
     paperclipChanged,
@@ -260,6 +267,7 @@ export function diffRouterConfigs(current: RouterConfig | null, next: RouterConf
       !promptGuardChanged &&
       !privacyGuardChanged &&
       !ztAgentChanged &&
+      !secretaryChanged &&
       !switchyardChanged &&
       !modelGatewayChanged &&
       !paperclipChanged

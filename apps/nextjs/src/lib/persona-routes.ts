@@ -3,7 +3,9 @@ import {
   createCalendarService, createDbCalendarStore, createInMemoryCalendarStore,
   createMockupService, createDbMockupStore, createInMemoryMockupStore,
   createApprovalService, createDbApprovalStore, createInMemoryApprovalStore,
-  getDb, type ApiKeyScope, type CalendarStore, type MockupStore, type ApprovalStore,
+  createDelegationService, createDbDelegationStore, createInMemoryDelegationStore,
+  evaluateZtAgentGate,
+  getDb, type ApiKeyScope, type CalendarStore, type MockupStore, type ApprovalStore, type DelegationStore,
 } from '@eluvix/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
@@ -11,10 +13,17 @@ import { resolveCallerIdentity } from '@/lib/caller-identity';
 const fallbackCalendar: CalendarStore = createInMemoryCalendarStore();
 const fallbackMockup: MockupStore = createInMemoryMockupStore();
 const fallbackApproval: ApprovalStore = createInMemoryApprovalStore();
+const fallbackDelegation: DelegationStore = createInMemoryDelegationStore();
 
 export function calendarService() {
   try { return createCalendarService({ store: createDbCalendarStore(getDb()) }); }
   catch { return createCalendarService({ store: fallbackCalendar }); }
+}
+export function delegationService() {
+  const config = (getRouter().getConfig() as any)?.delegation;
+  let store: DelegationStore;
+  try { store = createDbDelegationStore(getDb()); } catch { store = fallbackDelegation; }
+  return createDelegationService({ config, store });
 }
 export function mockupService() {
   const router: any = getRouter();
@@ -28,7 +37,53 @@ export function mockupService() {
 export function approvalService() {
   let store: ApprovalStore;
   try { store = createDbApprovalStore(getDb()); } catch { store = fallbackApproval; }
-  return createApprovalService({ store, config: (getRouter().getConfig() as any)?.approvals });
+  const delSvc = (getRouter().getConfig() as any)?.delegation?.multica
+    ? delegationService()
+    : undefined;
+  return createApprovalService({
+    store,
+    config: (getRouter().getConfig() as any)?.approvals,
+    delegationService: delSvc,
+    calendarService: calendarService(),
+  });
+}
+
+/** ZTAgent containment & destructive-signature gate for Secretary write endpoints. */
+export async function checkSecretaryZtAgentGate(
+  identity: { userId: string; role?: string; credentialId?: string },
+  action: string,
+  route: string,
+  text: string
+): Promise<NextResponse | null> {
+  const ztAgent = (getRouter().getConfig() as any)?.ztAgent;
+  if (!ztAgent?.enabled) return null;
+  try {
+    const decision = await evaluateZtAgentGate({
+      config: ztAgent,
+      subject: identity.credentialId || identity.userId,
+      role: identity.role || 'operator',
+      text,
+      action,
+      route,
+      hops: 0,
+    });
+    if (!decision.allowed && ztAgent.mode !== 'observe') {
+      return NextResponse.json(
+        {
+          error: {
+            message: decision.reason || 'Blocked by ZTAgent zero-trust policy.',
+            type: 'ztagent_denied',
+            code: 'ztagent_denied',
+            verdict: decision.decision,
+          },
+        },
+        { status: 403, headers: { 'x-eluvix-ztagent': decision.decision } }
+      );
+    }
+  } catch {
+    // Fail open only if ZTAgent evaluation itself throws unexpectedly
+  }
+  return null;
 }
 
 export async function requirePersonaCaller(

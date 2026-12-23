@@ -95,6 +95,8 @@ describe('@eluvix/router-core persona registry', () => {
       expect(secretary.approvalRules.voiceApprovalAllowedFor).toEqual([
         'file-issue',
         'run-report',
+        'delegate-work',
+        'reminder-complete',
       ]);
       for (const forbidden of ['merge', 'payment', 'health-write', 'finance-write']) {
         expect(secretary.approvalRules.voiceApprovalAllowedFor).not.toContain(forbidden);

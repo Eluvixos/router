@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { safeApiError } from '@/lib/api-error';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import util from 'util';
 import path from 'path';
 import fs from 'fs';
@@ -10,7 +10,7 @@ import {
   getServicesByCategory
 } from '@/lib/docker-catalog';
 
-const execAsync = util.promisify(exec);
+const execFileAsync = util.promisify(execFile);
 
 export const dynamic = 'force-dynamic';
 
@@ -73,13 +73,13 @@ export async function POST(req: Request) {
       requestedServices = getServicesByCategory(requestedProfile as DockerServiceCategory);
     }
 
-    const cmd = requestedServices.length > 0
-      ? `docker compose --profile all stop ${requestedServices.join(' ')}`
-      : 'docker compose --profile all down';
+    const args = requestedServices.length > 0
+      ? ['compose', '--profile', 'all', 'stop', ...requestedServices]
+      : ['compose', '--profile', 'all', 'down'];
 
-    console.log(`[Docker Down] Executing "${cmd}" in ${rootDir}`);
+    console.log(`[Docker Down] Executing "docker ${args.join(' ')}" in ${rootDir}`);
 
-    const { stdout, stderr } = await execAsync(cmd, {
+    const { stdout, stderr } = await execFileAsync('docker', args, {
       cwd: rootDir,
       timeout: 60000
     });

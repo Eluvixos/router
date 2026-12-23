@@ -132,6 +132,7 @@ Authorization: Bearer <ADMIN_PASSWORD_OR_NAMED_KEY>
 - `X-Eluvix-Prompt`: Resolved versioned Prompt Registry template (`<id>@v<version>`) when `X-Eluvix-Prompt` or `metadata.promptRef` is supplied.
 - `X-Eluvix-Audit-Chain-Valid`: Cryptographic SHA-256 hash-chain verification status (`true` / `false`) on `GET /api/v1/audit?verify=1`.
 - `X-Eluvix-ZTAgent-Mode`, `X-Eluvix-ZTAgent-Decision`, `X-Eluvix-ZTAgent-Contained`: Zero-Trust pre-execution gate mode (`observe` / `inline` / `enforced`), verdict (`allow` / `warn` / `block` / `contain`), and containment flag.
+- `x-eluvix-persona`, `x-eluvix-persona-voice`, `x-eluvix-secretary-tool-calls`: Active persona id, resolved TTS voice preset, and built-in Secretary tools executed automatically during non-streaming chat turns.
 - `X-Eluvix-Hops`: Incremented hop count returned to the caller.
 
 #### Request Example (cURL)
@@ -467,6 +468,15 @@ There is no POST `"clear"` action — clearing is a `DELETE`:
 ## 14. Security Audit Chain, Batch API, Reranker, Prompt Registry & Alerting Webhooks (v1.2)
 
 #### Zero-Trust Identity Containment (`GET / POST /api/v1/ztagent` & `DELETE /api/v1/ztagent/identities/:subject`)
+
+### Secretary Mode 2.0 Endpoints
+
+- `GET /api/v1/briefing`: Composes `progress`, `delegated-work`, `calendar`, and `approvals` sections. Supports `?peek=1` (non-destructive preview), `?tz=` (IANA timezone override), `?since=` (ISO delta override), and `?format=audio` (TTS synthesis requiring `audio` scope; returns `503` if no TTS upstream is configured). Also mirrored on Desktop at `/v1/briefing`.
+- `POST /api/v1/briefing/speak`: Synthesizes custom secretary text or a fresh briefing's `spokenSummary` via TTS (`report` + `audio` scopes).
+- `GET / POST /api/v1/delegate`: Lists or creates Multica coder/designer delegations (gated by `delegate` + `persona:secretary` and ZTAgent).
+- `POST /api/v1/calendar/sync`: Syncs read-only `.ics` feeds and bidirectional CalDAV (`REPORT`/`GET` pull, `PUT`/`DELETE` push gated by `writeEnabled` + `domain-write`). Also mirrored on Desktop at `/v1/calendar/sync`.
+- `PATCH /api/v1/reminders/:id`: Accepts `{ "action": "complete" }` (advances recurring reminders or marks one-shot done) and `{ "action": "snooze", "minutes": 60 }`.
+- `POST /api/v1/approvals/:id/decide`: Voice (`channel: "voice"`) may approve `file-issue`, `run-report`, `delegate-work`, and `reminder-complete`; `merge`, `github-merge-pr`, `deploy`, `payment`, `publish`, `health-write`, `finance-write`, `close-delegation`, and `openproject-work-package` strictly require `tap` or `api`.
 
 Manages ZTAgent identity containment, 24h anomaly summaries, manual containment/unblocking, and ZTAgent Core sidecar probing (also mirrored on `DesktopRouterServer` at `/v1/ztagent` and `/v1/ztagent/identities/:subject`):
 

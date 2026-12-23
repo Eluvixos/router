@@ -50,6 +50,7 @@ export const PALETTE_NODE_CATALOG: PaletteNodeSpec[] = [
   { type: 'privacyGuardNode', title: 'Privacy & PII Guard', subtitle: 'In-Flight Regex, Token & SHA-256 Redactor', icon: '🛡️', category: 'Security', keywords: 'pii hipaa gdpr ssn email api key redact' },
   { type: 'semanticGuardNode', title: 'Semantic Injection Guard', subtitle: 'DeBERTa-v3 Jailbreak & Leak Firewall', icon: '🎯', category: 'Security', keywords: 'prompt injection jailbreak dan firewall' },
   { type: 'ztAgentNode', title: 'ZTAgent Zero-Trust Gate', subtitle: 'Identity Containment, Signatures & OPA Rego', icon: '🔒', category: 'Security', keywords: 'ztagent zero trust containment opa rego anomaly webhook' },
+  { type: 'secretaryPersonaNode', title: 'Secretary Persona 2.0', subtitle: 'Briefings, Bidirectional CalDAV & Approvals', icon: '🎙️', category: 'Personas', keywords: 'secretary briefing caldav ics reminder approval watchtalk' },
   { type: 'confidentialEnclaveNode', title: 'Confidential Silicon Enclave (TEE)', subtitle: 'AMD SEV-SNP / Intel TDX + H100 CC / B200 RATS', icon: '🔐', category: 'Security', keywords: 'tee confidential enclave attestation spdm' },
   { type: 'crsNode', title: 'Neuro-Symbolic CRS Verifier', subtitle: 'Backward Slicer + SymCC/Z3 + ASan Shadow Triage', icon: '🧬', category: 'Verification', keywords: 'crs symbolic z3 asan sanitizer vulnerability' },
   { type: 'sandboxNode', title: 'Isolated Execution Sandbox', subtitle: 'Zero-Egress Ephemeral Code Container (:3986)', icon: '📦', category: 'Security', keywords: 'docker sandbox isolation code execution' },

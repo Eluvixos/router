@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 
-const PROTECTED_PAGES = ['/', '/editor', '/playground', '/observability', '/configurator', '/provider', '/harness'];
+const PROTECTED_PAGES = ['/', '/editor', '/playground', '/observability', '/configurator', '/provider', '/harness', '/secretary'];
 
 function isLocalOrigin(origin: string): boolean {
   // S14: exact-origin webview allowlist, default empty (no blanket
@@ -14,9 +14,15 @@ function isLocalOrigin(origin: string): boolean {
   if (webviewAllowlist.includes(origin.trim())) return true;
   try {
     const url = new URL(origin);
+    const nextAuthUrl = process.env.NEXTAUTH_URL?.trim();
+    if (nextAuthUrl) {
+      try {
+        if (url.origin === new URL(nextAuthUrl).origin) return true;
+      } catch {}
+    }
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    const configuredHosts = new Set(['localhost', '127.0.0.1', '::1', 'eluvix.local']);
-    for (const raw of [process.env.NEXTAUTH_URL, process.env.BIND_HOST, process.env.ELUVIX_HOST]) {
+    const configuredHosts = new Set(['localhost', '127.0.0.1', '::1']);
+    for (const raw of [process.env.BIND_HOST, process.env.ELUVIX_HOST]) {
       if (!raw) continue;
       try {
         const h = raw.includes('://') ? new URL(raw).hostname : raw;
@@ -175,7 +181,11 @@ export async function middleware(req: NextRequest) {
     // for the login throttle). Without a peer IP, all callers share the
     // 'unknown' bucket, which fails closed for a single-admin local app.
     const clientIp = (req as any).ip || 'unknown';
-    if (isApiRateLimited(clientIp)) {
+    const hasAuthCred = Boolean(
+      req.headers.get('authorization') || req.headers.get('x-api-key') || req.cookies.size > 0
+    );
+    const rateLimitBucket = `${hasAuthCred ? 'auth' : 'anon'}:${clientIp}`;
+    if (isApiRateLimited(rateLimitBucket)) {
       return NextResponse.json(
         { error: { message: 'Too many requests. Slow down and retry.', type: 'rate_limit_error', code: 'rate_limited' } },
         { status: 429 }

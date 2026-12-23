@@ -440,6 +440,12 @@ export default function Home() {
               <span>⚙️</span> Client Configurator ➔
             </Link>
             <Link
+              href="/secretary"
+              className="bg-indigo-500/20 hover:bg-indigo-600 text-indigo-200 hover:text-white font-bold text-xs px-3.5 py-2 rounded-lg border border-indigo-400/40 transition flex items-center gap-1.5"
+            >
+              <span>🎙️</span> Secretary ➔
+            </Link>
+            <Link
               href="/editor"
               className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-3.5 py-2 rounded-lg shadow-lg shadow-indigo-500/20 transition flex items-center gap-1.5"
             >
