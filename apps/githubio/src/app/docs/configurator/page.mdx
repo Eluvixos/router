@@ -95,13 +95,13 @@ Add this block to `~/.config/opencode/opencode.json` on the machine that runs th
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "providers": {
+  "provider": {
     "eluvix": {
       "name": "Eluvix",
-      "env": ["ELUVIX_API_KEY"],
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://127.0.0.1:3588/api/v1"
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:3588/api/v1",
+        "apiKey": "{env:ELUVIX_API_KEY}"
       },
       "models": {
         "qwen2.5-coder": { "name": "Qwen 2.5 Coder (via Eluvix)" }
@@ -215,13 +215,13 @@ Add the same provider block to `~/.config/opencode/opencode.json` on the machine
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "providers": {
+  "provider": {
     "eluvix": {
       "name": "Eluvix",
-      "env": ["ELUVIX_API_KEY"],
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://127.0.0.1:3588/api/v1"
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:3588/api/v1",
+        "apiKey": "{env:ELUVIX_API_KEY}"
       },
       "models": {
         "qwen2.5-coder": { "name": "Qwen 2.5 Coder (via Eluvix)" }
@@ -306,4 +306,4 @@ The reverse direction also exists: the `harness2` harness kind wraps an operator
 
 ### Verification status
 
-This recipe was verified against the Harness² source at the pinned commit (README, `docs/SETUP.md`, `docs/EXPERIMENTS.md`, `.env.example`, `harness2/config.py`, the OpenCode and Codex substrates, and the benchmark adapters) and against the Eluvix gateway routes it references. A live Harness² run against an Eluvix gateway — solver, improver, or Codex executor — has not been executed yet; treat the first `--max-tasks 1` run as the proof, and keep the key cap low until it passes.
+This recipe was verified against the Harness² source at the pinned commit (README, `docs/SETUP.md`, `docs/EXPERIMENTS.md`, `.env.example`, `harness2/config.py`, the OpenCode and Codex substrates, and the benchmark adapters) and against the Eluvix gateway routes it references. A live Harness² dispatch through Eluvix was proven on 2026-12-22 (OpenCode executor + improver, local Ollama model, full propose/probe/compose/select recursion); the Codex executor path remains unproven live. Operational notes from that run: the dispatch caller key must be a client-origin key (a harness-origin key trips the loop guard); CPU inference needs the switchyard time-to-first-token timeout raised well past the 60s default; and Ollama's default 4096-token context is smaller than OpenCode's system prompt with the full toolset — raise `OLLAMA_CONTEXT_LENGTH` (16384 worked) or trim the toolset. Keep the key cap low regardless — recursion multiplies calls.
