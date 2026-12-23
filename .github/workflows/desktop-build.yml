@@ -45,10 +45,20 @@ jobs:
   build:
     name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # GitHub's hosted macOS arm64 runners intermittently fail to be
+    # acquired at all: the job is cancelled after 15 minutes with zero
+    # steps run (Dec 18, Dec 21 x2, Dec 23 2026), turning PRs and main
+    # red with no code failure. continue-on-error does NOT absorb an
+    # acquisition cancellation (proven on PR #82: job cancelled,
+    # check failed despite continue-on-error), so the macOS leg only
+    # exists where it must block: tags and release dispatches. The
+    # release job below `needs: build`, so a macOS failure there still
+    # blocks publishing — a release never ships without a mac build.
+    # Branch pushes and PRs build ubuntu/windows only.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON((github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.create_release)) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
 
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: false
