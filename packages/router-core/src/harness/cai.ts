@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
-import { resolveCliExecutable, CAI_CLI_BINARIES } from '../cli-exec.js';
+import { resolveCliExecutable, resolveGitExecutable, CAI_CLI_BINARIES } from '../cli-exec.js';
 import { isLoopbackOrLanEndpoint } from '../cost.js';
 import { getDb, upsertHarnessSession } from '../db.js';
 import { resolveBearerToken } from '../auth.js';
@@ -702,11 +702,10 @@ export function parseGitNumstat(
 let cachedGitBin: string | null | undefined;
 function resolveGitBin(): string | null {
   if (cachedGitBin !== undefined) return cachedGitBin;
-  try {
-    cachedGitBin = resolveCliExecutable('git', { allowedBasenames: ['git'] });
-  } catch {
-    cachedGitBin = null;
-  }
+  // Adapter-chosen system tool, not a config value: resolveGitExecutable
+  // applies the location/writability discipline without the basename
+  // re-check that wrapper installs (alternatives/Nix) would trip.
+  cachedGitBin = resolveGitExecutable();
   return cachedGitBin;
 }
 
@@ -735,14 +734,11 @@ function runGit(
 
 /** Snapshot working-tree status + HEAD. Null when git is unavailable. */
 export async function snapshotCaiRepo(repoRoot: string): Promise<CaiGitSnapshot | null> {
-  const status = await runGit(repoRoot, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all'
+  const [status, headRaw] = await Promise.all([
+    runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+    runGit(repoRoot, ['rev-parse', 'HEAD'])
   ]);
   if (status === null) return null;
-  const headRaw = await runGit(repoRoot, ['rev-parse', 'HEAD']);
   return {
     entries: parseGitStatusPorcelain(status),
     head: headRaw ? headRaw.trim() || null : null
@@ -755,10 +751,20 @@ export interface CaiDiffCapture {
   numstat: Map<string, { additions: number; deletions: number }>;
 }
 
-/** Capture after-state: status, unified diff (unstaged + staged), numstat. */
+/** Capture after-state: status, unified diff (staged + unstaged), numstat. */
 export async function captureCaiDiff(repoRoot: string): Promise<CaiDiffCapture | null> {
-  const snapshot = await snapshotCaiRepo(repoRoot);
+  // `git diff HEAD` covers staged + unstaged in one call; it fails on
+  // an unborn HEAD (repo with no commits), where we fall back to the
+  // two-call form.
+  const [snapshot, diffHead, numstatHead] = await Promise.all([
+    snapshotCaiRepo(repoRoot),
+    runGit(repoRoot, ['diff', 'HEAD', '--no-color']),
+    runGit(repoRoot, ['diff', 'HEAD', '--numstat', '-z'])
+  ]);
   if (!snapshot) return null;
+  if (diffHead !== null && numstatHead !== null) {
+    return { snapshot, diffText: diffHead, numstat: parseGitNumstat(numstatHead) };
+  }
   const [unstaged, staged, numstatRaw, stagedNumstatRaw] = await Promise.all([
     runGit(repoRoot, ['diff', '--no-color']),
     runGit(repoRoot, ['diff', '--cached', '--no-color']),
