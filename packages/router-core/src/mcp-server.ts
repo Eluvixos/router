@@ -2481,6 +2481,8 @@ export async function handleEluvixMcpMessage(
           });
           const briefing = await composeBriefing({
             config: ctx.config?.briefings,
+            userId,
+            captureEpisodic: false,
             progressReport: () =>
               ctx.router.progressReport({
                 userId,

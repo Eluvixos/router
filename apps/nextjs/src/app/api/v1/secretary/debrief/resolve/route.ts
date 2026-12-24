@@ -27,9 +27,9 @@ export async function POST(req: Request) {
   const gate = checkManifestScope(req, caller, undefined);
   if (!gate.ok) return gate.response;
   if (gate.manifest) {
-    const item = caller.core
-      .listDebrief({ ownerId: caller.userId, limit: 500 })
-      .find((d) => d.id === String(body.id ?? ''));
+    const item = caller.core.getDebriefById({
+      ownerId: caller.userId, id: String(body.id ?? ''),
+    });
     const allowed = new Set([gate.manifest.scope, ...gate.manifest.memory.readPartitions]);
     if (item && !allowed.has(item.scope)) {
       return NextResponse.json(

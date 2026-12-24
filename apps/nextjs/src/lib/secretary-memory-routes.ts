@@ -99,7 +99,34 @@ export function checkManifestScope(
   | { ok: true; manifest: ScopeManifest | null; effectiveScope?: string }
   | { ok: false; response: NextResponse } {
   const manifestId = req.headers.get('x-eluvix-manifest')?.trim();
-  if (!manifestId) return { ok: true, manifest: null, effectiveScope: requestedScope };
+  if (!manifestId) {
+    // Private partitions fail closed for API/voice keys: without a
+    // manifest, health/family need the matching domain:<scope> grant
+    // (tap = session/admin keeps full owner access).
+    const PRIVATE_SCOPES = ['health', 'family'];
+    if (
+      requestedScope && PRIVATE_SCOPES.includes(requestedScope) &&
+      caller.channel !== 'tap' &&
+      !(caller.scopes ?? []).some(
+        (s) => s === '*' || s.toLowerCase() === `domain:${requestedScope}`
+      )
+    ) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error: {
+              message: `Scope '${requestedScope}' requires a domain:${requestedScope} grant or a manifest.`,
+              code: 'scope_not_granted',
+            },
+            secretary: { action: 'stop-and-ask', code: 'scope_not_granted' },
+          },
+          { status: 403 }
+        ),
+      };
+    }
+    return { ok: true, manifest: null, effectiveScope: requestedScope };
+  }
   const config = getConfig() as any;
   try {
     const manifest = loadManifestForOwner({

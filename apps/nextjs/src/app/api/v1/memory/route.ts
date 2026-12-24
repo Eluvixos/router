@@ -7,7 +7,8 @@ import {
   invalidateUserCache,
   listMemoryItems,
   searchMemoryItems,
-  captureEpisodicBestEffort
+  captureEpisodicBestEffort,
+  getSecretaryMemoryCore
 } from '@eluvix/router-core';
 import { getConfig, getRouter } from '@/lib/router';
 import { resolveCallerIdentity, type CallerIdentityResult } from '@/lib/caller-identity';
@@ -193,6 +194,11 @@ export async function DELETE(req: Request) {
 
   if (clearAll) {
     const deletedCount = clearUserMemories(userId);
+    // Episodic copies of REST/MCP memory writes go too — a cleared
+    // note must not remain remembered in the secretary core.
+    try {
+      getSecretaryMemoryCore().deleteEpisodicForLegacyDelete({ ownerId: userId, clearAll: true });
+    } catch { /* core unavailable: legacy deletion still stands */ }
     // Answers derived from the cleared memories must stop being served
     // from the response cache immediately (audit M-10).
     invalidateUserCache(userId);
@@ -208,8 +214,16 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: "Invalid '?id=<number>' parameter" }, { status: 400 });
   }
 
+  const existing = listMemoryItems(userId, 500).find((i: any) => i.id === parsedId);
   // Scoped delete: the item is removed only if it belongs to the caller.
   const deleted = deleteMemoryItem(parsedId, userId);
+  if (deleted && existing?.content) {
+    try {
+      getSecretaryMemoryCore().deleteEpisodicForLegacyDelete({
+        ownerId: userId, query: String(existing.content),
+      });
+    } catch { /* core unavailable: legacy deletion still stands */ }
+  }
   if (deleted) {
     invalidateUserCache(userId);
   }

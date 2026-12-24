@@ -33,6 +33,8 @@ export async function POST(req: Request) {
       return NextResponse.json(
         caller.core.runRetention({
           ownerId: caller.userId,
+          // Retention deletes only inside the gated scope.
+          scopes: [scope],
           retentionDaysByScope: config?.secretary?.memory?.retentionDaysByScope,
         })
       );

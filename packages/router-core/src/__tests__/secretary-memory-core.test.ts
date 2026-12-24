@@ -509,4 +509,45 @@ describe('secretary memory core (Phase 1b)', () => {
     expect(core.listSemantic({ ownerId: 'josh', status: 'candidate' })).toHaveLength(1);
     expect(core.listSemantic({ ownerId: 'josh', status: 'confirmed' })).toHaveLength(0);
   });
+
+  it('greptile hardening: unicode search, fact-field gate, rule versions, no re-extract refresh, metadata forget', async () => {
+    core.captureEpisodic({
+      ownerId: 'josh', scope: 'personal', source: 'test',
+      text: '東京の会議は月曜日です',
+      metadata: { topic: 'metadatacanary' },
+    });
+    expect(core.searchEpisodic({ ownerId: 'josh', query: '東京' }).length).toBeGreaterThan(0);
+    expect(() =>
+      core.proposeSemanticCandidate({
+        ownerId: 'josh', scope: 'personal',
+        subject: 'mail me at josh.secret@example.com', predicate: 'is', object: 'fine',
+      })
+    ).not.toThrow();
+    const gated = core.listSemantic({ ownerId: 'josh' })[0];
+    expect(gated.subject).not.toContain('josh.secret@example.com');
+
+    const v1 = core.proposeProceduralRule({
+      ownerId: 'josh', scope: 'personal', ruleKey: 'tone', ruleText: 'be brief',
+    }).rule;
+    const v2 = core.proposeProceduralRule({
+      ownerId: 'josh', scope: 'personal', ruleKey: 'tone', ruleText: 'be warm',
+    }).rule;
+    expect(v2.version).toBe(v1.version + 1);
+
+    core.captureEpisodic({
+      ownerId: 'josh', scope: 'personal', source: 'test',
+      text: 'Remember that the standup moved to Tuesdays.',
+    });
+    const first = await core.extractSemanticCandidates({ ownerId: 'josh', scope: 'personal' });
+    const seen = first.candidates[0].lastSeen;
+    const conf = first.candidates[0].confidence;
+    const second = await core.extractSemanticCandidates({ ownerId: 'josh', scope: 'personal' });
+    expect(second.candidates[0].lastSeen).toBe(seen);
+    expect(second.candidates[0].confidence).toBe(conf);
+
+    const forgotten = core.forget({ ownerId: 'josh', channel: 'tap', query: 'metadatacanary' });
+    expect(forgotten.counts.episodic).toBe(1);
+    expect(forgotten.verifiedRemaining).toBe(0);
+    expect(core.exportScope({ ownerId: 'josh', scope: 'personal' }).truncated).toBe(false);
+  });
 });

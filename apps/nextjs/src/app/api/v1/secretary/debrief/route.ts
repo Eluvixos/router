@@ -66,6 +66,11 @@ export async function POST(req: Request) {
   const body = parsed.body ?? {};
   try {
     if (body.action === 'schedule') {
+      const item = caller.core.getDebriefById({ ownerId: caller.userId, id: String(body.id ?? '') });
+      if (item) {
+        const gate = checkManifestScope(req, caller, item.scope);
+        if (!gate.ok) return gate.response;
+      }
       return NextResponse.json({
         item: caller.core.scheduleDebrief({
           ownerId: caller.userId,

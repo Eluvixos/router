@@ -705,6 +705,12 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
   try {
     debriefFooter = getSecretaryMemoryCore().debriefBriefingFooter({
       ownerId,
+      // Footer questions stay inside the briefing's partitions:
+      // manifest scope + read partitions, else non-private scopes —
+      // a projects briefing never surfaces a health question.
+      scopes: manifest
+        ? [manifest.scope, ...manifest.memory.readPartitions]
+        : ['projects', 'personal', 'briefing', 'side-conversation'],
       surfaceThreshold: deps.debriefSurfaceThreshold,
     });
   } catch (err) {

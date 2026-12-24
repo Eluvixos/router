@@ -39,14 +39,13 @@ export async function POST(req: Request) {
   const gate = checkManifestScope(req, caller, undefined);
   if (!gate.ok) return gate.response;
   if (gate.manifest) {
-    const items =
-      body.kind === 'procedural'
-        ? caller.core.listProcedural({ ownerId: caller.userId, limit: 500 })
-        : caller.core.listSemantic({ ownerId: caller.userId, includeDecayed: true, limit: 500 });
     const allowed = new Set([gate.manifest.scope, ...gate.manifest.memory.readPartitions]);
-    const outside = decisions.some((d) => {
-      const item = items.find((i) => i.id === d.id);
-      return item !== undefined && !allowed.has(item.scope);
+    const outside = decisions.some((d: any) => {
+      const item =
+        body.kind === 'procedural'
+          ? caller.core.getProceduralById({ ownerId: caller.userId, id: d.id })
+          : caller.core.getSemanticById({ ownerId: caller.userId, id: d.id });
+      return item !== null && !allowed.has(item.scope);
     });
     if (outside) {
       return NextResponse.json(
