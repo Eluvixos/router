@@ -42,7 +42,9 @@ export interface GraphDiagnostic {
     | 'SECRETARY_WEBHOOK_MISSING_URL'
     | 'SECRETARY_INSECURE_CALDAV_WRITE'
     | 'ANTIGRAVITY_SDK_MISCONFIGURED'
-    | 'HARNESS2_UNRESTRICTED_EXECUTOR';
+    | 'HARNESS2_UNRESTRICTED_EXECUTOR'
+    | 'CAI_MISSING_REPO'
+    | 'CAI_SHELL_ALLOWED';
   message: string;
   nodeIds: string[];
   details?: Record<string, any>;
