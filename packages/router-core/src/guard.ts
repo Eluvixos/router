@@ -150,7 +150,10 @@ const INJECTION_PATTERNS: Array<{ regex: RegExp; label: string; weight: number }
 const PII_PATTERNS: Array<{ regex: RegExp; label: string; placeholder: string; key: keyof NonNullable<PrivacyGuardConfig['detectPii']> }> = [
   {
     // API Keys (OpenAI, Anthropic, AWS, GitHub, Slack, Eluvix, generic bearer tokens)
-    regex: /\b(?:sk-(?:proj-|svcacct-)?[a-zA-Z0-9_\-]{20,}|sk-ant-[a-zA-Z0-9_\-]{20,}|elx_[a-zA-Z0-9_\-]{20,}|xox[baprs]-[a-zA-Z0-9_\-]{10,}|AKIA[0-9A-Z]{16}|ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{40,})\b/g,
+    // elx_ floor is {8,}, matching output-guard.ts and the paperclip
+    // adapter: issued keys are elx_ + 32 letters, and the distinctive
+    // prefix makes over-matching a short elx_ identifier the safe side.
+    regex: /\b(?:sk-(?:proj-|svcacct-)?[a-zA-Z0-9_\-]{20,}|sk-ant-[a-zA-Z0-9_\-]{20,}|elx_[a-zA-Z0-9_\-]{8,}|xox[baprs]-[a-zA-Z0-9_\-]{10,}|AKIA[0-9A-Z]{16}|ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{40,})\b/g,
     label: 'api_key',
     placeholder: '[REDACTED_API_KEY]',
     key: 'apiKey'
