@@ -140,13 +140,31 @@ export async function runBriefingSchedulerTick(deps: {
   }
   db.exec(BRIEFING_DELIVERIES_TABLE_SQL);
   const existing = db
-    .prepare('SELECT slot_key, delivered FROM briefing_deliveries WHERE slot_key = ?')
+    .prepare('SELECT slot_key, delivered, reason, delivered_at FROM briefing_deliveries WHERE slot_key = ?')
     .get(slot.slotKey);
   if (existing && Number(existing.delivered) === 1) {
     return { skipped: true, reason: 'already_delivered', slotKey: slot.slotKey };
   }
 
   const userId = (config.userId || 'default').trim() || 'default';
+  // Atomic slot claim: a concurrent tick (startup vs interval, or a
+  // second process) sees the in-flight claim and skips instead of
+  // composing/delivering the same slot twice. A claim older than
+  // 10 minutes is stale (crashed tick) and may be taken over; a
+  // failed delivery (reason != in_flight) retries normally.
+  if (existing && existing.reason === 'in_flight') {
+    const claimedAt = Date.parse(String(existing.delivered_at ?? ''));
+    if (Number.isFinite(claimedAt) && now.getTime() - claimedAt < 10 * 60_000) {
+      return { skipped: true, reason: 'in_flight', slotKey: slot.slotKey };
+    }
+  }
+  db.prepare(
+    `INSERT INTO briefing_deliveries (slot_key, user_id, scheduled_at, delivered_at, status, delivered, reason)
+     VALUES (?, ?, ?, ?, NULL, 0, 'in_flight')
+     ON CONFLICT(slot_key) DO UPDATE SET
+       delivered_at = excluded.delivered_at, delivered = 0, reason = 'in_flight'
+       WHERE briefing_deliveries.delivered = 0`
+  ).run(slot.slotKey, userId, slot.scheduledIso, now.toISOString());
   const briefing = await deps.compose(userId);
   const outcome = await deliverBriefingWebhook(briefing, config, deps.fetchImpl, {
     deliveryId: `sched_${slot.slotKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64)}`,
@@ -183,21 +201,28 @@ export async function runBriefingSchedulerTick(deps: {
 export function startBriefingScheduler(deps: {
   tick: () => Promise<unknown>;
   intervalMs?: number;
-}): { stop: () => void } {
+}): { stop: () => void; tickNow: () => Promise<boolean> } {
   const intervalMs = Math.max(10_000, deps.intervalMs ?? 60_000);
   let running = false;
-  const handle = setInterval(() => {
-    if (running) return;
+  // One in-flight guard for interval AND startup ticks: a slow
+  // startup composition must not let the first interval tick start
+  // the same slot again.
+  const tickNow = async (): Promise<boolean> => {
+    if (running) return false;
     running = true;
-    void deps
-      .tick()
-      .catch(() => {})
-      .finally(() => {
-        running = false;
-      });
+    try {
+      await deps.tick();
+      return true;
+    } finally {
+      running = false;
+    }
+  };
+  const handle = setInterval(() => {
+    void tickNow().catch(() => {});
   }, intervalMs);
   if (typeof handle.unref === 'function') handle.unref();
   return {
     stop: () => clearInterval(handle),
+    tickNow,
   };
 }

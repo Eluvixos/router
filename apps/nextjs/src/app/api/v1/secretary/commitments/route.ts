@@ -6,6 +6,7 @@ import {
   delegationService,
 } from '@/lib/persona-routes';
 import {
+  callerHasScope,
   consoleErrorResponse,
   requireSecretaryConsoleCaller,
 } from '@/lib/secretary-console-routes';
@@ -39,7 +40,8 @@ export async function GET(req: Request) {
   const { caller, manifest } = auth;
   try {
     const url = new URL(req.url);
-    const windowRaw = Number(url.searchParams.get('windowDays'));
+    const windowParam = url.searchParams.get('windowDays');
+    const windowRaw = windowParam === null ? NaN : Number(windowParam);
     const windowDays =
       Number.isFinite(windowRaw) && windowRaw >= 0 ? windowRaw : undefined;
 
@@ -47,7 +49,18 @@ export async function GET(req: Request) {
       ? new Set(manifest.readableSources.map((s) => s.source))
       : null;
     const excludedSections: Array<{ section: string; reason: string }> = [];
+    // Credential grants first (the scopes each dedicated route
+    // requires), then intersect with any presented manifest.
+    const credentialScopes: Record<string, string> = {
+      reminders: 'reminders',
+      delegations: 'delegate',
+      approvals: 'domain-write',
+    };
     const sectionGranted = (section: string, source: string): boolean => {
+      if (!callerHasScope(caller, credentialScopes[section])) {
+        excludedSections.push({ section, reason: 'scope_not_granted' });
+        return false;
+      }
       if (!granted || granted.has(source)) return true;
       excludedSections.push({ section, reason: 'source_not_granted' });
       return false;
@@ -62,7 +75,9 @@ export async function GET(req: Request) {
     let delegations: Delegation[] = [];
     if (sectionGranted('delegations', 'delegation')) {
       try {
-        delegations = await delegationService().listDelegations(caller.userId, 50);
+        delegations = await delegationService().listDelegations(caller.userId, 50, {
+          statuses: ['queued', 'running', 'in_review', 'blocked'],
+        });
       } catch (err) {
         // Delegation backend unreachable degrades that section only;
         // the board still answers for reminders/approvals.

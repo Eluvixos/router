@@ -49,6 +49,7 @@ export interface DebriefItemView {
   kind: string;
   question: string;
   proposedGuess: string | null;
+  semantic: { subject: string; predicate: string; object: string } | null;
   status: string;
   scheduledFor: string | null;
   createdAt: string;
@@ -228,10 +229,15 @@ export function chatCompletionText(json: unknown): string {
   return '';
 }
 
-/** Debrief queue order: open/scheduled only, scheduled-due first. */
+/** Actionable debrief queue: open/due only — future-scheduled
+ * (deferred) items must not resurface as the current question. */
 export function debriefQueue(items: DebriefItemView[], nowIso: string): DebriefItemView[] {
   return items
-    .filter((i) => i.status === 'open' || i.status === 'scheduled')
+    .filter(
+      (i) =>
+        (i.status === 'open' || i.status === 'scheduled') &&
+        (!i.scheduledFor || i.scheduledFor <= nowIso)
+    )
     .sort((a, b) => {
       const aDue = a.scheduledFor && a.scheduledFor <= nowIso ? 0 : 1;
       const bDue = b.scheduledFor && b.scheduledFor <= nowIso ? 0 : 1;

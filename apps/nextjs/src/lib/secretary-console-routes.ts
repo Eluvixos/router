@@ -29,14 +29,24 @@ export async function requireSecretaryConsoleCaller(
   req: Request,
   opts: { write?: boolean } = {}
 ): Promise<
-  | { ok: true; caller: SecretaryMemoryCaller; manifest: ScopeManifest | null }
+  | {
+      ok: true;
+      caller: SecretaryMemoryCaller;
+      manifest: ScopeManifest | null;
+      effectiveScope?: string;
+    }
   | { ok: false; response: NextResponse }
 > {
   const auth = await requireSecretaryMemoryCaller(req, opts);
   if (!auth.ok) return auth;
   const gate = checkManifestScope(req, auth.caller);
   if (!gate.ok) return gate;
-  return { ok: true, caller: auth.caller, manifest: gate.manifest };
+  return {
+    ok: true,
+    caller: auth.caller,
+    manifest: gate.manifest,
+    effectiveScope: gate.effectiveScope,
+  };
 }
 
 export function consoleErrorResponse(err: unknown): NextResponse {
@@ -65,4 +75,18 @@ export function autonomyResponseBody(defaults: AutonomyDefaults) {
     })),
     updatedAt: defaults.updatedAt,
   };
+}
+
+/**
+ * Credential grant check for console sections: tap (session/admin
+ * owner) and `*` pass; a named key needs the exact scope its
+ * dedicated route requires. A manifest can only narrow this further.
+ */
+export function callerHasScope(
+  caller: SecretaryMemoryCaller,
+  scope: string
+): boolean {
+  if (caller.channel === 'tap') return true;
+  const scopes = (caller.scopes ?? []).map((x) => x.trim().toLowerCase());
+  return scopes.includes('*') || scopes.includes(scope.toLowerCase());
 }

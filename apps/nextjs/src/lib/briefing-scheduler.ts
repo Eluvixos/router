@@ -9,6 +9,7 @@ import {
   type ConnectorFetch,
 } from '@eluvix/router-core';
 import { getConfig } from '@/lib/router';
+import { setLastReportAt } from '@eluvix/router-core';
 import {
   composeSecretaryBriefing,
   SCHEDULED_BRIEFING_SCOPES,
@@ -60,6 +61,7 @@ export async function runSecretaryBriefingSchedulerTick(deps: {
   audit?: boolean;
 } = {}): Promise<BriefingTickResult> {
   const config = deps.config ?? ((getConfig() as any)?.briefings as BriefingsConfig | undefined) ?? {};
+  let composed: Briefing | null = null;
   const result = await runBriefingSchedulerTick({
     db: deps.db ?? getDb(),
     config,
@@ -68,15 +70,25 @@ export async function runSecretaryBriefingSchedulerTick(deps: {
     compose:
       deps.compose ??
       (async (userId: string) => {
+        // Peek: do not advance the last-report timestamp during
+        // composition. A failed webhook must not consume changes
+        // the user never received; commit only after delivery.
         const { briefing } = await composeSecretaryBriefing({
           userId,
           scopes: SCHEDULED_BRIEFING_SCOPES,
           via: 'scheduler',
+          peek: true,
+          captureEpisodic: true,
           now: deps.now,
         });
+        composed = briefing;
         return briefing;
       }),
   });
+  if (result.delivered && composed) {
+    const userId = (config.userId || 'default').trim() || 'default';
+    setLastReportAt(userId, (composed as Briefing).generatedAt);
+  }
   if (!result.skipped && deps.audit !== false) {
     try {
       recordAuditEvent({
@@ -138,9 +150,13 @@ export function ensureBriefingSchedulerStarted(deps: {
   // Catch a slot that fell due during startup/downtime (the tick's
   // 15-minute window + delivery dedupe make this safe).
   const kick = setTimeout(() => {
-    void tick().catch((err) =>
-      console.error('[Secretary] briefing scheduler startup tick failed:', err)
-    );
+    // Same in-flight guard as interval ticks (tickNow), never the
+    // raw tick: a slow startup composition cannot double-deliver.
+    void handle
+      .tickNow()
+      .catch((err) =>
+        console.error('[Secretary] briefing scheduler startup tick failed:', err)
+      );
   }, 5_000);
   if (typeof kick.unref === 'function') kick.unref();
   console.log('[Secretary] briefing scheduler started (config-gated per tick).');

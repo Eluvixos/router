@@ -130,10 +130,10 @@ describe('Secretary console UI helpers (Phase 1c)', () => {
     expect(chatCompletionText(null)).toBe('');
   });
 
-  it('debrief queue: due-scheduled first, resolved/dismissed excluded', () => {
+  it('debrief queue: due first, deferred/resolved excluded', () => {
     const item = (over: Partial<DebriefItemView>): DebriefItemView => ({
       id: 'd1', scope: 'projects', kind: 'ambiguity', question: 'q?',
-      proposedGuess: null, status: 'open', scheduledFor: null,
+      proposedGuess: null, semantic: null, status: 'open', scheduledFor: null,
       createdAt: '2026-12-20T00:00:00Z', evidenceIds: [], ...over,
     });
     const queue = debriefQueue(
@@ -145,6 +145,7 @@ describe('Secretary console UI helpers (Phase 1c)', () => {
       ],
       '2026-12-24T00:00:00Z'
     );
-    expect(queue.map((i) => i.id)).toEqual(['due', 'open', 'later']);
+    // Deferred (future-scheduled) items never resurface as current.
+    expect(queue.map((i) => i.id)).toEqual(['due', 'open']);
   });
 });

@@ -270,11 +270,14 @@ export function listSecretaryAuditForOwner(input: {
   limit?: number;
   manifestId?: string;
   action?: string;
+  /** Fail-closed scope confinement: only events carrying this scope. */
+  scope?: string;
   db?: SqliteDb;
 }): SecretaryAuditEvent[] {
   const owner = cleanOwner(input.ownerId);
   const db = input.db ?? getDb();
   const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 50) || 50));
+  const fetchLimit = input.scope ? 200 : limit;
   const clauses = [
     `action LIKE 'secretary.%'`,
     `(actor_id = ? OR resource_id IN (SELECT id FROM secretary_manifests WHERE owner_id = ?))`,
@@ -294,8 +297,8 @@ export function listSecretaryAuditForOwner(input: {
        FROM audit_events WHERE ${clauses.join(' AND ')}
        ORDER BY seq DESC LIMIT ?`
     )
-    .all(...params, limit) as Array<Record<string, any>>;
-  return rows.map((row) => {
+    .all(...params, fetchLimit) as Array<Record<string, any>>;
+  const events = rows.map((row) => {
     let details: Record<string, unknown> = {};
     try {
       const parsed = JSON.parse(String(row.details_json || '{}'));
@@ -337,6 +340,10 @@ export function listSecretaryAuditForOwner(input: {
     }
     return event;
   });
+  return (input.scope
+    ? events.filter((e) => e.scope === input.scope)
+    : events
+  ).slice(0, limit);
 }
 
 // ---------------------------------------------------------------------------

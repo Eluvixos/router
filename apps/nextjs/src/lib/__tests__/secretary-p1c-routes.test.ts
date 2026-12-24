@@ -355,4 +355,65 @@ describe('Secretary Phase 1c (console backend routes + scheduler)', () => {
     expect(auditBody.events).toHaveLength(1);
     expect(auditBody.events[0].details.slotKey).toContain('2026-12-24T08:00@UTC');
   });
+
+  it('console scope enforcement: limited key cannot read commitments, change autonomy, or see private audit', async () => {
+    const now = Date.now();
+    calendarService().createReminder('default', {
+      title: 'Upcoming commitment',
+      dueAt: new Date(now + 3 * 86_400_000).toISOString(),
+    });
+    approvalService().createApproval('default', {
+      kind: 'delegate-create', title: 'Approve the delegation', payload: {},
+    });
+    // Health-scope audit event (sensitive) + personal event.
+    const { recordAuditEvent } = await import('@eluvix/router-core');
+    recordAuditEvent({
+      actorId: 'default', actorRole: 'secretary',
+      action: 'secretary.memory.forgotten', resourceType: 'memory',
+      resourceId: 'health-rec', details: { scope: 'health', sensitiveCategory: 'health' },
+    });
+    recordAuditEvent({
+      actorId: 'default', actorRole: 'secretary',
+      action: 'secretary.memory.forgotten', resourceType: 'memory',
+      resourceId: 'personal-rec', details: { scope: 'personal' },
+    });
+
+    const limited = await mintKey(['chat', 'persona:secretary']);
+    const board = await commitmentsGet(
+      new Request(`${BASE}/api/v1/secretary/commitments`, { headers: keyHeaders(limited) })
+    );
+    expect(board.status).toBe(200);
+    const boardBody = await board.json();
+    expect(boardBody.items).toEqual([]);
+    expect(boardBody.excludedSections.map((x: any) => x.section).sort()).toEqual(
+      ['approvals', 'delegations', 'reminders']
+    );
+    expect(JSON.stringify(boardBody)).not.toContain('Upcoming commitment');
+
+    // Default window is 7 days for the owner (absent param != 0).
+    const ownerBoard = await commitmentsGet(
+      new Request(`${BASE}/api/v1/secretary/commitments`, { headers: adminHeaders })
+    );
+    const ownerBody = await ownerBoard.json();
+    expect(ownerBody.windowDays).toBe(7);
+    expect(ownerBody.sections.reminders).toHaveLength(1);
+
+    // Limited key cannot remove owner approvals via autonomy.
+    const put = await autonomyPut(
+      new Request(`${BASE}/api/v1/secretary/autonomy`, {
+        method: 'PUT', headers: keyHeaders(limited),
+        body: JSON.stringify({ autonomyPerTask: { delegate_create: 'autonomous' } }),
+      })
+    );
+    expect(put.status).toBe(403);
+    expect((await put.json()).error.code).toBe('tap_required');
+
+    // Limited key audit is confined to personal scope.
+    const audit = await auditGet(
+      new Request(`${BASE}/api/v1/secretary/audit`, { headers: keyHeaders(limited) })
+    );
+    const auditBody = await audit.json();
+    expect(JSON.stringify(auditBody)).not.toContain('health-rec');
+    expect(JSON.stringify(auditBody)).toContain('personal-rec');
+  });
 });

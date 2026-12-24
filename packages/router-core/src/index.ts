@@ -1910,18 +1910,9 @@ export class Eluvix {
             captureEpisodic: opts.peek === false,
             debriefSurfaceThreshold: this.config.secretary?.memory?.debriefSurfaceThreshold,
             assemblerAudit: (event) => this.auditAssemblerEvent(event),
-            // Projects provenance packets (delegation already arrives
-            // as its own section packet).
-            extraSources: manifest
-              ? projectsAssemblerSources({
-                  ownerId: userId,
-                  manifest,
-                  deps: {
-                    connectors: this.config.connectors,
-                    sources: ['paperclip', 'github'],
-                  },
-                })
-              : undefined,
+            // No extra project sources: progressReport already runs
+            // the Paperclip/GitHub connectors once; their sections
+            // are the provenance packets (no double fetch).
             progressReport: () =>
               this.progressReport({
                 userId,

@@ -5,7 +5,6 @@ import {
   delegatedWorkReportSection,
   getAutonomyDefaults,
   mintScopeManifest,
-  projectsAssemblerSources,
   type Briefing,
   type ScopeManifest,
 } from '@eluvix/router-core';
@@ -30,6 +29,8 @@ export async function composeSecretaryBriefing(input: {
   scopes?: string[];
   via?: string;
   peek?: boolean;
+  /** Capture episodic even when peeking (scheduler: commit after delivery). */
+  captureEpisodic?: boolean;
   since?: string | null;
   timeZone?: string;
   now?: Date;
@@ -51,16 +52,13 @@ export async function composeSecretaryBriefing(input: {
     manifest,
     userId: input.userId,
     now: input.now,
-    captureEpisodic: !isPeek,
+    captureEpisodic: input.captureEpisodic ?? !isPeek,
     debriefSurfaceThreshold: config?.secretary?.memory?.debriefSurfaceThreshold,
     assemblerAudit: (event) => router.auditAssemblerEvent(event),
-    // Paperclip/GitHub provenance packets; delegated work already
-    // arrives as its own section packet (source `delegation`).
-    extraSources: projectsAssemblerSources({
-      ownerId: input.userId,
-      manifest,
-      deps: { connectors: config?.connectors, sources: ['paperclip', 'github'] },
-    }),
+    // No extra project sources: progressReport already runs the
+    // Paperclip/GitHub connectors once and their sections enter the
+    // assembler as provenance packets. Fetching them again here
+    // would double upstream calls for ids only.
     progressReport: () =>
       router.progressReport({
         userId: input.userId,

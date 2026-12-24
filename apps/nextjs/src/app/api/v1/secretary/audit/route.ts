@@ -27,7 +27,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const auth = await requireSecretaryConsoleCaller(req);
   if (!auth.ok) return auth.response;
-  const { caller } = auth;
+  const { caller, manifest, effectiveScope } = auth;
   try {
     const url = new URL(req.url);
     const manifestId = url.searchParams.get('manifestId')?.trim() || undefined;
@@ -48,8 +48,14 @@ export async function GET(req: Request) {
     const events = listSecretaryAuditForOwner({
       ownerId: caller.userId,
       limit,
-      manifestId,
+      // A presented manifest narrows the query whether or not the
+      // caller also supplied manifestId.
+      manifestId: manifestId ?? manifest?.id,
       action,
+      // Non-tap credentials are confined to their effective scope
+      // (personal by default); tap without a manifest is owner-wide.
+      scope:
+        caller.channel !== 'tap' ? effectiveScope : undefined,
     });
     return NextResponse.json(
       { ownerId: caller.userId, count: events.length, events },

@@ -2689,7 +2689,8 @@ export class DesktopRouterServer extends EventEmitter {
 
       if (pathname === '/api/v1/secretary/commitments' && req.method === 'GET') {
         const url = new URL(req.url || '/', 'http://127.0.0.1');
-        const windowRaw = Number(url.searchParams.get('windowDays'));
+        const windowParam = url.searchParams.get('windowDays');
+        const windowRaw = windowParam === null ? NaN : Number(windowParam);
         const cfg = this.router.getConfig() as any;
         const calSvc = createCalendarService({ store: createDbCalendarStore(getDb()) });
         const delSvc = createDelegationService({
@@ -2704,7 +2705,9 @@ export class DesktopRouterServer extends EventEmitter {
         const excludedSections: Array<{ section: string; reason: string }> = [];
         let delegations: Awaited<ReturnType<typeof delSvc.listDelegations>> = [];
         try {
-          delegations = await delSvc.listDelegations('default', 50);
+          delegations = await delSvc.listDelegations('default', 50, {
+            statuses: ['queued', 'running', 'in_review', 'blocked'],
+          });
         } catch {
           excludedSections.push({ section: 'delegations', reason: 'unavailable' });
         }

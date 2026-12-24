@@ -46,6 +46,20 @@ export async function GET(req: Request) {
 export async function PUT(req: Request) {
   const auth = await requireSecretaryConsoleCaller(req, { write: true });
   if (!auth.ok) return auth.response;
+  // Owner-wide autonomy defaults are a tap action: a limited key must
+  // not remove approvals a broader credential's manifests rely on.
+  if (auth.caller.channel !== 'tap') {
+    return NextResponse.json(
+      {
+        error: {
+          message:
+            'Autonomy defaults can only be changed from the owner tap channel (session/admin).',
+          code: 'tap_required',
+        },
+      },
+      { status: 403 }
+    );
+  }
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.response;
   const body = parsed.body ?? {};

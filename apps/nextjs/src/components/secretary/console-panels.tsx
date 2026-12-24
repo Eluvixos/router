@@ -531,7 +531,7 @@ export function DebriefPanel({ manifest, notify, fail }: PanelProps) {
               >
                 Resolve (Tap)
               </button>
-              {current.proposedGuess && (
+              {current.proposedGuess && current.semantic && (
                 <button
                   disabled={busy}
                   onClick={() =>
@@ -920,7 +920,7 @@ export function CommitmentsPanel({ manifest, fail }: PanelProps) {
       excludedSections:
         (json.excludedSections as Array<{ section: string; reason: string }>) ?? [],
     };
-  }, [manifest?.id]);
+  }, [manifest?.id, windowDays]);
 
   return (
     <section className={`${card} border-emerald-500/30`}>
