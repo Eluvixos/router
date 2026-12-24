@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { getAppPaths } from './paths.js';
 import { isBlockedSsrfHost } from './ssrf-guard.js';
 import type { BanditArmStats } from './cascade.js';
+import { ensureSecretaryMemorySchema } from './secretary/memory-schema.js';
 
 const require = createRequire(import.meta.url);
 
@@ -415,7 +416,16 @@ function initSchema(db: SqliteDb) {
     );
     CREATE INDEX IF NOT EXISTS idx_secretary_manifests_owner
       ON secretary_manifests(owner_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS secretary_manifest_tool_calls (
+      manifest_id TEXT NOT NULL,
+      tool TEXT NOT NULL,
+      calls INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (manifest_id, tool)
+    );
   `);
+  // Secretary memory core (Phase 1b): episodic/semantic/procedural/
+  // debrief/embeddings + FTS5, owner+scope partitioned.
+  ensureSecretaryMemorySchema(db);
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_user ON request_logs(user_id, id DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_timestamp ON request_logs(timestamp DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_correlation_id ON request_logs(correlation_id)');
@@ -1492,6 +1502,16 @@ export function listMemoryItems(userId = 'default', limit = 50): MemoryDbItem[] 
   } catch (err: any) {
     console.error('Failed to list memory items:', err.message);
     return [];
+  }
+}
+
+export function getMemoryItemById(id: number, userId: string): MemoryDbItem | null {
+  try {
+    const db = getDb();
+    return (db.prepare('SELECT * FROM memory_items WHERE id = ? AND user_id = ?')
+      .get(id, userId) as MemoryDbItem | undefined) ?? null;
+  } catch {
+    return null;
   }
 }
 

@@ -6,7 +6,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedJson } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -104,7 +105,8 @@ export class CogneeContextProvider implements ContextProvider {
           uri: item.id ? `cognee://${scope.userId}/${item.id}` : `cognee://${scope.userId}`,
           text,
           score: typeof item.score === 'number' ? item.score : 0.8,
-          level: 'L1'
+          level: 'L1',
+          capturedAt: recallCapturedAt(item)
         });
         if (usedTokens >= budgetTokens) break;
       }

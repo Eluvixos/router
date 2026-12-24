@@ -17,7 +17,7 @@ import { scanToolOutputSecrets } from './ztagent-types.js';
 import type { CalDavSyncConfig, IcsFeedConfig } from './secretary-types.js';
 import { syncCalDavCalendar, syncIcsFeed } from './caldav-sync.js';
 import { checkToolGrant } from './secretary/assembler.js';
-import type { ScopeManifest } from './secretary/manifest.js';
+import { projectSourceFields, type ScopeManifest, type ToolChargeVerdict } from './secretary/manifest.js';
 
 const MAX_TOOL_OUTPUT_CHARS = 8_000;
 
@@ -380,6 +380,12 @@ export interface SecretaryToolContext {
   manifest?: ScopeManifest;
   /** Per-tool execution counts under the manifest (mutated on success). */
   toolCallCounts?: Record<string, number>;
+  /**
+   * Persisted per-manifest budget charge, invoked after grant/approval
+   * checks and BEFORE execution. When present it is authoritative:
+   * counts survive across requests reusing the same manifest id.
+   */
+  chargeToolCall?: (tool: string) => ToolChargeVerdict;
   getReport: (opts: { peek?: boolean; since?: string | null }) => Promise<unknown>;
   getBriefing: (opts: { peek?: boolean; timeZone?: string }) => Promise<unknown>;
   calendarService: CalendarService;
@@ -467,6 +473,25 @@ export async function executeSecretaryToolCall(
         }),
       };
     }
+    if (ctx.chargeToolCall) {
+      const charge = ctx.chargeToolCall(toolName);
+      if (ctx.toolCallCounts) {
+        for (const [k, v] of Object.entries(charge.counts)) ctx.toolCallCounts[k] = v;
+      }
+      if (!charge.allowed) {
+        return {
+          ok: false,
+          output: JSON.stringify({
+            ok: false,
+            error: charge.message,
+            code: charge.code,
+            action: 'switch-scope',
+            scope: ctx.manifest.scope,
+            manifestId: ctx.manifest.id,
+          }),
+        };
+      }
+    }
   }
 
   try {
@@ -488,11 +513,17 @@ export async function executeSecretaryToolCall(
         break;
       case 'calendar_list':
         result = {
-          events: ctx.calendarService.listEvents(ctx.userId, {
-            from: typeof args.from === 'string' ? args.from : undefined,
-            to: typeof args.to === 'string' ? args.to : undefined,
-            limit: typeof args.limit === 'number' ? args.limit : 20,
-          }),
+          // Source field limit (health: title/startsAt/endsAt only)
+          // is applied before events reach the model.
+          events: projectSourceFields(
+            ctx.manifest,
+            'calendar',
+            ctx.calendarService.listEvents(ctx.userId, {
+              from: typeof args.from === 'string' ? args.from : undefined,
+              to: typeof args.to === 'string' ? args.to : undefined,
+              limit: typeof args.limit === 'number' ? args.limit : 20,
+            }) as unknown as Array<Record<string, unknown>>
+          ),
         };
         break;
       case 'calendar_create_event':
@@ -596,7 +627,7 @@ export async function executeSecretaryToolCall(
         break;
     }
 
-    if (ctx.toolCallCounts) {
+    if (ctx.toolCallCounts && !ctx.chargeToolCall) {
       ctx.toolCallCounts[toolName] = (ctx.toolCallCounts[toolName] ?? 0) + 1;
     }
     return { ok: true, output: formatSafeToolOutput({ ok: true, result }) };

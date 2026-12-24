@@ -137,6 +137,10 @@ List, create (with optional recurrence: `daily`, `weekdays`, `weekly`, `monthly`
 List pending/decided approvals or propose a new payload-hashed approval for human review (cannot bypass tap-to-approve).
 - `action` *(`"list"` | `"propose"`, required)*, `status`, `kind`, `title`, `payload`.
 
+### `eluvix_secretary_memory`
+Secretary memory core, propose-only: propose a semantic candidate or procedural rule for tap promotion, list the promotion queue or debrief backlog, or run deterministic extraction. Decide/promote/forget are tap-only REST actions and deliberately have no MCP tool.
+- `action` *(`"propose-candidate"` | `"propose-rule"` | `"list-candidates"` | `"list-debrief"` | `"extract"`, required)*, `scope`, `subject`, `predicate`, `object`, `confidence`, `ruleKey`, `ruleText`.
+
 ---
 
 ## 6. Read-Only MCP Resources & URI Templates (`2025-06-18`)

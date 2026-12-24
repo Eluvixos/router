@@ -6,7 +6,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedJson } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -110,7 +111,8 @@ export class LightRagContextProvider implements ContextProvider {
             uri: r.source || `lightrag://${scope.userId}/chunk`,
             text,
             score: typeof r.score === 'number' ? r.score : 0.8,
-            level: 'L1'
+            level: 'L1',
+            capturedAt: recallCapturedAt(r)
           });
           if (usedTokens >= budgetTokens) break;
         }

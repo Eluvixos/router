@@ -53,6 +53,9 @@ import {
   loadManifestForOwner,
   switchScopeManifest,
   verifyManifestSignature,
+  intersectManifestWithCredential,
+  chargeManifestToolCall,
+  loadManifestToolCallCounts,
   ManifestError,
   type ScopeManifest,
   type ModelCeiling,
@@ -63,6 +66,11 @@ import {
   formatPacketsForPrompt,
   type ContextPacket,
 } from './secretary/assembler.js';
+import {
+  captureEpisodicBestEffort,
+  getSecretaryMemoryCore,
+  memoryCoreAssemblerSources,
+} from './secretary/memory-core.js';
 import { recordAuditEvent } from './audit.js';
 import {
   buildConnectorsFromConfig,
@@ -359,6 +367,12 @@ export interface RouterConfig {
     manifestSigningKey?: string;
     /** Scope minted when a secretary chat requests none. Default 'personal'. */
     defaultScope?: string;
+    /** Memory core (Phase 1b): retention + debrief surfacing. */
+    memory?: {
+      retentionDaysByScope?: Record<string, number>;
+      debriefIdleThresholdMinutes?: number;
+      debriefSurfaceThreshold?: number;
+    };
   };
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
@@ -426,6 +440,7 @@ export * from './mockup.js';
 export * from './approvals.js';
 export * from './secretary/manifest.js';
 export * from './secretary/assembler.js';
+export * from './secretary/memory-core.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -638,6 +653,7 @@ import {
   applyPrivacyGuard,
   stripPromptThreats,
   scanResponseContent,
+  gateTextForMemory,
   parseNeuralGuardVerdict,
   type NeuralClassifierGuardConfig,
 } from './guard.js';
@@ -1429,61 +1445,74 @@ export class Eluvix {
   }
 
   /**
-   * Response-side guard gate for memory write-back (audit H-8): completed
-   * assistant text is scanned with both guard pattern sets BEFORE it may
-   * enter long-term memory. This runs regardless of the configured guard
-   * modes — a poisoned or credential-laden reply must not be stored
-   * unscanned just because the request-side guards are disabled. Returns
-   * true when the text is clean enough to store. Detection types/rules
-   * only are logged; the content itself never is.
+   * Chat write-back gate (Phase 1b): BOTH user and assistant text pass
+   * gateTextForMemory at forced strength. PII is redacted and stored;
+   * an injection side is replaced by a placeholder. The old
+   * skip-the-whole-write behavior (assistant-only scan) is gone:
+   * redact, never skip-or-store-raw. Under a secretary manifest the
+   * gated turn also lands as an episodic record (remember-everything),
+   * even when the external memory provider is disabled — explicit
+   * writeBack=false / skipMemoryWriteBack still opt out.
    */
-  private assistantTextSafeForMemory(text: string): boolean {
-    const scan = scanResponseContent(text, {
-      // Safety floor: the gate runs at full strength regardless of the
-      // configured guard modes (see the doc comment above). Operator config
-      // is spread first for its additive parts (banned phrases, custom PII
-      // patterns), then every knob that could weaken the scan is forced
-      // back on — a config must never be able to neuter this gate.
-      // (Note: `enabled` alone never disarmed it — both scanners ignore
-      // that flag — but all-threat-vectors-off, a raised threshold, or
-      // all-detectPii-off did. All three are closed here.)
-      promptGuard: {
-        ...(this.config.promptGuard || {}),
-        enabled: true,
-        threshold: Math.min(this.config.promptGuard?.threshold ?? 0.80, 0.80),
-        threatVectors: {
-          instructionOverride: true,
-          danJailbreak: true,
-          systemPromptLeak: true,
-          obfuscation: true,
-          fake_system_token_injection: true,
-          unconditional_compliance: true
-        }
-      },
-      privacyGuard: {
-        ...(this.config.privacyGuard || {}),
-        enabled: true,
-        // `action` is required by the type; the gate only needs detection,
-        // so default to the T5 warn-redact mode when the operator set none.
-        action: this.config.privacyGuard?.action ?? 'warn',
-        detectPii: {
-          ...(this.config.privacyGuard?.detectPii || {}),
-          email: true,
-          ssn: true,
-          creditCard: true,
-          apiKey: true,
-          ipAddress: true,
-          phone: true
-        }
+  private rememberTurnGated(input: {
+    userText: string;
+    assistantText: string;
+    memoryScope: RequestScope;
+    providerRemember: boolean;
+    manifest?: ScopeManifest;
+    ownerId: string;
+    captureEpisodic: boolean;
+  }): void {
+    if (!input.assistantText.trim()) return;
+    let gatedUser: string;
+    let gatedAssistant: string;
+    let gateBlocked = false;
+    try {
+      if (input.captureEpisodic && input.manifest) {
+        const captured = getSecretaryMemoryCore({
+          guardConfig: {
+            promptGuard: this.config.promptGuard,
+            privacyGuard: this.config.privacyGuard,
+          },
+        }).captureTurn({
+          ownerId: input.ownerId,
+          scope: input.manifest.scope,
+          manifestId: input.manifest.id,
+          userText: input.userText,
+          assistantText: input.assistantText,
+        });
+        gatedUser = captured.gatedUserText;
+        gatedAssistant = captured.gatedAssistantText;
+        gateBlocked =
+          captured.userGateAction === 'blocked' ||
+          captured.assistantGateAction === 'blocked';
+      } else {
+        const gateSide = (text: string) => {
+          const gated = gateTextForMemory(text, {
+            promptGuard: this.config.promptGuard,
+            privacyGuard: this.config.privacyGuard,
+          });
+          if (gated.action === 'blocked') gateBlocked = true;
+          return gated.action === 'blocked' ? '[blocked by memory gate]' : gated.text;
+        };
+        gatedUser = gateSide(input.userText);
+        gatedAssistant = gateSide(input.assistantText);
       }
-    });
-    if (scan.detected) {
-      console.warn(
-        `[Response Guard] Memory write-back skipped: completed assistant reply matched guard rules (${scan.rules.join(', ')}).`
-      );
-      return false;
+    } catch (err) {
+      console.error('[Secretary] gated turn capture failed:', err);
+      return;
     }
-    return true;
+    // PII redacts and remembers; an injection-blocked side fails
+    // closed for the provider store (the episodic record above keeps
+    // only the placeholder, never the poisoned text).
+    if (input.providerRemember && this.contextProvider && !gateBlocked) {
+      void this.contextProvider
+        .remember(
+          { user: { role: 'user', content: gatedUser }, assistant: gatedAssistant },
+          input.memoryScope
+        )
+        .catch(() => {});
+    }
   }
 
   /**
@@ -1657,7 +1686,14 @@ export class Eluvix {
           ) {
             throw new ManifestError('forbidden', 'Supplied manifest is not valid for this owner.');
           }
-          manifest = candidate;
+          // Reuse re-intersects with the presenting credential: a
+          // broader key's manifest must not widen a narrower key
+          // sharing the same userId.
+          manifest = intersectManifestWithCredential({
+            manifest: candidate,
+            scopes: options?.scope?.scopes,
+            signingKey: this.config.secretary?.manifestSigningKey,
+          }).manifest;
         } else if (options?.manifestId) {
           const existing = loadManifestForOwner({
             id: options.manifestId,
@@ -1673,7 +1709,11 @@ export class Eluvix {
               signingKey: this.config.secretary?.manifestSigningKey,
             }).manifest;
           } else {
-            manifest = existing;
+            manifest = intersectManifestWithCredential({
+              manifest: existing,
+              scopes: options?.scope?.scopes,
+              signingKey: this.config.secretary?.manifestSigningKey,
+            }).manifest;
           }
         } else {
           manifest = mintScopeManifest({
@@ -1799,7 +1839,11 @@ export class Eluvix {
     const userId = options?.scope?.userId || 'default';
     const scopes = options?.scope?.scopes;
 
-    const toolCallCounts: Record<string, number> = {};
+    // Persisted per-manifest counters: the budget holds across turns
+    // reusing the same manifest id, charged atomically pre-execution.
+    const toolCallCounts: Record<string, number> = manifest
+      ? loadManifestToolCallCounts(manifest.id)
+      : {};
     const buildToolContext = async () => {
       const { createCalendarService, createDbCalendarStore, calendarBriefingSection } =
         await import('./calendar.js');
@@ -1824,6 +1868,9 @@ export class Eluvix {
         scopes,
         manifest,
         toolCallCounts,
+        chargeToolCall: manifest
+          ? (tool: string) => chargeManifestToolCall(manifest, tool)
+          : undefined,
         calendarService: calSvc,
         delegationService: delSvc,
         approvalService: aprSvc,
@@ -1840,6 +1887,9 @@ export class Eluvix {
           composeBriefing({
             config: this.config.briefings,
             manifest,
+            userId,
+            captureEpisodic: opts.peek === false,
+            debriefSurfaceThreshold: this.config.secretary?.memory?.debriefSurfaceThreshold,
             assemblerAudit: (event) => this.auditAssemblerEvent(event),
             progressReport: () =>
               this.progressReport({
@@ -1941,6 +1991,43 @@ export class Eluvix {
         ? assistantMsg.tool_calls
         : [];
       if (toolCalls.length === 0) {
+        // Final secretary turn: inner write-back was skipped on tool
+        // rounds (round < maxRounds) to avoid double-remembering, so
+        // capture the gated turn episodically here (Phase 1b total
+        // capture). At round === maxRounds the inner path captured it.
+        if (
+          manifest &&
+          round < maxRounds &&
+          this.config.memory?.writeBack !== false &&
+          !options?.skipMemory &&
+          !options?.skipMemoryWriteBack &&
+          typeof assistantMsg?.content === 'string' &&
+          assistantMsg.content.trim()
+        ) {
+          const lastUser = [...(request.messages || [])]
+            .reverse()
+            .find((m: any) => m?.role === 'user');
+          const userText =
+            typeof lastUser?.content === 'string' ? lastUser.content : '';
+          if (userText.trim()) {
+            try {
+              getSecretaryMemoryCore({
+                guardConfig: {
+                  promptGuard: this.config.promptGuard,
+                  privacyGuard: this.config.privacyGuard,
+                },
+              }).captureTurn({
+                ownerId: userId,
+                scope: manifest.scope,
+                manifestId: manifest.id,
+                userText,
+                assistantText: assistantMsg.content,
+              });
+            } catch (err) {
+              console.error('[Secretary] final-turn episodic capture failed:', err);
+            }
+          }
+        }
         return stampPersonaHeaders(response, executedTools, escalatedTo);
       }
 
@@ -1964,6 +2051,20 @@ export class Eluvix {
         const fnArgs = tc?.function?.arguments;
         const outcome = await executeSecretaryToolCall(fnName, fnArgs, toolCtx);
         executedTools.push(fnName);
+        if (
+          manifest &&
+          this.config.memory?.writeBack !== false &&
+          !options?.skipMemory &&
+          !options?.skipMemoryWriteBack
+        ) {
+          captureEpisodicBestEffort({
+            ownerId: userId,
+            scope: manifest.scope,
+            manifestId: manifest.id,
+            source: 'tool-summary',
+            text: `${fnName}: ${String(outcome.output ?? '').slice(0, 2000)}`,
+          });
+        }
         messages.push({
           role: 'tool',
           tool_call_id: String(tc?.id || `call_${executedTools.length}`),
@@ -2434,6 +2535,7 @@ export class Eluvix {
                       text: p.text
                         .replace(/<(\/)?eluvix-memory([^>]*)>/gi, '&lt;$1eluvix-memory$2&gt;')
                         .replace(/<(\/)?eluvix-knowledge([^>]*)>/gi, '&lt;$1eluvix-knowledge$2&gt;')
+                        .replace(/<(\/)?eluvix-context([^>]*)>/gi, '&lt;$1eluvix-context$2&gt;')
                     };
                   }
                   return p;
@@ -2491,7 +2593,7 @@ export class Eluvix {
             : partition === 'family' || partition === 'domain:family'
               ? 'private'
               : 'personal';
-        let mergedBlocks: Array<{ text: string; uri?: string; score?: number; level?: 'L0' | 'L1' | 'L2' }> = [];
+        let mergedBlocks: Array<{ text: string; uri?: string; score?: number; level?: 'L0' | 'L1' | 'L2'; packetId?: string }> = [];
         let assembledPackets: ContextPacket[] | null = null;
         if (manifest) {
           // Assembler path: every candidate partition is a source
@@ -2510,7 +2612,15 @@ export class Eluvix {
             budgetTokens,
             hasLocalModel: this.config.upstreams.some((u) => isLoopbackUpstream(u)),
             audit: (event) => this.auditAssemblerEvent(event),
-            sources: candidatePartitions.map((partition) => ({
+            sources: [
+              ...memoryCoreAssemblerSources({
+                core: getSecretaryMemoryCore(),
+                ownerId: scope.userId,
+                manifest,
+                query: lastUserQuery,
+                candidatePartitions,
+              }),
+              ...candidatePartitions.map((partition) => ({
               source: 'memory',
               partition,
               fetch: async (): Promise<ContextPacket[]> => {
@@ -2528,7 +2638,10 @@ export class Eluvix {
                   source: 'memory',
                   scope: manifest.scope,
                   kind: 'episodic' as const,
-                  capturedAt: nowIso,
+                  // Stored capture date drives retention; recall time
+                  // is only checkedAt. Unknown age ('') fails closed
+                  // in the assembler rather than looking newly captured.
+                  capturedAt: b.capturedAt ?? '',
                   checkedAt: nowIso,
                   confidence: typeof b.score === 'number' ? Math.min(1, Math.max(0, b.score)) : 0.7,
                   sensitivity: partitionSensitivity(partition),
@@ -2538,6 +2651,7 @@ export class Eluvix {
                 }));
               },
             })),
+            ],
           });
           effectiveModelCeiling = assembled.effectiveModelCeiling;
           if (assembled.stopAndAsk) {
@@ -2565,6 +2679,7 @@ export class Eluvix {
             text: pkt.text,
             uri: pkt.citation,
             score: pkt.confidence,
+            packetId: pkt.packetId,
           }));
         } else {
           // Legacy persona recall: persona (own) + shared + granted
@@ -2672,7 +2787,9 @@ export class Eluvix {
             ? formatPacketsForPrompt(
                 assembledPackets
                   .map((pkt) => {
-                    const scrubbed = usableBlocks.find((b) => b.uri === pkt.citation);
+                    // Stable packet identity, never citation: distinct
+                    // memories can share a citation/source.
+                    const scrubbed = usableBlocks.find((b) => b.packetId === pkt.packetId);
                     return scrubbed ? { ...pkt, text: scrubbed.text } : null;
                   })
                   .filter((pkt): pkt is ContextPacket => pkt !== null)
@@ -2703,6 +2820,14 @@ export class Eluvix {
     knowledgeStatus = 'disabled';
     knowledgeTokens = 0;
     if (
+      manifest &&
+      !manifest.readableSources.some((s) => s.source === 'knowledge')
+    ) {
+      // Source-before-fetch: no knowledge grant in this manifest, so
+      // the provider is never queried (health chats must not pull
+      // unrelated project material into context).
+      knowledgeStatus = 'manifest-denied';
+    } else if (
       this.config.knowledge?.enabled &&
       lastUserQuery.trim().length > 0 &&
       effectiveRequest.messages
@@ -2715,16 +2840,16 @@ export class Eluvix {
           options?.signal
         );
         let usableKbBlocks = kbResult.blocks;
-        if (usableKbBlocks.length > 0 && this.config.privacyGuard?.enabled) {
+        if (usableKbBlocks.length > 0 && (manifest || this.config.privacyGuard?.enabled)) {
           const scrubbed: typeof usableKbBlocks = [];
           for (const b of usableKbBlocks) {
             const check = applyPrivacyGuard([{ role: 'system', content: b.text }], {
               enabled: true,
-              action: this.config.privacyGuard.action || 'anonymize',
-              detectPii: this.config.privacyGuard.detectPii,
-              customPatterns: this.config.privacyGuard.customPatterns,
-              redactionStyle: this.config.privacyGuard.redactionStyle,
-              whitelist: this.config.privacyGuard.whitelist,
+              action: this.config.privacyGuard?.action || 'anonymize',
+              detectPii: this.config.privacyGuard?.detectPii,
+              customPatterns: this.config.privacyGuard?.customPatterns,
+              redactionStyle: this.config.privacyGuard?.redactionStyle,
+              whitelist: this.config.privacyGuard?.whitelist,
               auditLogging: false
             });
             if (check.passed && check.modifiedMessages[0]) {
@@ -2740,12 +2865,12 @@ export class Eluvix {
           usableKbBlocks = scrubbed;
         }
 
-        if (usableKbBlocks.length > 0 && this.config.promptGuard?.enabled) {
+        if (usableKbBlocks.length > 0 && (manifest || this.config.promptGuard?.enabled)) {
           const kept: typeof usableKbBlocks = [];
           for (const b of usableKbBlocks) {
             const scan = validateChatPrompt(
               [{ role: 'user', content: b.text }],
-              this.config.promptGuard
+              this.config.promptGuard ?? { enabled: true }
             );
             if (scan.passed) {
               kept.push(b);
@@ -3307,6 +3432,16 @@ export class Eluvix {
       !isFederatedInbound &&
       !options?.skipMemoryWriteBack &&
       lastUserQuery.trim().length > 0;
+    // Episodic capture is total under a secretary manifest (Phase 1b),
+    // independent of the external provider toggle; explicit opt-outs
+    // (writeBack=false, skip flags, federated inbound) still win.
+    const canCaptureEpisodic =
+      Boolean(manifest) &&
+      this.config.memory?.writeBack !== false &&
+      !options?.skipMemory &&
+      !isFederatedInbound &&
+      !options?.skipMemoryWriteBack &&
+      lastUserQuery.trim().length > 0;
 
     // Consensus Group Execution (Mixture-of-Agents / Parallel Judge / Fastest-First)
     const activeConsensus = this.config.consensusGroups?.[0];
@@ -3411,16 +3546,12 @@ export class Eluvix {
               }
             } catch {}
 
-            if (canRemember && assistantOutputText.trim().length > 0 && this.contextProvider && this.assistantTextSafeForMemory(assistantOutputText)) {
-              void this.contextProvider
-                .remember(
-                  {
-                    user: { role: 'user', content: lastUserQuery },
-                    assistant: assistantOutputText
-                  },
-                  memoryScope
-                )
-                .catch(() => {});
+            if ((canRemember || canCaptureEpisodic) && assistantOutputText.trim().length > 0) {
+              this.rememberTurnGated({
+                userText: lastUserQuery, assistantText: assistantOutputText,
+                memoryScope, providerRemember: canRemember,
+                manifest, ownerId: scope.userId, captureEpisodic: canCaptureEpisodic,
+              });
             }
 
             // D8 warn-mode scan (hunt-3 M-A3): the consensus path returns
@@ -3466,7 +3597,7 @@ export class Eluvix {
             // synthesized SSE stream (it ends with [DONE]) like the
             // standard streaming path does.
             const consensusStreamStart = routeStartTime;
-            const consensusProviderRef = canRemember ? this.contextProvider : undefined;
+            const consensusProviderRef = canRemember ? this.contextProvider : undefined; // episodic capture checked separately
             const consensusModel = activeConsensus.judgeModel || effectiveRequest.model;
             let consensusUsage: { promptTokens: number; completionTokens: number; costUsd: number } | undefined;
             let consensusBody: ReadableStream<Uint8Array> = consensusRes.body as ReadableStream<Uint8Array>;
@@ -3490,16 +3621,12 @@ export class Eluvix {
                 // H-8: gate the streamed consensus write-back on the same
                 // response-guard scan the standard paths use — judge-synthesized
                 // text must not enter memory unscanned.
-                if (consensusProviderRef && fullAssistantText.trim().length > 0 && this.assistantTextSafeForMemory(fullAssistantText)) {
-                  void consensusProviderRef
-                    .remember(
-                      {
-                        user: { role: 'user', content: lastUserQuery },
-                        assistant: fullAssistantText
-                      },
-                      memoryScope
-                    )
-                    .catch(() => {});
+                if ((consensusProviderRef || canCaptureEpisodic) && fullAssistantText.trim().length > 0) {
+                  this.rememberTurnGated({
+                    userText: lastUserQuery, assistantText: fullAssistantText,
+                    memoryScope, providerRemember: Boolean(consensusProviderRef),
+                    manifest, ownerId: scope.userId, captureEpisodic: canCaptureEpisodic,
+                  });
                 }
                 logRequest({
                   model: consensusModel,
@@ -3738,13 +3865,12 @@ export class Eluvix {
                 if (cacheConfig?.enabled && cacheKey && !effectiveRequest.stream) {
                   this.setCachedResponse(cacheKey, parsedDraft, lastUserQuery);
                 }
-                if (canRemember && draftText.trim().length > 0 && this.contextProvider && this.assistantTextSafeForMemory(draftText)) {
-                  void this.contextProvider
-                    .remember(
-                      { user: { role: 'user', content: lastUserQuery }, assistant: draftText },
-                      memoryScope
-                    )
-                    .catch(() => {});
+                if ((canRemember || canCaptureEpisodic) && draftText.trim().length > 0) {
+                  this.rememberTurnGated({
+                    userText: lastUserQuery, assistantText: draftText,
+                    memoryScope, providerRemember: canRemember,
+                    manifest, ownerId: scope.userId, captureEpisodic: canCaptureEpisodic,
+                  });
                 }
 
                 const acceptedHeaders = new Headers(draftRes.headers);
@@ -3928,6 +4054,14 @@ export class Eluvix {
       const studentUpstream = this.config.upstreams.find(u => u.id === studentId);
       if (!studentUpstream) return;
       if (this.config.egressPolicy === 'local-only' && !isLocalUpstream(studentUpstream)) return;
+      // Background copies obey the manifest ceiling too: a local-only
+      // (health) request must never be shadow-copied to a cloud student.
+      if (
+        effectiveModelCeiling &&
+        !upstreamSatisfiesModelCeiling(studentUpstream, effectiveModelCeiling)
+      ) {
+        return;
+      }
       if (!globalCircuitBreaker.isAllowed(studentUpstream.id)) return;
 
       const shadowMessages = stripKnowledgeFromMessages(
@@ -4315,7 +4449,7 @@ export class Eluvix {
                 );
               }
               if (
-                canRemember &&
+                (canRemember || canCaptureEpisodic) &&
                 (upstream.type === 'antigravity' || upstream.endpoint.startsWith('cli://'))
               ) {
                 const providerRef = this.contextProvider!;
@@ -4327,16 +4461,11 @@ export class Eluvix {
                     // H-8: the assembled reply is scanned before write-back
                     // even though the streamed response itself cannot be
                     // un-sent — a poisoned reply must not enter memory.
-                    if (!this.assistantTextSafeForMemory(fullAssistantText)) return;
-                    void providerRef
-                      .remember(
-                        {
-                          user: { role: 'user', content: lastUserQuery },
-                          assistant: fullAssistantText
-                        },
-                        memoryScope
-                      )
-                      .catch(() => {});
+                    this.rememberTurnGated({
+                      userText: lastUserQuery, assistantText: fullAssistantText,
+                      memoryScope, providerRemember: canRemember,
+                      manifest, ownerId: scope.userId, captureEpisodic: canCaptureEpisodic,
+                    });
                   }
                 );
               }
@@ -4350,20 +4479,14 @@ export class Eluvix {
 
             if (
               !effectiveRequest.stream &&
-              canRemember &&
-              assistantOutputText.trim().length > 0 &&
-              this.contextProvider &&
-              this.assistantTextSafeForMemory(assistantOutputText)
+              (canRemember || canCaptureEpisodic) &&
+              assistantOutputText.trim().length > 0
             ) {
-              void this.contextProvider
-                .remember(
-                  {
-                    user: { role: 'user', content: lastUserQuery },
-                    assistant: assistantOutputText
-                  },
-                  memoryScope
-                )
-                .catch(() => {});
+              this.rememberTurnGated({
+                userText: lastUserQuery, assistantText: assistantOutputText,
+                memoryScope, providerRemember: canRemember,
+                manifest, ownerId: scope.userId, captureEpisodic: canCaptureEpisodic,
+              });
             }
 
             const ttftHeader = response.headers.get('x-eluvix-ttft-ms');
@@ -4522,16 +4645,12 @@ export class Eluvix {
                   // streams — the assembled reply must be scanned before
                   // write-back here too, not only in the antigravity/cli
                   // remember-only tee above.
-                  if (providerRef && this.assistantTextSafeForMemory(fullAssistantText)) {
-                    void providerRef
-                      .remember(
-                        {
-                          user: { role: 'user', content: lastUserQuery },
-                          assistant: fullAssistantText
-                        },
-                        memoryScope
-                      )
-                      .catch(() => {});
+                  if (providerRef || canCaptureEpisodic) {
+                    this.rememberTurnGated({
+                      userText: lastUserQuery, assistantText: fullAssistantText,
+                      memoryScope, providerRemember: Boolean(providerRef),
+                      manifest, ownerId: scope.userId, captureEpisodic: canCaptureEpisodic,
+                    });
                   }
                   const estimatedCompletion =
                     streamReportedUsage?.completionTokens ??

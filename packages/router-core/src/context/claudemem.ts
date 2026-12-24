@@ -5,7 +5,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedJson } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -255,7 +256,8 @@ export class ClaudeMemContextProvider implements ContextProvider {
               uri: claudeMemEntryUri(entry),
               text: sliced,
               score: typeof entry?.score === 'number' ? entry.score : undefined,
-              level: 'L1'
+              level: 'L1',
+              capturedAt: recallCapturedAt(entry)
             });
             usedTokens += Math.ceil(sliced.length / 4);
           }
@@ -265,7 +267,8 @@ export class ClaudeMemContextProvider implements ContextProvider {
           uri: claudeMemEntryUri(entry),
           text,
           score: typeof entry?.score === 'number' ? entry.score : undefined,
-          level: 'L1'
+          level: 'L1',
+          capturedAt: recallCapturedAt(entry)
         });
         usedTokens += est;
       }

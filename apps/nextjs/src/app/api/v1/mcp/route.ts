@@ -135,7 +135,9 @@ export async function POST(req: Request) {
   const rpcResponse = await handleEluvixMcpPayload(body, {
     router,
     config,
-    scope: { userId: caller.userId, origin: 'client' },
+    // Pass the credential's proved scopes through: without them the
+    // MCP secretary manifest gate minted ['*'] for every HTTP caller.
+    scope: { userId: caller.userId, origin: 'client', scopes: caller.scopes },
     hops: incomingHops,
     proxyBaseUrl,
     signal: req.signal,

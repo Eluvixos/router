@@ -170,7 +170,7 @@ describe('Eluvix Antigravity MCP Server Hardening, Tools & Plugin Bundle', () =>
     )) as any;
     expect(initUnsupported.result.protocolVersion).toBe(ELUVIX_MCP_PROTOCOL_VERSION);
 
-    expect(ELUVIX_MCP_TOOLS).toHaveLength(21);
+    expect(ELUVIX_MCP_TOOLS).toHaveLength(22);
     for (const tool of ELUVIX_MCP_TOOLS) {
       expect(tool.name).not.toMatch(/(?:^|_)(?:admin|mint|secrets?|api[_-]?key|apply|config)(?:$|_)/i);
       expect(tool.annotations).toBeDefined();

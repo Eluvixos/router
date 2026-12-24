@@ -4,9 +4,12 @@ import {
   gateTextForMemory,
   clearUserMemories,
   deleteMemoryItem,
+  getMemoryItemById,
   invalidateUserCache,
   listMemoryItems,
-  searchMemoryItems
+  searchMemoryItems,
+  captureEpisodicBestEffort,
+  getSecretaryMemoryCore
 } from '@eluvix/router-core';
 import { getConfig, getRouter } from '@/lib/router';
 import { resolveCallerIdentity, type CallerIdentityResult } from '@/lib/caller-identity';
@@ -142,6 +145,12 @@ export async function POST(req: Request) {
   const content = gated.text;
 
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined;
+  // Phase 1b: REST memory writes also land in the episodic core under
+  // their (validated) secretary scope partition.
+  const episodicScope =
+    typeof body?.scope === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(body.scope)
+      ? body.scope
+      : 'personal';
   const item = addMemoryItem({
     userId,
     sessionId,
@@ -149,6 +158,14 @@ export async function POST(req: Request) {
     level: body?.level === 'L0' || body?.level === 'L1' || body?.level === 'L2' ? body.level : 'L1',
     content,
     metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : undefined
+  });
+  captureEpisodicBestEffort({
+    ownerId: userId,
+    scope: episodicScope,
+    source: 'rest-memory',
+    text: content,
+    // Exact linkage so DELETE removes this note's copy only.
+    legacyId: item?.id,
   });
 
   // Also sync manual memory notes to the active external ContextProvider (e.g., OpenViking / Mem0)
@@ -180,6 +197,11 @@ export async function DELETE(req: Request) {
 
   if (clearAll) {
     const deletedCount = clearUserMemories(userId);
+    // Episodic copies of REST/MCP memory writes go too — a cleared
+    // note must not remain remembered in the secretary core.
+    try {
+      getSecretaryMemoryCore().deleteEpisodicForLegacyDelete({ ownerId: userId, clearAll: true });
+    } catch { /* core unavailable: legacy deletion still stands */ }
     // Answers derived from the cleared memories must stop being served
     // from the response cache immediately (audit M-10).
     invalidateUserCache(userId);
@@ -195,8 +217,20 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: "Invalid '?id=<number>' parameter" }, { status: 400 });
   }
 
+  // Direct lookup (no 500-row window): older notes delete cleanly too.
+  const existing = getMemoryItemById(parsedId, userId);
   // Scoped delete: the item is removed only if it belongs to the caller.
   const deleted = deleteMemoryItem(parsedId, userId);
+  if (deleted) {
+    try {
+      getSecretaryMemoryCore().deleteEpisodicForLegacyDelete({
+        ownerId: userId,
+        legacyId: parsedId,
+        // Fallback for copies captured before legacy linkage existed.
+        query: existing?.content ? String(existing.content) : undefined,
+      });
+    } catch { /* core unavailable: legacy deletion still stands */ }
+  }
   if (deleted) {
     invalidateUserCache(userId);
   }

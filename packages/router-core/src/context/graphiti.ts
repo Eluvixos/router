@@ -6,7 +6,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedJson } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -117,7 +118,8 @@ export class GraphitiContextProvider implements ContextProvider {
           uri: item.uuid ? `graphiti://${scope.userId}/${item.uuid}` : `graphiti://${scope.userId}`,
           text: formatted,
           score: typeof item.score === 'number' ? item.score : 0.85,
-          level: 'L1'
+          level: 'L1',
+          capturedAt: recallCapturedAt(item)
         });
         if (usedTokens >= budgetTokens) break;
       }

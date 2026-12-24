@@ -6,7 +6,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedJson } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -206,7 +207,8 @@ export class OpenVikingContextProvider implements ContextProvider {
               uri: entry?.uri,
               text: sliced,
               score: typeof entry?.score === 'number' ? entry.score : undefined,
-              level: (entry?.level as 'L0' | 'L1' | 'L2') || this.readingLevel
+              level: (entry?.level as 'L0' | 'L1' | 'L2') || this.readingLevel,
+              capturedAt: recallCapturedAt(entry)
             });
             usedTokens += Math.ceil(sliced.length / 4);
           }
@@ -217,7 +219,8 @@ export class OpenVikingContextProvider implements ContextProvider {
           uri: entry?.uri,
           text,
           score: typeof entry?.score === 'number' ? entry.score : undefined,
-          level: (entry?.level as 'L0' | 'L1' | 'L2') || this.readingLevel
+          level: (entry?.level as 'L0' | 'L1' | 'L2') || this.readingLevel,
+          capturedAt: recallCapturedAt(entry)
         });
         usedTokens += est;
       }

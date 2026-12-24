@@ -98,7 +98,8 @@ export class BuiltinContextProvider implements ContextProvider {
             uri: item.uri || `viking://user/${userId}/memories/${item.id}`,
             text: sliced,
             score: item.score,
-            level: item.level || 'L1'
+            level: item.level || 'L1',
+            capturedAt: item.created_at
           });
           usedTokens += Math.ceil(sliced.length / 4);
         }
@@ -108,7 +109,8 @@ export class BuiltinContextProvider implements ContextProvider {
         uri: item.uri || `viking://user/${userId}/memories/${item.id}`,
         text: item.content,
         score: item.score,
-        level: item.level || 'L1'
+        level: item.level || 'L1',
+        capturedAt: item.created_at
       });
       usedTokens += est;
     }
