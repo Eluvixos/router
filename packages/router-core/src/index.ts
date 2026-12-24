@@ -44,8 +44,26 @@ import {
   resolvePersona,
   personaMemoryPartition,
   grantedDomainScopes,
+  getPersona,
+  isMemoryScopeAllowed,
   type Persona,
 } from './personas.js';
+import {
+  mintScopeManifest,
+  loadManifestForOwner,
+  switchScopeManifest,
+  verifyManifestSignature,
+  ManifestError,
+  type ScopeManifest,
+  type ModelCeiling,
+  type AutonomyMode,
+} from './secretary/manifest.js';
+import {
+  assembleContext,
+  formatPacketsForPrompt,
+  type ContextPacket,
+} from './secretary/assembler.js';
+import { recordAuditEvent } from './audit.js';
 import {
   buildConnectorsFromConfig,
   composeProgressReport,
@@ -335,6 +353,13 @@ export interface RouterConfig {
   calendar?: CalendarConfig;
   /** Approvals / domain write-back (file-issue, merge PR, OpenProject, delegate, reminder-complete). */
   approvals?: import('./approvals.js').ApprovalsConfig;
+  /** Secretary scope manifests (Phase 1a). */
+  secretary?: {
+    /** HMAC key for manifest signing; default env/file under config dir. */
+    manifestSigningKey?: string;
+    /** Scope minted when a secretary chat requests none. Default 'personal'. */
+    defaultScope?: string;
+  };
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
   instanceId?: string;
 }
@@ -399,6 +424,8 @@ export * from './secretary-tools.js';
 export * from './briefing-scheduler.js';
 export * from './mockup.js';
 export * from './approvals.js';
+export * from './secretary/manifest.js';
+export * from './secretary/assembler.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -651,6 +678,7 @@ export interface RouteTraceStep {
     | 'flash-attention-kernel'
     | 'memory'
     | 'memory-egress'
+    | 'secretary-manifest-ceiling'
     | 'knowledge-rag'
     | 'modality-filter'
     | 'vision-filter'
@@ -822,6 +850,8 @@ export interface UpstreamConfig {
 export {
   isCloudMetadataEndpoint,
   isLocalUpstream,
+  isLoopbackUpstream,
+  upstreamSatisfiesModelCeiling,
   isTrustedRemoteUpstream,
   getEffectiveCostPer1kTokens,
   estimateUpstreamRequestCostUsd,
@@ -830,6 +860,8 @@ export {
 } from './cost.js';
 import {
   isLocalUpstream,
+  isLoopbackUpstream,
+  upstreamSatisfiesModelCeiling,
   getEffectiveCostPer1kTokens,
   estimateUpstreamRequestCostUsd,
   isVisionCapableUpstream,
@@ -991,6 +1023,13 @@ export interface ChatRequest {
    * scopes; unknown/forbidden personas fail closed.
    */
   persona?: string;
+  /**
+   * Requested secretary scope ('health' | 'projects' | 'family' |
+   * 'personal' | 'side-conversation' | 'briefing'). A request only:
+   * the server intersects it with the credential's grants and mints
+   * the manifest. Also accepted via x-eluvix-scope header.
+   */
+  secretaryScope?: string;
 }
 
 /**
@@ -1047,6 +1086,14 @@ export interface RouteChatCompletionOptions {
   keyPersona?: string;
   /** Control automatic built-in tool injection for the secretary persona. Default `'auto'`. */
   secretaryTools?: 'auto' | 'off';
+  /** Requested secretary scope (x-eluvix-scope header at HTTP layer). */
+  secretaryScope?: string;
+  /** Existing manifest id (x-eluvix-manifest header); owner-verified. */
+  manifestId?: string;
+  /** Server-internal manifest object (never accepted from HTTP bodies). */
+  manifest?: ScopeManifest;
+  /** Per-task autonomy overrides applied at mint (P1c GUI). */
+  autonomyPerTask?: Record<string, AutonomyMode>;
 }
 
 /**
@@ -1589,6 +1636,88 @@ export class Eluvix {
       return this.routeChatCompletionInner(request, options);
     }
     const { persona } = resolved;
+
+    // Secretary scope manifest (Phase 1a): every secretary conversation
+    // runs under a server-minted manifest. An existing manifest id is
+    // owner-verified; requesting a different scope closes it and mints
+    // a new one (scope switch — packets never carry over). Mint denial
+    // (e.g. health without domain:health) is a structured stop-and-ask.
+    let manifest: ScopeManifest | undefined;
+    if (persona.id === 'secretary') {
+      const userId = options?.scope?.userId || 'default';
+      const requestedScope =
+        options?.secretaryScope || request.secretaryScope || undefined;
+      try {
+        if (options?.manifest) {
+          const candidate = options.manifest;
+          if (
+            candidate.ownerId !== userId ||
+            !verifyManifestSignature(candidate, this.config.secretary?.manifestSigningKey) ||
+            Date.parse(candidate.expiresAt) <= Date.now()
+          ) {
+            throw new ManifestError('forbidden', 'Supplied manifest is not valid for this owner.');
+          }
+          manifest = candidate;
+        } else if (options?.manifestId) {
+          const existing = loadManifestForOwner({
+            id: options.manifestId,
+            ownerId: userId,
+            signingKey: this.config.secretary?.manifestSigningKey,
+          });
+          if (requestedScope && requestedScope.trim().toLowerCase() !== existing.scope) {
+            manifest = switchScopeManifest({
+              current: existing,
+              identity: { userId, scopes: options?.scope?.scopes },
+              scope: requestedScope,
+              autonomyPerTask: options?.autonomyPerTask,
+              signingKey: this.config.secretary?.manifestSigningKey,
+            }).manifest;
+          } else {
+            manifest = existing;
+          }
+        } else {
+          manifest = mintScopeManifest({
+            identity: { userId, scopes: options?.scope?.scopes },
+            scope: requestedScope || this.config.secretary?.defaultScope || 'personal',
+            autonomyPerTask: options?.autonomyPerTask,
+            signingKey: this.config.secretary?.manifestSigningKey,
+          }).manifest;
+        }
+      } catch (err) {
+        if (err instanceof ManifestError) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: err.message,
+                type: 'secretary_scope_denied',
+                code: err.code,
+              },
+              secretary: {
+                action: 'stop-and-ask',
+                code: err.code,
+                requestedScope: requestedScope || null,
+                notices: err.notices,
+              },
+            }),
+            {
+              status: 403,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-eluvix-persona': persona.id,
+                ...(requestedScope ? { 'x-eluvix-scope': requestedScope } : {}),
+              },
+            }
+          );
+        }
+        throw err;
+      }
+    }
+    const manifestScope = manifest
+      ? {
+          manifestId: manifest.id,
+          secretaryScope: manifest.scope,
+        }
+      : {};
     const modelIsAuto =
       !request.model || request.model === 'auto' || request.model === this.config.defaultModel;
     const personaTools = filterToolsForPersona(persona, request.tools);
@@ -1602,7 +1731,7 @@ export class Eluvix {
     let mergedTools: any[] | undefined = personaTools ?? undefined;
     let injectedSecretaryTools: OpenAiToolDefinition[] = [];
     if (canAutoInjectSecretaryTools) {
-      injectedSecretaryTools = buildSecretaryChatTools(options?.scope?.scopes);
+      injectedSecretaryTools = buildSecretaryChatTools(options?.scope?.scopes, manifest);
       if (injectedSecretaryTools.length > 0) {
         const existingNames = new Set(
           (mergedTools ?? [])
@@ -1629,6 +1758,10 @@ export class Eluvix {
       const headers = new Headers(res.headers);
       headers.set('x-eluvix-persona', persona.id);
       headers.set('x-eluvix-persona-voice', persona.voice);
+      if (manifest) {
+        headers.set('x-eluvix-manifest', manifest.id);
+        headers.set('x-eluvix-scope', manifest.scope);
+      }
       if (executedTools.length > 0) {
         headers.set('x-eluvix-secretary-tool-calls', executedTools.join(','));
       }
@@ -1652,7 +1785,8 @@ export class Eluvix {
       };
       const response = await this.routeChatCompletionInner(personaRequest, {
         ...options,
-        scope: { ...options?.scope, personaId: persona.id },
+        manifest,
+        scope: { ...options?.scope, personaId: persona.id, ...manifestScope },
       });
       return stampPersonaHeaders(response, []);
     }
@@ -1665,6 +1799,7 @@ export class Eluvix {
     const userId = options?.scope?.userId || 'default';
     const scopes = options?.scope?.scopes;
 
+    const toolCallCounts: Record<string, number> = {};
     const buildToolContext = async () => {
       const { createCalendarService, createDbCalendarStore, calendarBriefingSection } =
         await import('./calendar.js');
@@ -1687,6 +1822,8 @@ export class Eluvix {
       return {
         userId,
         scopes,
+        manifest,
+        toolCallCounts,
         calendarService: calSvc,
         delegationService: delSvc,
         approvalService: aprSvc,
@@ -1695,16 +1832,20 @@ export class Eluvix {
           this.progressReport({
             userId,
             scopes,
+            manifest,
             since: opts.since,
             commitSince: opts.peek === false,
           }),
         getBriefing: (opts: { peek?: boolean; timeZone?: string }) =>
           composeBriefing({
             config: this.config.briefings,
+            manifest,
+            assemblerAudit: (event) => this.auditAssemblerEvent(event),
             progressReport: () =>
               this.progressReport({
                 userId,
                 scopes,
+                manifest,
                 timeZone: opts.timeZone ?? this.config.briefings?.timezone,
                 commitSince: opts.peek === false,
               }),
@@ -1755,7 +1896,8 @@ export class Eluvix {
         hops: (options?.hops ?? 0) + (round > 0 ? 1 : 0),
         bypassCache: round > 0 ? true : options?.bypassCache,
         skipMemoryWriteBack: round < maxRounds ? true : options?.skipMemoryWriteBack,
-        scope: { ...options?.scope, personaId: persona.id },
+        manifest,
+        scope: { ...options?.scope, personaId: persona.id, ...manifestScope },
       });
 
       // Auto-escalate once if fast-local fails on round 0
@@ -1774,7 +1916,8 @@ export class Eluvix {
             ...options,
             bypassCache: true,
             skipMemoryWriteBack: true,
-            scope: { ...options?.scope, personaId: persona.id },
+            manifest,
+        scope: { ...options?.scope, personaId: persona.id, ...manifestScope },
           }
         );
       }
@@ -1847,6 +1990,29 @@ export class Eluvix {
    * returns structured sections plus a voice-ready spoken summary.
    * Deterministic composition; no LLM call.
    */
+  /** Audit-log an assembler decision (included ids; excluded id+reason, no text). */
+  public auditAssemblerEvent(event: import('./secretary/assembler.js').AssemblerAuditEvent): void {
+    try {
+      recordAuditEvent({
+        actorId: 'secretary',
+        actorRole: 'secretary',
+        action: event.stopAndAskCode ? 'secretary.assembler.denied' : 'secretary.assembler',
+        resourceType: 'secretary-manifest',
+        resourceId: event.manifestId,
+        details: {
+          scope: event.scope,
+          includedIds: event.includedIds,
+          excluded: event.excluded,
+          effectiveModelCeiling: event.effectiveModelCeiling,
+          ...(event.stopAndAskCode ? { stopAndAskCode: event.stopAndAskCode } : {}),
+        },
+      });
+    } catch (err) {
+      // Loud, never silent: an unaudited context assembly is a defect.
+      console.error('[Secretary] assembler audit failed:', err);
+    }
+  }
+
   public async progressReport(opts: {
     userId: string;
     since?: string | null;
@@ -1857,11 +2023,12 @@ export class Eluvix {
     commitSince?: boolean;
     /** Optional IANA timezone for calendar day boundaries. Defaults to briefings.timezone or UTC. */
     timeZone?: string;
+    /** Scope manifest: connectors outside readableSources never run. */
+    manifest?: ScopeManifest;
   }): Promise<ProgressReport> {
     const since =
       opts.since !== undefined ? opts.since : dbModule.getLastReportAt(opts.userId);
-    const report = await composeProgressReport({
-      connectors: filterConnectorsByDomainScope(
+    const allConnectors = filterConnectorsByDomainScope(
         [
           ...buildConnectorsFromConfig(this.config.connectors),
           ...buildDomainConnectorsFromConfig(this.config.connectors),
@@ -1879,7 +2046,14 @@ export class Eluvix {
             : []),
         ],
         opts.scopes
-      ),
+      );
+    const grantedSources = opts.manifest
+      ? new Set(opts.manifest.readableSources.map((g) => g.source))
+      : null;
+    const report = await composeProgressReport({
+      connectors: grantedSources
+        ? allConnectors.filter((c: any) => grantedSources.has(String(c.id)))
+        : allConnectors,
       userId: opts.userId,
       since,
       timeoutMs: opts.timeoutMs ?? this.config.connectors?.timeoutMs,
@@ -1983,8 +2157,13 @@ export class Eluvix {
       personaId: options?.scope?.personaId,
       scopes: options?.scope?.scopes,
       credentialId: options?.scope?.credentialId,
-      role: options?.scope?.role
+      role: options?.scope?.role,
+      // Manifest identity comes only from the server-minted manifest
+      // object, never from scope fields a caller could forge.
+      manifestId: options?.manifest?.id,
+      secretaryScope: options?.manifest?.scope
     };
+    const manifest = options?.manifest;
     const rawPcCompany = (scope.companyId || '').trim();
     const sanitizedPcCompany = rawPcCompany
       ? rawPcCompany.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64)
@@ -1996,9 +2175,14 @@ export class Eluvix {
     // (`<user>::persona:<id>`); recall merges that partition with the
     // shared partition and any granted domain partitions (below).
     // No persona = legacy partition, unchanged.
-    const memoryScope: RequestScope = scope.personaId
-      ? { ...pcMemoryScope, userId: personaMemoryPartition(pcMemoryScope.userId, scope.personaId) }
-      : pcMemoryScope;
+    const memoryScope: RequestScope = manifest
+      ? {
+          ...pcMemoryScope,
+          userId: `${pcMemoryScope.userId}::scope:${manifest.memory.writePartition}`,
+        }
+      : scope.personaId
+        ? { ...pcMemoryScope, userId: personaMemoryPartition(pcMemoryScope.userId, scope.personaId) }
+        : pcMemoryScope;
     // Audit H5: federated inbound traffic arrives under a single peer
     // credential, so every remote user collapses to that key's identity
     // (often 'default'). Until signed per-request user assertions exist,
@@ -2218,6 +2402,7 @@ export class Eluvix {
     let knowledgeTokens = 0;
     let memoryDigest = '';
     let knowledgeDigest = '';
+    let effectiveModelCeiling: ModelCeiling | undefined = manifest?.modelCeiling;
     let lastUserQuery = '';
 
     // Neutralize any client-supplied delimiter tags so user input cannot forge memory or knowledge blocks
@@ -2226,17 +2411,18 @@ export class Eluvix {
         ...effectiveRequest,
         messages: effectiveRequest.messages.map(m => {
           if (typeof m.content === 'string') {
-            if (/<\/?eluvix-(?:memory|knowledge)/i.test(m.content)) {
+            if (/<\/?eluvix-(?:memory|knowledge|context)/i.test(m.content)) {
               return {
                 ...m,
                 content: m.content
                   .replace(/<(\/)?eluvix-memory([^>]*)>/gi, '&lt;$1eluvix-memory$2&gt;')
                   .replace(/<(\/)?eluvix-knowledge([^>]*)>/gi, '&lt;$1eluvix-knowledge$2&gt;')
+                  .replace(/<(\/)?eluvix-context([^>]*)>/gi, '&lt;$1eluvix-context$2&gt;')
               };
             }
           } else if (Array.isArray(m.content)) {
             const hasTag = m.content.some(
-              (p: any) => p?.type === 'text' && typeof p?.text === 'string' && /<\/?eluvix-(?:memory|knowledge)/i.test(p.text)
+              (p: any) => p?.type === 'text' && typeof p?.text === 'string' && /<\/?eluvix-(?:memory|knowledge|context)/i.test(p.text)
             );
             if (hasTag) {
               return {
@@ -2287,56 +2473,157 @@ export class Eluvix {
     ) {
       try {
         const budgetTokens = this.config.memory.recallBudgetTokens ?? 600;
-        // Persona recall merges partitions: persona (own) + shared +
-        // granted domain partitions. Ungranted domains and other
-        // personas' partitions are never queried. Provider-level
-        // enforcement beyond partition selection is a documented gap.
-        const recallScopes: RequestScope[] = [memoryScope];
-        if (scope.personaId) {
-          recallScopes.push(pcMemoryScope);
-          for (const domain of grantedDomainScopes(scope.scopes)) {
-            if (domain === '*') continue;
-            recallScopes.push({
-              ...pcMemoryScope,
-              userId: `${pcMemoryScope.userId}::domain:${domain}`,
-            });
+        // Partition -> storage userId mapping. Logical partitions are
+        // what manifests grant; storage partitions are per-user.
+        const partitionStorageId = (partition: string): string => {
+          if (partition === 'shared') return pcMemoryScope.userId;
+          if (partition.startsWith('persona:')) {
+            return personaMemoryPartition(pcMemoryScope.userId, partition.slice('persona:'.length));
           }
-        }
-        const recallResults = await Promise.all(
-          recallScopes.map((rs) =>
-            this.contextProvider!.recall(lastUserQuery, rs, budgetTokens, options?.signal)
-              .catch(() => null)
-          )
-        );
-        const seenBlockText = new Set<string>();
-        const mergedBlocks = recallResults
-          .flatMap((r) => r?.blocks || [])
-          .filter((b) => {
-            const key = b.text.trim();
-            if (!key || seenBlockText.has(key)) return false;
-            seenBlockText.add(key);
-            return true;
+          if (partition.startsWith('domain:')) {
+            return `${pcMemoryScope.userId}::${partition}`;
+          }
+          return `${pcMemoryScope.userId}::scope:${partition}`;
+        };
+        const partitionSensitivity = (partition: string): ContextPacket['sensitivity'] =>
+          partition === 'health' || partition === 'domain:health'
+            ? 'health'
+            : partition === 'family' || partition === 'domain:family'
+              ? 'private'
+              : 'personal';
+        let mergedBlocks: Array<{ text: string; uri?: string; score?: number; level?: 'L0' | 'L1' | 'L2' }> = [];
+        let assembledPackets: ContextPacket[] | null = null;
+        if (manifest) {
+          // Assembler path: every candidate partition is a source
+          // descriptor; ungranted partitions are denied BEFORE fetch
+          // (their recall never runs) and audit-logged by id+reason.
+          const candidatePartitions = [
+            'health', 'projects', 'family', 'personal', 'side-conversation', 'briefing',
+            'persona:secretary', 'persona:coder', 'persona:designer', 'shared',
+            ...grantedDomainScopes(scope.scopes)
+              .filter((d) => d !== '*')
+              .map((d) => `domain:${d}`),
+            ...manifest.memory.readPartitions,
+          ].filter((v, i, a) => a.indexOf(v) === i);
+          const assembled = await assembleContext({
+            manifest,
+            budgetTokens,
+            hasLocalModel: this.config.upstreams.some((u) => isLoopbackUpstream(u)),
+            audit: (event) => this.auditAssemblerEvent(event),
+            sources: candidatePartitions.map((partition) => ({
+              source: 'memory',
+              partition,
+              fetch: async (): Promise<ContextPacket[]> => {
+                const result = await this.contextProvider!.recall(
+                  lastUserQuery,
+                  { ...pcMemoryScope, userId: partitionStorageId(partition) },
+                  budgetTokens,
+                  options?.signal
+                ).catch(() => null);
+                const nowIso = new Date().toISOString();
+                return (result?.blocks || []).map((b, idx) => ({
+                  packetId: `pkt_mem_${partition.replace(/[^a-z0-9]+/gi, '_')}_${idx}_${Math.abs(
+                    [...b.text].reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) | 0, 7)
+                  ).toString(36)}`,
+                  source: 'memory',
+                  scope: manifest.scope,
+                  kind: 'episodic' as const,
+                  capturedAt: nowIso,
+                  checkedAt: nowIso,
+                  confidence: typeof b.score === 'number' ? Math.min(1, Math.max(0, b.score)) : 0.7,
+                  sensitivity: partitionSensitivity(partition),
+                  text: b.text,
+                  citation: b.uri || `memory:${partition}`,
+                  partition,
+                }));
+              },
+            })),
           });
+          effectiveModelCeiling = assembled.effectiveModelCeiling;
+          if (assembled.stopAndAsk) {
+            return new Response(
+              JSON.stringify({
+                error: {
+                  message: assembled.stopAndAsk.message,
+                  type: 'secretary_scope_denied',
+                  code: assembled.stopAndAsk.code,
+                },
+                secretary: assembled.stopAndAsk,
+              }),
+              {
+                status: 409,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-eluvix-manifest': manifest.id,
+                  'x-eluvix-scope': manifest.scope,
+                },
+              }
+            );
+          }
+          assembledPackets = assembled.packets;
+          mergedBlocks = assembled.packets.map((pkt) => ({
+            text: pkt.text,
+            uri: pkt.citation,
+            score: pkt.confidence,
+          }));
+        } else {
+          // Legacy persona recall: persona (own) + shared + granted
+          // domain partitions, intersected with the persona domain
+          // ceiling (Phase 1a: helpers now enforced in production).
+          const recallScopes: RequestScope[] = [memoryScope];
+          if (scope.personaId) {
+            recallScopes.push(pcMemoryScope);
+            const persona = getPersona(scope.personaId, this.config.personas);
+            const granted = grantedDomainScopes(scope.scopes);
+            const domains = granted.includes('*')
+              ? (persona?.domainScopes ?? [])
+              : granted;
+            for (const domain of domains) {
+              if (persona && !isMemoryScopeAllowed(`domain:${domain}`, persona, scope.scopes)) {
+                continue;
+              }
+              recallScopes.push({
+                ...pcMemoryScope,
+                userId: `${pcMemoryScope.userId}::domain:${domain}`,
+              });
+            }
+          }
+          const recallResults = await Promise.all(
+            recallScopes.map((rs) =>
+              this.contextProvider!.recall(lastUserQuery, rs, budgetTokens, options?.signal)
+                .catch(() => null)
+            )
+          );
+          const seenBlockText = new Set<string>();
+          mergedBlocks = recallResults
+            .flatMap((r) => r?.blocks || [])
+            .filter((b) => {
+              const key = b.text.trim();
+              if (!key || seenBlockText.has(key)) return false;
+              seenBlockText.add(key);
+              return true;
+            });
+        }
         const recallResult = {
           blocks: mergedBlocks,
           tokenEstimate: Math.ceil(mergedBlocks.reduce((acc, b) => acc + b.text.length, 0) / 4),
           provider: this.contextProvider.id,
-          latencyMs: Math.max(0, ...recallResults.map((r) => r?.latencyMs || 0)),
+          latencyMs: 0,
         };
 
         let usableBlocks = recallResult.blocks;
-        if (usableBlocks.length > 0 && this.config.privacyGuard?.enabled) {
+        if (usableBlocks.length > 0 && (manifest || this.config.privacyGuard?.enabled)) {
           const scrubbed: typeof usableBlocks = [];
           for (const b of usableBlocks) {
             const check = applyPrivacyGuard([{ role: 'system', content: b.text }], {
               enabled: true,
-              action: this.config.privacyGuard.action || 'anonymize',
-              detectPii: this.config.privacyGuard.detectPii,
-              customPatterns: this.config.privacyGuard.customPatterns,
-              redactionStyle: this.config.privacyGuard.redactionStyle,
-              whitelist: this.config.privacyGuard.whitelist,
+              action: this.config.privacyGuard?.action || 'anonymize',
+              detectPii: this.config.privacyGuard?.detectPii,
+              customPatterns: this.config.privacyGuard?.customPatterns,
+              redactionStyle: this.config.privacyGuard?.redactionStyle,
+              whitelist: this.config.privacyGuard?.whitelist,
               auditLogging: false,
-              allowDetectedPii: this.config.privacyGuard.allowDetectedPii
+              allowDetectedPii: this.config.privacyGuard?.allowDetectedPii
             });
             if (check.passed && check.modifiedMessages[0]) {
               scrubbed.push({
@@ -2362,12 +2649,12 @@ export class Eluvix {
         // block is still injected in the system role for consumer
         // compatibility — the mitigations are this scan plus the
         // delimiter-escaped block format (context/index.ts, audit H-5).
-        if (usableBlocks.length > 0 && this.config.promptGuard?.enabled) {
+        if (usableBlocks.length > 0 && (manifest || this.config.promptGuard?.enabled)) {
           const kept: typeof usableBlocks = [];
           for (const b of usableBlocks) {
             const scan = validateChatPrompt(
               [{ role: 'user', content: b.text }],
-              this.config.promptGuard
+              this.config.promptGuard ?? { enabled: true }
             );
             if (scan.passed) {
               kept.push(b);
@@ -2381,7 +2668,16 @@ export class Eluvix {
         }
 
         if (usableBlocks.length > 0) {
-          const memoryBlock = formatMemorySystemBlock(usableBlocks, recallResult.provider);
+          const memoryBlock = assembledPackets
+            ? formatPacketsForPrompt(
+                assembledPackets
+                  .map((pkt) => {
+                    const scrubbed = usableBlocks.find((b) => b.uri === pkt.citation);
+                    return scrubbed ? { ...pkt, text: scrubbed.text } : null;
+                  })
+                  .filter((pkt): pkt is ContextPacket => pkt !== null)
+              ) || formatMemorySystemBlock(usableBlocks, recallResult.provider)
+            : formatMemorySystemBlock(usableBlocks, recallResult.provider);
           if (memoryBlock) {
             effectiveRequest = {
               ...effectiveRequest,
@@ -2561,7 +2857,10 @@ export class Eluvix {
         memoryTainted,
         knowledgeTainted,
         memoryTokens: memoryTokens + knowledgeTokens,
-        paperclip: options?.paperclip
+        paperclip: options?.paperclip,
+        modelCeiling: effectiveModelCeiling,
+        manifestId: manifest?.id,
+        secretaryScope: manifest?.scope
       });
     } catch (err: any) {
       if (err?.confidentialUnavailable) {
@@ -2651,6 +2950,30 @@ export class Eluvix {
               'Content-Type': 'application/json',
               'x-eluvix-attention-guard': 'DENIED_SYNCHRONOUS_KERNEL'
             }
+          }
+        );
+      }
+      if (manifest && typeof err?.message === 'string' && err.message.includes('modelCeiling=')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: err.message,
+              type: 'secretary_scope_denied',
+              code: 'local_model_required',
+            },
+            secretary: {
+              action: 'stop-and-ask',
+              code: 'local_model_required',
+              suggestedScope: manifest.scope,
+            },
+          }),
+          {
+            status: 409,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-eluvix-manifest': manifest.id,
+              'x-eluvix-scope': manifest.scope,
+            },
           }
         );
       }
@@ -2962,6 +3285,8 @@ export class Eluvix {
           cost_usd: 0,
           user_id: scope.userId,
           persona_id: scope.personaId,
+          manifest_id: scope.manifestId,
+          scope: scope.secretaryScope,
           ...paperclipLogFields(options?.paperclip),
         });
         return new Response(JSON.stringify(cached.response), {
@@ -3126,6 +3451,8 @@ export class Eluvix {
               kv_cache_kb: 0,
               user_id: scope.userId,
               persona_id: scope.personaId,
+          manifest_id: scope.manifestId,
+          scope: scope.secretaryScope,
               ...paperclipLogFields(options?.paperclip),
             });
           } else if (
@@ -3189,6 +3516,8 @@ export class Eluvix {
                   cost_usd: consensusUsage?.costUsd ?? 0,
                   user_id: scope.userId,
                   persona_id: scope.personaId,
+          manifest_id: scope.manifestId,
+          scope: scope.secretaryScope,
                   ...paperclipLogFields(options?.paperclip),
                 });
               }
@@ -3401,6 +3730,8 @@ export class Eluvix {
                   cost_usd: draftCostUsd,
                   user_id: scope?.userId || 'default',
                   persona_id: scope?.personaId,
+                  manifest_id: scope?.manifestId,
+                  scope: scope?.secretaryScope,
                   ...paperclipLogFields(options?.paperclip),
                 });
 
@@ -4086,6 +4417,8 @@ export class Eluvix {
                 cost_usd: syncCostUsd,
                 user_id: scope?.userId || 'default',
                 persona_id: scope?.personaId,
+                  manifest_id: scope?.manifestId,
+                  scope: scope?.secretaryScope,
                 ...paperclipLogFields(options?.paperclip),
               });
             } else if (
@@ -4147,6 +4480,8 @@ export class Eluvix {
                   cost_usd: cost,
                   user_id: scope?.userId || 'default',
                   persona_id: scope?.personaId,
+                  manifest_id: scope?.manifestId,
+                  scope: scope?.secretaryScope,
                   ...paperclipLogFields(options?.paperclip),
                 });
               };
@@ -4685,6 +5020,10 @@ export class Eluvix {
       memoryTainted?: boolean;
       memoryTokens?: number;
       paperclip?: PaperclipRequestContext;
+      /** Secretary manifest modelCeiling hard filter (Phase 1a). */
+      modelCeiling?: ModelCeiling;
+      manifestId?: string;
+      secretaryScope?: string;
     }
   ): RouteExplanation {
     const effectiveRequest: ResolvedChatRequest = {
@@ -4720,7 +5059,10 @@ export class Eluvix {
         hops: effectiveHops,
         memoryTainted: options?.memoryTainted,
         memoryTokens: options?.memoryTokens,
-        paperclip: options?.paperclip
+        paperclip: options?.paperclip,
+        modelCeiling: options?.modelCeiling,
+        manifestId: options?.manifestId,
+        secretaryScope: options?.secretaryScope
       });
       const explainedSteps: RouteTraceStep[] = this.config.ztAgent?.enabled
         ? [
@@ -4782,6 +5124,9 @@ export class Eluvix {
       memoryTokens?: number;
       knowledgeTokens?: number;
       paperclip?: PaperclipRequestContext;
+      modelCeiling?: ModelCeiling;
+      manifestId?: string;
+      secretaryScope?: string;
     }
   ): {
     effectiveRequest: ResolvedChatRequest;
@@ -4912,6 +5257,33 @@ export class Eluvix {
         fail(`No local upstream available for model: ${effectiveRequest.model} (egressPolicy: local-only)`);
       }
       matchingUpstreams = localUpstreams;
+    }
+
+    // Secretary manifest modelCeiling hard filter (Phase 1a): applied
+    // before ranking, like egress. local-only = loopback/in-process
+    // only; lan = loopback/LAN sovereign; cloud-allowed = no filter.
+    // Health/private packets already forced the ceiling to local-only
+    // in the assembler. No survivor = fail closed (stop-and-ask at
+    // the chat layer), never silent cloud fallback.
+    if (options?.modelCeiling && options.modelCeiling !== 'cloud-allowed') {
+      const ceiling = options.modelCeiling;
+      const kept = matchingUpstreams.filter((u) => upstreamSatisfiesModelCeiling(u, ceiling));
+      const removed = matchingUpstreams.filter((u) => !upstreamSatisfiesModelCeiling(u, ceiling));
+      steps.push({
+        stage: 'secretary-manifest-ceiling',
+        detail:
+          `manifest ${options.manifestId ?? '(none)'} scope=${options.secretaryScope ?? '(none)'} ` +
+          `modelCeiling=${ceiling}: only ${ceiling === 'local-only' ? 'loopback/in-process' : 'loopback/LAN'} upstreams may serve this request`,
+        kept: kept.map((u) => u.id),
+        removed: removed.map((u) => u.id)
+      });
+      if (kept.length === 0) {
+        fail(
+          `No ${ceiling} upstream available for model: ${effectiveRequest.model} ` +
+          `(secretary manifest modelCeiling=${ceiling}; start a local model or switch scope)`
+        );
+      }
+      matchingUpstreams = kept;
     }
 
     // Zero-Trust Confidential Computing Policy Enforcement (AMD SEV-SNP / Intel TDX + NVIDIA H100 CC / B200 TEE-I/O)

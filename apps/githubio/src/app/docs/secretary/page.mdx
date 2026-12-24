@@ -20,7 +20,7 @@ Eluvix enforces dynamic scope validation (`isValidApiKeyScope`) including `perso
 
 | Preset | Scopes Granted |
 | :--- | :--- |
-| **WatchTalk Secretary** (`WATCHTALK_SECRETARY_KEY_SCOPES`) | `chat`, `audio`, `report`, `delegate`, `calendar`, `reminders`, `domain-write`, `persona:secretary` (plus optional `domain:*` selections) |
+| **WatchTalk Secretary** (`WATCHTALK_SECRETARY_KEY_SCOPES`) | `chat`, `audio`, `report`, `delegate`, `calendar`, `reminders`, `domain-write`, `voice`, `persona:secretary` (plus optional `domain:*` selections) |
 | **Coder Agent** (`CODER_AGENT_KEY_SCOPES`) | `chat`, `mcp`, `persona:coder`, `domain:code` |
 | **Designer Agent** (`DESIGNER_AGENT_KEY_SCOPES`) | `chat`, `images`, `mockup`, `persona:designer`, `domain:design` |
 
@@ -189,3 +189,42 @@ Eluvix exposes 4 Secretary tools and 1 resource over MCP (`@eluvix/router-core/m
 ## Desktop Daemon Parity
 
 `DesktopRouterServer` (`apps/desktop/src/main/server.ts`) mirrors the core Secretary Mode 2.0 routes under `/v1/*` (`/v1/briefing`, `/v1/calendar/sync`, `/v1/keys`, `/v1/reminders/:id`) with per-install `0o600` admin token authentication and the same SSRF guards.
+
+---
+
+## Scope Manifests & Context Assembler (Phase 1a)
+
+Every secretary conversation runs under a **scope manifest**: a server-minted, HMAC-signed, expiring (default 12h, max 7d) clearance object naming readable sources, callable tools with call budgets and approval classes, output destinations, memory partitions, retention, per-task autonomy (default `prepare-and-tap`), and a model locality ceiling. Manifests are minted server-side by intersecting the proved identity's scopes with a scope template — a client may request a scope, never supply grants. Dropped grants are named in `notices`; private scopes (`health`, `family`) fail closed with `403 scope_not_granted` instead of silently downgrading. Scope switch closes the old manifest and mints a new one; no context packet survives a switch unless the new manifest re-grants its source. Child (delegation) manifests are strict subsets of their parent.
+
+| Scope | Reads | Model ceiling | Notes |
+| :--- | :--- | :--- | :--- |
+| `health` | FitDjinn, gym calendar blocks, health memory | `local-only` (loopback/in-process) | Requires `domain:health`. |
+| `projects` | Paperclip, GitHub, OpenProject, delegation, calendar | `cloud-allowed` | `delegate_create` is prepare-and-tap by default. |
+| `family` | Family log, calendar, family memory | `local-only` | Requires `domain:family`. |
+| `personal` | Calendar, reminders, approvals, personal memory | `lan` (loopback/LAN) | Default scope when none is requested. |
+| `side-conversation` | Side memory only | `lan` | Minimal direct-agent scope. |
+| `briefing` | Templated union, packet-tagged per section | `lan`; health packets force `local-only` | Scheduled/on-demand briefings. |
+
+The **context assembler** is the only path from sources to prompt for secretary traffic: source and partition grants are checked before any fetch (denied sources are never queried), packets carry provenance (`source`, `scope`, `capturedAt`, `checkedAt`, `confidence`, `sensitivity`, `citation`), health/private packets force local-only routing with a structured stop-and-ask when no local model exists, and included packet ids plus excluded ids/reasons (never excluded text) are audit-logged. Switchyard applies the manifest ceiling as a hard candidate filter (`secretary-manifest-ceiling` step in `explainRoute`). A canary suite plants per-scope/user/persona codewords and adversarially tries to bleed them across scopes, users, personas, tools, scope switches, REST gates, and MCP — any bleed is a red build.
+
+```bash
+# Mint a health manifest (key needs chat + persona:secretary + domain:health)
+curl -sS -X POST "https://127.0.0.1:3588/api/v1/secretary/manifests" \
+  -H "Authorization: Bearer $SECRETARY_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"scope": "health"}'
+
+# Chat under a scope; response carries x-eluvix-manifest + x-eluvix-scope
+curl -sS -X POST "https://127.0.0.1:3588/api/v1/chat/completions" \
+  -H "Authorization: Bearer $SECRETARY_KEY" \
+  -H "x-eluvix-persona: secretary" \
+  -H "x-eluvix-scope: health" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "How did I sleep?"}]}'
+
+# Close a manifest (scope switch / conversation end)
+curl -sS -X POST "https://127.0.0.1:3588/api/v1/secretary/manifests/<id>/close" \
+  -H "Authorization: Bearer $SECRETARY_KEY"
+```
+
+Approval decisions derive their channel from the proved credential, never the request body: browser session/admin is `tap`, a key carrying the `voice` scope (WatchTalk preset) is `voice`, other authorized keys are `api`; a disagreeing body `channel` is refused. REST memory writes and preference writes pass the forced `gateTextForMemory` gate. If SQLite is unavailable and secretary stores fall back to in-memory, the fallback is loud: an error log plus `status: "degraded"` with `secretaryStores` detail on `GET /api/health`.

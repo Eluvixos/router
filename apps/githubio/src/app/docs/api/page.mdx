@@ -132,6 +132,7 @@ Authorization: Bearer <ADMIN_PASSWORD_OR_NAMED_KEY>
 - `X-Eluvix-Prompt`: Resolved versioned Prompt Registry template (`<id>@v<version>`) when `X-Eluvix-Prompt` or `metadata.promptRef` is supplied.
 - `X-Eluvix-Audit-Chain-Valid`: Cryptographic SHA-256 hash-chain verification status (`true` / `false`) on `GET /api/v1/audit?verify=1`.
 - `X-Eluvix-ZTAgent-Mode`, `X-Eluvix-ZTAgent-Decision`, `X-Eluvix-ZTAgent-Contained`: Zero-Trust pre-execution gate mode (`observe` / `inline` / `enforced`), verdict (`allow` / `warn` / `block` / `contain`), and containment flag.
+- `x-eluvix-manifest`, `x-eluvix-scope`: Secretary scope manifest id and scope governing the request (Phase 1a); request them with `x-eluvix-scope` / `x-eluvix-manifest` headers on chat.
 - `x-eluvix-persona`, `x-eluvix-persona-voice`, `x-eluvix-secretary-tool-calls`: Active persona id, resolved TTS voice preset, and built-in Secretary tools executed automatically during non-streaming chat turns.
 - `X-Eluvix-Hops`: Incremented hop count returned to the caller.
 
@@ -476,7 +477,8 @@ There is no POST `"clear"` action — clearing is a `DELETE`:
 - `GET / POST /api/v1/delegate`: Lists or creates Multica coder/designer delegations (gated by `delegate` + `persona:secretary` and ZTAgent).
 - `POST /api/v1/calendar/sync`: Syncs read-only `.ics` feeds and bidirectional CalDAV (`REPORT`/`GET` pull, `PUT`/`DELETE` push gated by `writeEnabled` + `domain-write`). Also mirrored on Desktop at `/v1/calendar/sync`.
 - `PATCH /api/v1/reminders/:id`: Accepts `{ "action": "complete" }` (advances recurring reminders or marks one-shot done) and `{ "action": "snooze", "minutes": 60 }`.
-- `POST /api/v1/approvals/:id/decide`: Voice (`channel: "voice"`) may approve `file-issue`, `run-report`, `delegate-work`, and `reminder-complete`; `merge`, `github-merge-pr`, `deploy`, `payment`, `publish`, `health-write`, `finance-write`, `close-delegation`, and `openproject-work-package` strictly require `tap` or `api`.
+- `POST /api/v1/secretary/manifests`: Mint a signed secretary scope manifest (`health`, `projects`, `family`, `personal`, `side-conversation`, `briefing`) intersecting the proved identity scopes with the scope template; private scopes fail closed without their `domain:*` grant. `POST /api/v1/secretary/manifests/:id/close` closes an owned manifest (scope switch).
+- `POST /api/v1/approvals/:id/decide`: The decision channel is derived from the credential (session/admin `tap`, `voice`-scoped key `voice`, other keys `api`); a disagreeing body `channel` is refused. Voice may approve `file-issue`, `run-report`, `delegate-work`, and `reminder-complete`; `merge`, `github-merge-pr`, `deploy`, `payment`, `publish`, `health-write`, `finance-write`, `close-delegation`, and `openproject-work-package` strictly require `tap` or `api`.
 
 Manages ZTAgent identity containment, 24h anomaly summaries, manual containment/unblocking, and ZTAgent Core sidecar probing (also mirrored on `DesktopRouterServer` at `/v1/ztagent` and `/v1/ztagent/identities/:subject`):
 

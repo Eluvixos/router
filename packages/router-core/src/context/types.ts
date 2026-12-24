@@ -32,6 +32,10 @@ export interface RequestScope {
    * caller's key, for persona + memory-domain enforcement in the router.
    */
   scopes?: string[];
+  /** Secretary scope manifest id governing this request (Phase 1a). */
+  manifestId?: string;
+  /** Secretary scope (health/projects/…) of the manifest. */
+  secretaryScope?: string;
 }
 
 export interface RecallBlock {

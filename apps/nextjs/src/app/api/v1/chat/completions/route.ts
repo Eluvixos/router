@@ -244,6 +244,8 @@ export async function POST(req: Request) {
         req.headers.get('x-eluvix-secretary-tools')?.trim().toLowerCase() === 'off'
           ? 'off'
           : 'auto',
+      secretaryScope: req.headers.get('x-eluvix-scope') || undefined,
+      manifestId: req.headers.get('x-eluvix-manifest') || undefined,
       scope,
       hops: effectiveHops,
       peerChain,

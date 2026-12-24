@@ -30,6 +30,8 @@ export interface RequestLog {
   pc_company_id?: string;
   pc_priority?: string;
   persona_id?: string;
+  manifest_id?: string;
+  scope?: string;
 }
 
 export interface SqliteDb {
@@ -393,6 +395,27 @@ function initSchema(db: SqliteDb) {
   if (!reqCols.some(c => c.name === 'persona_id')) {
     db.exec('ALTER TABLE request_logs ADD COLUMN persona_id TEXT');
   }
+  if (!reqCols.some(c => c.name === 'manifest_id')) {
+    db.exec('ALTER TABLE request_logs ADD COLUMN manifest_id TEXT');
+  }
+  if (!reqCols.some(c => c.name === 'scope')) {
+    db.exec('ALTER TABLE request_logs ADD COLUMN scope TEXT');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS secretary_manifests (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      manifest_json TEXT NOT NULL,
+      signature TEXT NOT NULL,
+      parent_id TEXT,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      closed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_secretary_manifests_owner
+      ON secretary_manifests(owner_id, created_at DESC);
+  `);
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_user ON request_logs(user_id, id DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_timestamp ON request_logs(timestamp DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_correlation_id ON request_logs(correlation_id)');
@@ -558,9 +581,9 @@ export function logRequest(log: RequestLog) {
       INSERT INTO request_logs (
         model, upstream_id, status, duration_ms, prompt_tokens, completion_tokens,
         cache_read_tokens, cache_write_tokens, ttft_ms, itl_ms, kv_cache_kb, cost_usd,
-        user_id, correlation_id, pc_issue_id, pc_agent_id, pc_company_id, pc_priority, persona_id
+        user_id, correlation_id, pc_issue_id, pc_agent_id, pc_company_id, pc_priority, persona_id, manifest_id, scope
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     
     stmt.run(
@@ -582,7 +605,9 @@ export function logRequest(log: RequestLog) {
       log.pc_agent_id ?? null,
       log.pc_company_id ?? null,
       log.pc_priority ?? null,
-      log.persona_id ?? null
+      log.persona_id ?? null,
+      log.manifest_id ?? null,
+      log.scope ?? null
     );
 
     try {

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   addMemoryItem,
+  gateTextForMemory,
   clearUserMemories,
   deleteMemoryItem,
   invalidateUserCache,
@@ -115,10 +116,30 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: true, action: 'commit', userId });
   }
 
-  const content = typeof body?.content === 'string' ? body.content.trim() : '';
-  if (!content) {
+  const rawContent = typeof body?.content === 'string' ? body.content.trim() : '';
+  if (!rawContent) {
     return NextResponse.json({ error: "'content' string is required" }, { status: 400 });
   }
+  // Forced-strength memory gate (Phase 1a hole closure): REST memory
+  // writes pass the same gateTextForMemory as MCP store / ingestion.
+  // Injection is blocked fail-closed; PII is stored redacted.
+  const gated = gateTextForMemory(rawContent, {
+    promptGuard: getConfig().promptGuard,
+    privacyGuard: getConfig().privacyGuard,
+  });
+  if (gated.action === 'blocked') {
+    return NextResponse.json(
+      {
+        error: {
+          message: 'Memory write blocked by the forced memory gate.',
+          code: 'memory_gate_blocked',
+          rules: gated.rules,
+        },
+      },
+      { status: 400 }
+    );
+  }
+  const content = gated.text;
 
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined;
   const item = addMemoryItem({

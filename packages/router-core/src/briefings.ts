@@ -17,6 +17,9 @@
  */
 
 import { personaMemoryPartition, type Persona } from './personas.js';
+import { gateTextForMemory } from './guard.js';
+import { assembleContext, type ContextPacket } from './secretary/assembler.js';
+import type { ScopeManifest } from './secretary/manifest.js';
 import type { ConnectorFetch, ProgressReport } from './connectors.js';
 import { computeWebhookHmacSignature } from './webhooks.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
@@ -214,6 +217,32 @@ export interface DesignerPreferenceMemory {
   text: string;
 }
 
+
+/**
+ * Forced-strength memory gate for preference writes (Phase 1a hole
+ * closure): preference text is long-term memory, so it passes the
+ * same gateTextForMemory as MCP store / transcript ingestion.
+ * Injection -> blocked (stored:false, reason named); PII -> redacted
+ * form stored. Returns null when blocked.
+ */
+function gatePreferenceTurn<T extends { user: { role: 'user'; content: string }; assistant: string }>(
+  turn: T
+): { turn: T; blocked: boolean; rules: string[] } {
+  const userGate = gateTextForMemory(turn.user.content);
+  if (userGate.action === 'blocked') return { turn, blocked: true, rules: userGate.rules };
+  const assistantGate = gateTextForMemory(turn.assistant);
+  if (assistantGate.action === 'blocked') return { turn, blocked: true, rules: assistantGate.rules };
+  return {
+    turn: {
+      ...turn,
+      user: { ...turn.user, content: userGate.text },
+      assistant: assistantGate.text,
+    },
+    blocked: false,
+    rules: [...userGate.rules, ...assistantGate.rules],
+  };
+}
+
 function cleanMemoryText(text: string, maxChars: number): string {
   const cleaned = String(text ?? '')
     .replace(/<\/?eluvix-(?:memory|knowledge)[^>]*>/gi, '')
@@ -266,10 +295,14 @@ export async function recordDesignerPreference(
   } = {}
 ): Promise<{ stored: boolean; partition: string; reason?: string }> {
   const memory = buildDesignerPreferenceMemory(input);
+  const gated = gatePreferenceTurn(memory.turn);
+  if (gated.blocked) {
+    return { stored: false, partition: memory.partition, reason: `memory gate blocked preference (${gated.rules.join(', ')})` };
+  }
   if (!deps.remember) {
     return { stored: false, partition: memory.partition, reason: 'no memory provider wired' };
   }
-  await deps.remember(memory.turn, memory.requestScope);
+  await deps.remember(gated.turn, memory.requestScope);
   return { stored: true, partition: memory.partition };
 }
 
@@ -344,10 +377,14 @@ export async function recordSecretaryPreference(
   } = {}
 ): Promise<{ stored: boolean; partition: string; reason?: string }> {
   const memory = buildSecretaryPreferenceMemory(input);
+  const gated = gatePreferenceTurn(memory.turn);
+  if (gated.blocked) {
+    return { stored: false, partition: memory.partition, reason: `memory gate blocked preference (${gated.rules.join(', ')})` };
+  }
   if (!deps.remember) {
     return { stored: false, partition: memory.partition, reason: 'no memory provider wired' };
   }
-  await deps.remember(memory.turn, memory.requestScope);
+  await deps.remember(gated.turn, memory.requestScope);
   return { stored: true, partition: memory.partition };
 }
 
@@ -381,6 +418,12 @@ export interface BriefingSection {
 }
 
 export interface Briefing {
+  /** Scope manifest this briefing was composed under (Phase 1a). */
+  manifestId?: string;
+  scope?: string;
+  /** Assembler packet ids included / sections excluded by the manifest. */
+  packetIds?: string[];
+  excludedSections?: Array<{ section: string; reason: string }>;
   generatedAt: string;
   persona: string;
   enabled: boolean;
@@ -453,6 +496,13 @@ export function nextBriefingTime(
 
 export interface BriefingDeps {
   config?: BriefingsConfig;
+  /**
+   * Scope manifest (Phase 1a): section providers whose source is not
+   * granted are never called (enforcement before fetch); excluded
+   * sections are named in the briefing and audit sink.
+   */
+  manifest?: ScopeManifest;
+  assemblerAudit?: (event: import('./secretary/assembler.js').AssemblerAuditEvent) => void;
   now?: Date;
   /** Progress report value, or a thunk producing one. */
   progressReport?: ProgressReport | (() => Promise<ProgressReport>);
@@ -497,11 +547,24 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
     ? nextBriefingTime(config.times, now, config.timezone ?? 'UTC')
     : null;
 
+  const manifest = deps.manifest;
+  const grantedSources = new Set((manifest?.readableSources ?? []).map((g) => g.source));
+  const excludedSections: Array<{ section: string; reason: string }> = [];
+  const sectionGranted = (section: string, sources: string[]): boolean => {
+    if (!manifest) return true;
+    if (sources.some((src) => grantedSources.has(src))) return true;
+    excludedSections.push({ section, reason: 'source_not_granted' });
+    return false;
+  };
+  const progressGranted = sectionGranted('progress', [
+    'paperclip', 'github', 'openproject', 'fitdjinn', 'boltbooks', 'bokbot', 'ironcladgrants', 'delegation',
+  ]);
   let report: ProgressReport | undefined;
   let progressSection: BriefingSection;
   try {
-    report =
-      typeof deps.progressReport === 'function'
+    report = !progressGranted
+      ? undefined
+      : typeof deps.progressReport === 'function'
         ? await deps.progressReport()
         : deps.progressReport;
   } catch {
@@ -535,10 +598,23 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
       return { ...stub, items: [] };
     }
   };
+  const notInScope = (stub: BriefingSection): BriefingSection => ({
+    ...stub,
+    items: [],
+    headline: `Not in the '${manifest?.scope}' scope manifest; switch scope to include it.`,
+  });
   const [delegated, calendar, approvals] = await Promise.all([
-    safeSection(deps.delegatedWork, DELEGATED_STUB),
-    safeSection(deps.calendar, CALENDAR_STUB),
-    deps.approvals ? safeSection(deps.approvals, APPROVALS_STUB) : Promise.resolve(null),
+    sectionGranted('delegated-work', ['delegation'])
+      ? safeSection(deps.delegatedWork, DELEGATED_STUB)
+      : Promise.resolve(notInScope(DELEGATED_STUB)),
+    sectionGranted('calendar', ['calendar'])
+      ? safeSection(deps.calendar, CALENDAR_STUB)
+      : Promise.resolve(notInScope(CALENDAR_STUB)),
+    deps.approvals
+      ? sectionGranted('approvals', ['approvals'])
+        ? safeSection(deps.approvals, APPROVALS_STUB)
+        : Promise.resolve(notInScope(APPROVALS_STUB))
+      : Promise.resolve(null),
   ]);
 
   const sections: BriefingSection[] = [progressSection, delegated, calendar];
@@ -557,7 +633,42 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
   if (calendar.status === 'ok') spoken.push(calendar.headline);
   if (approvals && approvals.status === 'ok' && approvals.headline) spoken.push(approvals.headline);
 
+  let packetIds: string[] | undefined;
+  if (manifest) {
+    const sectionSource: Record<string, string> = {
+      progress: 'memory',
+      'delegated-work': 'delegation',
+      calendar: 'calendar',
+      approvals: 'approvals',
+    };
+    const assembled = await assembleContext({
+      manifest,
+      now,
+      audit: deps.assemblerAudit,
+      sources: sections.map((section) => ({
+        source: sectionSource[section.id] ?? section.id,
+        fetch: async (): Promise<ContextPacket[]> =>
+          section.status === 'ok'
+            ? [{
+                packetId: `pkt_briefing_${section.id}`,
+                source: sectionSource[section.id] ?? section.id,
+                scope: manifest.scope,
+                kind: 'live' as const,
+                capturedAt: now.toISOString(),
+                checkedAt: now.toISOString(),
+                confidence: 1,
+                sensitivity: manifest.scope === 'health' ? ('health' as const) : ('personal' as const),
+                text: [section.headline, ...section.items].join('\n'),
+                citation: `briefing:${section.id}@${now.toISOString()}`,
+              }]
+            : [],
+      })),
+    });
+    packetIds = assembled.includedIds;
+  }
+
   return {
+    ...(manifest ? { manifestId: manifest.id, scope: manifest.scope, packetIds, excludedSections } : {}),
     generatedAt: now.toISOString(),
     persona,
     enabled,

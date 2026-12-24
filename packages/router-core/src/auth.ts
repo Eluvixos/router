@@ -35,6 +35,9 @@ export type ApiKeyScope =
   | 'reminders'
   | 'mockup'
   | 'domain-write'
+  // Voice-session credential (WatchTalk): approval decisions from a
+  // key carrying this scope derive channel 'voice' server-side.
+  | 'voice'
   // Persona/domain scopes (personas Phase 1): `persona:<id>` restricts a
   // key to the listed personas; `domain:<name>` grants read access to a
   // memory/report domain (health/finance/farm/grants/...). Keys without
@@ -64,6 +67,7 @@ export const LITERAL_API_KEY_SCOPES: ReadonlyArray<ApiKeyScope> = [
   'reminders',
   'mockup',
   'domain-write',
+  'voice',
 ];
 
 const LITERAL_API_KEY_SCOPE_SET = new Set<string>(LITERAL_API_KEY_SCOPES);

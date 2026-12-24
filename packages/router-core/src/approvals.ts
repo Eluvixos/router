@@ -69,6 +69,43 @@ export function decideApproval(input: { kind: string; channel: ApprovalChannel }
   };
 }
 
+/**
+ * Derive the approval-decision channel from the proved credential,
+ * never from a request body (Phase 1a hole closure). A domain-write
+ * API key can no longer self-assert `tap`:
+ * - browser session / admin credential  -> 'tap' (a human tapped)
+ * - API key carrying the `voice` scope  -> 'voice' (WatchTalk session)
+ * - any other authorized API key        -> 'api'
+ * A body-supplied channel that disagrees with the derived channel is
+ * refused by `assertBodyChannelMatchesDerived`.
+ */
+export function deriveApprovalChannel(identity: {
+  via?: string;
+  scopes?: string[];
+}): ApprovalChannel {
+  const scopes = (identity.scopes ?? []).map((s) => s.trim().toLowerCase());
+  if (identity.via === 'api-key' && scopes.includes('voice')) return 'voice';
+  if (identity.via === 'session' || identity.via === 'admin') return 'tap';
+  if (identity.via === 'api-key') return 'api';
+  // Unknown provenance fails closed to the most restricted channel
+  // that can still decide voice-approvable kinds only.
+  return 'voice';
+}
+
+export function assertBodyChannelMatchesDerived(
+  bodyChannel: unknown,
+  derived: ApprovalChannel
+): void {
+  if (bodyChannel === undefined || bodyChannel === null || bodyChannel === '') return;
+  if (String(bodyChannel).trim().toLowerCase() !== derived) {
+    throw new ApprovalError(
+      'forbidden',
+      `Approval channel is derived from the credential (${derived}); ` +
+        'a body-supplied channel that disagrees is refused.'
+    );
+  }
+}
+
 /** Scope gate: `*`, or domain-write + persona:secretary. */
 export function hasDomainWriteScopes(scopes?: string[]): boolean {
   const n = (scopes ?? []).map((s) => s.trim().toLowerCase());

@@ -145,6 +145,7 @@ export function isProtectedMutationPath(pathname: string): boolean {
     pathname.startsWith('/api/v1/reminders') ||
     pathname.startsWith('/api/v1/mockups') ||
     pathname.startsWith('/api/v1/approvals') ||
+    pathname.startsWith('/api/v1/secretary') ||
     pathname.startsWith('/api/v1/sandbox')
   );
 }
@@ -261,6 +262,7 @@ export async function middleware(req: NextRequest) {
           normalizedApiPath.startsWith('/api/v1/reminders') ||
           normalizedApiPath.startsWith('/api/v1/mockups') ||
           normalizedApiPath.startsWith('/api/v1/approvals') ||
+          normalizedApiPath.startsWith('/api/v1/secretary') ||
           normalizedApiPath.startsWith('/api/v1/sandbox') ||
           normalizedApiPath.startsWith('/api/v1/paperclip'))
       ) {

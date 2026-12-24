@@ -16,6 +16,8 @@ import { hasDomainWriteScopes, type ApprovalService } from './approvals.js';
 import { scanToolOutputSecrets } from './ztagent-types.js';
 import type { CalDavSyncConfig, IcsFeedConfig } from './secretary-types.js';
 import { syncCalDavCalendar, syncIcsFeed } from './caldav-sync.js';
+import { checkToolGrant } from './secretary/assembler.js';
+import type { ScopeManifest } from './secretary/manifest.js';
 
 const MAX_TOOL_OUTPUT_CHARS = 8_000;
 
@@ -361,15 +363,23 @@ function hasScopeForEntry(entry: SecretaryToolManifestEntry, scopes?: string[]):
 }
 
 /** Build the OpenAI function-calling tools permitted for the caller's scopes. */
-export function buildSecretaryChatTools(scopes?: string[]): OpenAiToolDefinition[] {
-  return SECRETARY_TOOL_MANIFEST.filter((entry) => hasScopeForEntry(entry, scopes)).map(
-    (entry) => entry.definition
-  );
+export function buildSecretaryChatTools(
+  scopes?: string[],
+  manifest?: ScopeManifest
+): OpenAiToolDefinition[] {
+  const granted = manifest ? new Set(manifest.callableTools.map((t) => t.tool)) : null;
+  return SECRETARY_TOOL_MANIFEST.filter(
+    (entry) => hasScopeForEntry(entry, scopes) && (!granted || granted.has(entry.name))
+  ).map((entry) => entry.definition);
 }
 
 export interface SecretaryToolContext {
   userId: string;
   scopes?: string[];
+  /** Scope manifest governing this conversation (Phase 1a). */
+  manifest?: ScopeManifest;
+  /** Per-tool execution counts under the manifest (mutated on success). */
+  toolCallCounts?: Record<string, number>;
   getReport: (opts: { peek?: boolean; since?: string | null }) => Promise<unknown>;
   getBriefing: (opts: { peek?: boolean; timeZone?: string }) => Promise<unknown>;
   calendarService: CalendarService;
@@ -439,6 +449,24 @@ export async function executeSecretaryToolCall(
         error: `Insufficient scope for secretary tool: ${toolName}`,
       }),
     };
+  }
+  if (ctx.manifest) {
+    const verdict = checkToolGrant(ctx.manifest, toolName, {
+      callsSoFar: ctx.toolCallCounts ?? {},
+    });
+    if (!verdict.allowed) {
+      return {
+        ok: false,
+        output: JSON.stringify({
+          ok: false,
+          error: verdict.message,
+          code: verdict.code,
+          action: verdict.action,
+          scope: verdict.scope,
+          manifestId: ctx.manifest.id,
+        }),
+      };
+    }
   }
 
   try {
@@ -568,6 +596,9 @@ export async function executeSecretaryToolCall(
         break;
     }
 
+    if (ctx.toolCallCounts) {
+      ctx.toolCallCounts[toolName] = (ctx.toolCallCounts[toolName] ?? 0) + 1;
+    }
     return { ok: true, output: formatSafeToolOutput({ ok: true, result }) };
   } catch (err) {
     return {

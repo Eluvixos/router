@@ -79,6 +79,7 @@ export const WATCHTALK_SECRETARY_KEY_SCOPES = [
   'calendar',
   'reminders',
   'domain-write',
+  'voice',
   'persona:secretary',
 ] as const;
 

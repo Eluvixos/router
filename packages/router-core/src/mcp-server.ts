@@ -41,6 +41,8 @@ import { gateTextForMemory, scanAndMaskPii, checkPromptHeuristics } from './guar
 // (applyPrivacyGuard/scanAndMaskPii/validateChatPrompt) are therefore
 // intentionally not re-added here.
 import { clampMaxTokens, clampTemperature } from './sampling.js';
+import { mintScopeManifest, type ScopeManifest } from './secretary/manifest.js';
+import { checkToolGrant } from './secretary/assembler.js';
 import { runEvalSuite, STARTER_GOLDEN_EVAL_SUITES } from './evals.js';
 import { readCappedBytes, readCappedJson, readCappedText } from './fetch-policy.js';
 
@@ -1095,9 +1097,33 @@ async function executeMcpToolCall(
     sessionId: ctx.scope?.sessionId,
     origin: ctx.scope?.origin || 'client',
   };
+  // Secretary manifest gate for MCP secretary tools (Phase 1a): mint
+  // from the proved MCP credential scopes (absent scopes = trusted
+  // local stdio, legacy '*') and check the tool grant before running.
+  const secretaryManifestGate = (
+    scope: string,
+    tool: string
+  ): { manifest: ScopeManifest } | { refusal: string } => {
+    try {
+      const { manifest } = mintScopeManifest({
+        identity: { userId, scopes: ctx.scope?.scopes ?? ['*'] },
+        scope,
+        signingKey: (ctx.config as any)?.secretary?.manifestSigningKey,
+      });
+      const verdict = checkToolGrant(manifest, tool);
+      if (!verdict.allowed) {
+        return { refusal: `${verdict.message} (code=${verdict.code}, action=${verdict.action})` };
+      }
+      return { manifest };
+    } catch (err) {
+      return { refusal: err instanceof Error ? err.message : 'manifest mint failed' };
+    }
+  };
 
   switch (toolName) {
     case 'eluvix_secretary_briefing': {
+      const gate = secretaryManifestGate('briefing', 'briefing_get');
+      if ('refusal' in gate) return mcpTextResult({ error: gate.refusal }, true);
       try {
         const { getDb } = await import('./db.js');
         const db = getDb();
@@ -1119,10 +1145,13 @@ async function executeMcpToolCall(
         });
         const briefing = await composeBriefing({
           config: ctx.config?.briefings,
+          manifest: gate.manifest,
+          assemblerAudit: (event) => ctx.router.auditAssemblerEvent(event),
           progressReport: () =>
             ctx.router.progressReport({
               userId,
               scopes: ctx.scope?.scopes ?? ['*'],
+              manifest: gate.manifest,
               commitSince: !isPeek,
               timeZone,
               ...(typeof args.since === 'string' ? { since: args.since || null } : {}),
@@ -1146,6 +1175,14 @@ async function executeMcpToolCall(
       }
     }
     case 'eluvix_secretary_calendar': {
+      const calTool =
+        args.action === 'create'
+          ? 'calendar_create_event'
+          : args.action === 'sync'
+            ? 'calendar_sync'
+            : 'calendar_list';
+      const gate = secretaryManifestGate('personal', calTool);
+      if ('refusal' in gate) return mcpTextResult({ error: gate.refusal }, true);
       try {
         const { getDb } = await import('./db.js');
         const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
@@ -1178,6 +1215,16 @@ async function executeMcpToolCall(
       }
     }
     case 'eluvix_secretary_reminders': {
+      const remTool =
+        args.action === 'create'
+          ? 'reminders_create'
+          : args.action === 'complete'
+            ? 'reminders_complete'
+            : args.action === 'snooze'
+              ? 'reminders_snooze'
+              : 'reminders_list';
+      const gate = secretaryManifestGate('personal', remTool);
+      if ('refusal' in gate) return mcpTextResult({ error: gate.refusal }, true);
       try {
         const { getDb } = await import('./db.js');
         const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
@@ -1207,6 +1254,11 @@ async function executeMcpToolCall(
       }
     }
     case 'eluvix_secretary_approvals': {
+      const gate = secretaryManifestGate(
+        'personal',
+        args.action === 'propose' ? 'approvals_create' : 'approvals_list'
+      );
+      if ('refusal' in gate) return mcpTextResult({ error: gate.refusal }, true);
       try {
         const { getDb } = await import('./db.js');
         const db = getDb();
