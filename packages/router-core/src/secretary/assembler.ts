@@ -156,9 +156,10 @@ export async function assembleContext(input: {
     const captured = Date.parse(packet.capturedAt);
     if (
       (packet.kind === 'episodic' || packet.kind === 'semantic') &&
-      Number.isFinite(captured) &&
-      captured < retentionCutoff
+      (!Number.isFinite(captured) || captured < retentionCutoff)
     ) {
+      // Unknown capture date fails closed: retention cannot be proved,
+      // so the packet is excluded rather than treated as newly captured.
       excluded.push({ packetId: packet.packetId, source: packet.source, reason: 'retention_expired' });
       continue;
     }
@@ -239,7 +240,9 @@ export async function assembleContext(input: {
   let used = 0;
   for (const packet of ranked) {
     const cost = Math.max(1, Math.ceil(packet.text.length / 4));
-    if (used + cost > budget && packets.length > 0) {
+    if (used + cost > budget) {
+      // The first packet is not exempt: a zero/tiny budget includes
+      // nothing rather than one oversized packet.
       excluded.push({ packetId: packet.packetId, source: packet.source, reason: 'budget_exceeded' });
       continue;
     }
@@ -289,6 +292,37 @@ export interface ToolGrantRefusal {
 export type ToolGrantVerdict = { allowed: true } | ToolGrantRefusal;
 
 /**
+ * Tools that mutate state, tracked separately from their approval
+ * class: several write tools carry approval 'none' (reminders,
+ * calendar create) yet must still be blocked under read-only autonomy.
+ * Unknown tools are treated as writes (fail closed) by checkToolGrant.
+ */
+export const WRITE_TOOLS: ReadonlySet<string> = new Set([
+  'calendar_create_event',
+  'calendar_sync',
+  'reminders_create',
+  'reminders_complete',
+  'reminders_snooze',
+  'delegate_create',
+  'approvals_create',
+  'approvals_decide_voice',
+  'secretary_remember_preference',
+]);
+
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  'report_get',
+  'briefing_get',
+  'calendar_list',
+  'reminders_list',
+  'delegate_list',
+  'approvals_list',
+]);
+
+export function isWriteTool(tool: string): boolean {
+  return !READ_ONLY_TOOLS.has(tool);
+}
+
+/**
  * Manifest tool check: grant + remaining maxCalls (per-tool and total)
  * + approval class + per-task autonomy. `callsSoFar` counts prior
  * executions under this manifest (per tool name).
@@ -324,7 +358,7 @@ export function checkToolGrant(
     };
   }
   const autonomy = manifest.autonomyPerTask[tool] ?? 'prepare-and-tap';
-  if (autonomy === 'read-only' && grant.approval !== 'none') {
+  if (autonomy === 'read-only' && isWriteTool(tool)) {
     return {
       allowed: false,
       code: 'read_only',

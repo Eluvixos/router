@@ -41,7 +41,7 @@ import { gateTextForMemory, scanAndMaskPii, checkPromptHeuristics } from './guar
 // (applyPrivacyGuard/scanAndMaskPii/validateChatPrompt) are therefore
 // intentionally not re-added here.
 import { clampMaxTokens, clampTemperature } from './sampling.js';
-import { mintScopeManifest, type ScopeManifest } from './secretary/manifest.js';
+import { mintScopeManifest, projectSourceFields, type ScopeManifest } from './secretary/manifest.js';
 import { checkToolGrant } from './secretary/assembler.js';
 import { captureEpisodicBestEffort, getSecretaryMemoryCore } from './secretary/memory-core.js';
 import { runEvalSuite, STARTER_GOLDEN_EVAL_SUITES } from './evals.js';
@@ -1097,6 +1097,7 @@ function executeMemoryStore(
     scope: typeof args.scope === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.scope) ? args.scope : 'personal',
     source: 'mcp-memory-store',
     text: gated.text,
+    legacyId: stored?.id,
   });
   return mcpTextResult({
     stored: Boolean(stored),
@@ -1223,10 +1224,14 @@ async function executeMcpToolCall(
         const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
         if (args.action === 'list') {
           return mcpTextResult({
-            events: svc.listEvents(userId, {
-              from: typeof args.from === 'string' ? args.from : undefined,
-              to: typeof args.to === 'string' ? args.to : undefined,
-            }),
+            events: projectSourceFields(
+              gate.manifest,
+              'calendar',
+              svc.listEvents(userId, {
+                from: typeof args.from === 'string' ? args.from : undefined,
+                to: typeof args.to === 'string' ? args.to : undefined,
+              }) as unknown as Array<Record<string, unknown>>
+            ),
           });
         }
         if (args.action === 'create') {

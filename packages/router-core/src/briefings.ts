@@ -529,6 +529,8 @@ export interface BriefingDeps {
    * sections are named in the briefing and audit sink.
    */
   manifest?: ScopeManifest;
+  /** Assembler token budget for section packets (default 4000). */
+  budgetTokens?: number;
   assemblerAudit?: (event: import('./secretary/assembler.js').AssemblerAuditEvent) => void;
   now?: Date;
   /** Progress report value, or a thunk producing one. */
@@ -650,21 +652,8 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
       : Promise.resolve(null),
   ]);
 
-  const sections: BriefingSection[] = [progressSection, delegated, calendar];
+  let sections: BriefingSection[] = [progressSection, delegated, calendar];
   if (approvals) sections.push(approvals);
-
-  const needsUser = [...(report?.needsUser ?? [])];
-  for (const item of [
-    ...(delegated.needsUser ?? []),
-    ...(calendar.needsUser ?? []),
-    ...(approvals?.needsUser ?? []),
-  ]) {
-    if (!needsUser.includes(item)) needsUser.push(item);
-  }
-  const spoken = [progressSection.headline];
-  if (delegated.status === 'ok') spoken.push(delegated.headline);
-  if (calendar.status === 'ok') spoken.push(calendar.headline);
-  if (approvals && approvals.status === 'ok' && approvals.headline) spoken.push(approvals.headline);
 
   let packetIds: string[] | undefined;
   if (manifest) {
@@ -677,6 +666,7 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
     const assembled = await assembleContext({
       manifest,
       now,
+      budgetTokens: deps.budgetTokens,
       audit: deps.assemblerAudit,
       sources: sections.map((section) => ({
         source: sectionSource[section.id] ?? section.id,
@@ -698,6 +688,34 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
       })),
     });
     packetIds = assembled.includedIds;
+    // Returned briefing is built from accepted content only: excluded
+    // sections must not reappear in sections/spoken/needsUser/report.
+    const included = new Set(assembled.includedIds);
+    sections = sections.map((section) => {
+      if (section.status !== 'ok' || included.has(`pkt_briefing_${section.id}`)) return section;
+      excludedSections.push({ section: section.id, reason: 'assembler_excluded' });
+      return {
+        id: section.id,
+        status: 'unavailable' as const,
+        headline: `Section '${section.id}' excluded by the context budget; ask for it directly.`,
+        items: [],
+      };
+    });
+    if (!included.has('pkt_briefing_progress')) report = undefined;
+  }
+
+  const byId = new Map<string, BriefingSection>(sections.map((s) => [s.id, s]));
+  const needsUser = [...(report?.needsUser ?? [])];
+  for (const section of sections) {
+    if (section.id === 'progress') continue;
+    for (const item of section.needsUser ?? []) {
+      if (!needsUser.includes(item)) needsUser.push(item);
+    }
+  }
+  const spoken = [byId.get('progress')?.headline ?? ''];
+  for (const id of ['delegated-work', 'calendar', 'approvals']) {
+    const section = byId.get(id);
+    if (section?.status === 'ok' && section.headline) spoken.push(section.headline);
   }
 
   const ownerId = deps.userId ?? manifest?.ownerId ?? config.userId ?? 'default';
@@ -709,7 +727,9 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
       // manifest scope + read partitions, else non-private scopes —
       // a projects briefing never surfaces a health question.
       scopes: manifest
-        ? [manifest.scope, ...manifest.memory.readPartitions]
+        ? [manifest.scope, ...manifest.memory.readPartitions].filter((s) =>
+            /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)
+          )
         : ['projects', 'personal', 'briefing', 'side-conversation'],
       surfaceThreshold: deps.debriefSurfaceThreshold,
     });
@@ -729,10 +749,21 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
     needsUser,
     ...(report ? { report } : {}),
   };
-  if (deps.captureEpisodic !== false) {
+  // Capture scope is the most private scope the briefing could
+  // contain: a health-authorized briefing summary must not land in
+  // the freely-readable 'briefing' partition. Without a manifest the
+  // content's provenance is unproved, so capture is skipped.
+  const captureScope = manifest
+    ? manifest.scope === 'health' || manifest.memory.readPartitions.includes('health')
+      ? 'health'
+      : manifest.scope === 'family' || manifest.memory.readPartitions.includes('family')
+        ? 'family'
+        : manifest.scope
+    : null;
+  if (deps.captureEpisodic !== false && captureScope) {
     captureEpisodicBestEffort({
       ownerId,
-      scope: manifest?.scope ?? 'briefing',
+      scope: captureScope,
       manifestId: manifest?.id ?? null,
       source: 'briefing',
       text: [briefing.spokenSummary, ...sections.map((sec) => `${sec.id}: ${sec.headline}`)]

@@ -15,6 +15,10 @@ import { POST as extractPost } from '@/app/api/v1/secretary/memory/extract/route
 import { GET as debriefGet, POST as debriefPost } from '@/app/api/v1/secretary/debrief/route';
 import { POST as resolvePost } from '@/app/api/v1/secretary/debrief/resolve/route';
 import { POST as mintManifestPost } from '@/app/api/v1/secretary/manifests/route';
+import {
+  POST as legacyMemoryPost,
+  DELETE as legacyMemoryDelete,
+} from '@/app/api/v1/memory/route';
 
 const ADMIN = 'test-admin-password-123';
 const BASE = 'http://127.0.0.1:3588';
@@ -289,5 +293,74 @@ describe('Secretary Phase 1b (memory core routes)', () => {
       })
     );
     expect(denied.status).toBe(403);
+  });
+
+  it('greptile #87: private scope needs a grant, omitted scope defaults personal, schedule is gated', async () => {
+    // Plant health + personal records as admin (tap).
+    await memoryPost(post('/api/v1/secretary/memory', adminHeaders, {
+      scope: 'health', text: 'CANARY-HEALTH-ROUTE record',
+    }));
+    await memoryPost(post('/api/v1/secretary/memory', adminHeaders, {
+      scope: 'personal', text: 'CANARY-PERSONAL-ROUTE record',
+    }));
+    const key = await mintKey(['chat', 'persona:secretary']);
+    const keyHeaders = { Authorization: `Bearer ${key}` };
+
+    // No manifest, no domain:health grant: private read refused.
+    const privateDenied = await memoryGet(
+      new Request(`${BASE}/api/v1/secretary/memory?scope=health`, { headers: keyHeaders })
+    );
+    expect(privateDenied.status).toBe(403);
+
+    // No manifest, omitted scope: personal only, never cross-partition.
+    const defaulted = await memoryGet(
+      new Request(`${BASE}/api/v1/secretary/memory`, { headers: keyHeaders })
+    );
+    expect(defaulted.status).toBe(200);
+    const defaultedBody = await defaulted.json();
+    expect(defaultedBody.scope).toBe('personal');
+    expect(JSON.stringify(defaultedBody)).not.toContain('CANARY-HEALTH-ROUTE');
+    expect(JSON.stringify(defaultedBody)).toContain('CANARY-PERSONAL-ROUTE');
+
+    // Scheduling a health debrief without the grant: refused, no leak.
+    const enqueued = await debriefPost(post('/api/v1/secretary/debrief', adminHeaders, {
+      action: 'enqueue', scope: 'health', kind: 'ambiguity',
+      question: 'CANARY-HEALTH-DEBRIEF?',
+    }));
+    expect(enqueued.status).toBe(201);
+    const itemId = (await enqueued.json()).item.id;
+    const scheduleDenied = await debriefPost(
+      post('/api/v1/secretary/debrief',
+        { 'Content-Type': 'application/json', ...keyHeaders },
+        { action: 'schedule', id: itemId, deferMinutes: 30 })
+    );
+    expect(scheduleDenied.status).toBe(403);
+    expect(JSON.stringify(await scheduleDenied.json())).not.toContain('CANARY-HEALTH-DEBRIEF');
+  });
+
+  it('greptile #87: legacy memory delete removes exactly its episodic copy', async () => {
+    const created = await legacyMemoryPost(
+      post('/api/v1/memory', adminHeaders, { content: 'release checklist', scope: 'personal' })
+    );
+    expect(created.status).toBe(200);
+    const itemId = (await created.json()).item.id;
+    await legacyMemoryPost(
+      post('/api/v1/memory', adminHeaders, { content: 'release checklist for Friday', scope: 'projects' })
+    );
+    const deleted = await legacyMemoryDelete(
+      new Request(`${BASE}/api/v1/memory?id=${itemId}`, {
+        method: 'DELETE', headers: adminHeaders,
+      })
+    );
+    expect(deleted.status).toBe(200);
+    const personal = await memoryGet(
+      new Request(`${BASE}/api/v1/secretary/memory?scope=personal`, { headers: adminHeaders })
+    );
+    expect(JSON.stringify(await personal.json())).not.toContain('release checklist');
+    // The substring neighbour in another scope survives.
+    const projects = await memoryGet(
+      new Request(`${BASE}/api/v1/secretary/memory?scope=projects`, { headers: adminHeaders })
+    );
+    expect(JSON.stringify(await projects.json())).toContain('release checklist for Friday');
   });
 });

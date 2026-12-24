@@ -43,6 +43,12 @@ export interface RecallBlock {
   text: string;
   score?: number;
   level?: 'L0' | 'L1' | 'L2';
+  /**
+   * Stored capture time (ISO) when the provider knows it. The secretary
+   * assembler enforces manifest retention against this, never against
+   * recall time; absent = age unprovable (excluded under a manifest).
+   */
+  capturedAt?: string;
 }
 
 export interface RecallResult {

@@ -257,7 +257,7 @@ export interface SecretaryMemoryCore {
   getProceduralById(input: { ownerId: string; id: string }): ProceduralRule | null;
   getDebriefById(input: { ownerId: string; id: string }): DebriefItem | null;
   /** Legacy /api/v1/memory DELETE parity: remove episodic copies of a legacy item. */
-  deleteEpisodicForLegacyDelete(input: { ownerId: string; query?: string; clearAll?: boolean }): number;
+  deleteEpisodicForLegacyDelete(input: { ownerId: string; legacyId?: string | number; query?: string; clearAll?: boolean }): number;
   proposeSemanticCandidate(input: ProposeSemanticInput): { fact: SemanticFact; created: boolean; contradictions: string[] };
   extractSemanticCandidates(input: {
     ownerId: string;
@@ -362,6 +362,8 @@ export interface CaptureEpisodicInput {
   text: string;
   metadata?: Record<string, unknown>;
   capturedAt?: string;
+  /** Legacy memory_items id this episode copies (exact delete linkage). */
+  legacyId?: string | number;
 }
 
 export type CaptureResult =
@@ -595,6 +597,7 @@ export function createSecretaryMemoryCore(
     gatedText: string;
     metadata?: Record<string, unknown>;
     capturedAt?: string;
+    legacyId?: string | number;
   }): EpisodicRecord {
     const at = now();
     const record: EpisodicRecord = {
@@ -610,11 +613,12 @@ export function createSecretaryMemoryCore(
     };
     db.prepare(
       `INSERT INTO secretary_episodic
-         (id, owner_id, scope, manifest_id, source, sensitivity, text, metadata_json, captured_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, owner_id, scope, manifest_id, source, sensitivity, text, metadata_json, captured_at, legacy_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       record.id, record.ownerId, record.scope, record.manifestId, record.source,
-      record.sensitivity, record.text, JSON.stringify(record.metadata), record.capturedAt
+      record.sensitivity, record.text, JSON.stringify(record.metadata), record.capturedAt,
+      input.legacyId !== undefined && input.legacyId !== null ? String(input.legacyId) : null
     );
     if (secretaryMemoryFtsAvailable(db)) {
       db.prepare(
@@ -656,6 +660,7 @@ export function createSecretaryMemoryCore(
       const record = insertEpisodic({
         ownerId, scope, manifestId: input.manifestId, source: input.source,
         gatedText: gated.text, metadata: input.metadata, capturedAt: input.capturedAt,
+        legacyId: input.legacyId,
       });
       audit(ownerId, 'secretary.memory.captured', record.id, {
         scope, source: record.source, manifestId: record.manifestId, gateAction: gated.action,
@@ -783,13 +788,20 @@ export function createSecretaryMemoryCore(
       if (!Array.isArray(vector) || vector.length === 0 || vector.some((v) => !Number.isFinite(v))) {
         throw new MemoryCoreError('invalid_input', 'Embedding hook returned an invalid vector.');
       }
-      db.prepare(
+      // Single-statement insert guarded by episode existence: a forget
+      // landing between the recheck and the insert (another process)
+      // cannot leave an orphan vector behind.
+      const inserted = db.prepare(
         `INSERT INTO secretary_memory_embeddings
            (episodic_id, owner_id, scope, provider_id, dimension, vector_json)
-         VALUES (?, ?, ?, ?, ?, ?)
+         SELECT ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM secretary_episodic WHERE id = ? AND owner_id = ?)
          ON CONFLICT(episodic_id, provider_id) DO UPDATE SET
            vector_json = excluded.vector_json, dimension = excluded.dimension`
-      ).run(row.id, ownerId, row.scope, input.hook.id, vector.length, JSON.stringify(vector));
+      ).run(row.id, ownerId, row.scope, input.hook.id, vector.length, JSON.stringify(vector), row.id, ownerId);
+      if (Number(inserted?.changes ?? 0) === 0) {
+        throw new MemoryCoreError('not_found', 'Episodic record was forgotten during indexing.');
+      }
       return { indexed: true, dimension: vector.length };
     },
 
@@ -812,7 +824,7 @@ export function createSecretaryMemoryCore(
            JOIN secretary_episodic e ON e.id = emb.episodic_id
           WHERE emb.owner_id = ? AND emb.provider_id = ?
             ${scopes.length ? `AND e.scope IN (${scopes.map(() => '?').join(',')})` : ''}
-          LIMIT 500`
+          LIMIT 100000`
       ).all(ownerId, input.embeddingHook.id, ...scopes) as any[];
       for (const row of embRows) {
         if (seenIds.has(row.id)) continue;
@@ -862,6 +874,7 @@ export function createSecretaryMemoryCore(
       // Resolved/dismissed debrief items age out with their scope window.
       let debriefDeleted = 0;
       for (const [scope, days] of Object.entries(retention)) {
+        if (onlyScopes && !onlyScopes.includes(scope)) continue;
         if (!Number.isFinite(days) || days <= 0) continue;
         const cutoff = new Date(at.getTime() - days * 86_400_000).toISOString();
         const info = input.ownerId
@@ -983,7 +996,13 @@ export function createSecretaryMemoryCore(
           proposals.push({ ownerId, scope, ...found, source: 'local-model-hook' });
         }
       }
-      const before = core.listDebrief({ ownerId, scope, status: 'open', limit: 500 }).length;
+      const countOpenDebrief = () =>
+        Number(
+          (db.prepare(
+            "SELECT COUNT(*) AS n FROM secretary_debrief WHERE owner_id = ? AND scope = ? AND status = 'open'"
+          ).get(ownerId, scope) as any)?.n ?? 0
+        );
+      const before = countOpenDebrief();
       const candidates: SemanticFact[] = [];
       const seen = new Set<string>();
       for (const proposal of proposals) {
@@ -998,7 +1017,7 @@ export function createSecretaryMemoryCore(
           // Gate-blocked extraction output is dropped, never stored.
         }
       }
-      const after = core.listDebrief({ ownerId, scope, status: 'open', limit: 500 }).length;
+      const after = countOpenDebrief();
       return {
         candidates,
         debriefEnqueued: Math.max(0, after - before),
@@ -1321,6 +1340,14 @@ export function createSecretaryMemoryCore(
         throw new MemoryCoreError('invalid_input', `Debrief item is already ${row.status}.`);
       }
       const item = debriefFromRow(row);
+      if (input.approveGuess && !input.dismiss && !item.semantic) {
+        // Approving a guess that cannot produce a candidate must not
+        // silently resolve the item and save nothing.
+        throw new MemoryCoreError(
+          'invalid_input',
+          'This debrief item has no structured guess to approve; resolve it with a resolution or dismiss it.'
+        );
+      }
       let candidate: SemanticFact | null = null;
       if (!input.dismiss && item.semantic) {
         const proposed = core.proposeSemanticCandidate({
@@ -1364,14 +1391,21 @@ export function createSecretaryMemoryCore(
 
     shouldSurfaceDebriefs(input) {
       const ownerId = cleanOwner(input.ownerId);
-      const open = [
-        ...core.listDebrief({ ownerId, scope: input.scope, scopes: input.scopes, status: 'open', limit: 500 }),
-        ...core.listDebrief({ ownerId, scope: input.scope, scopes: input.scopes, status: 'scheduled', limit: 500 }),
-      ];
-      const due = open.filter(
-        (d) => !d.scheduledFor || Date.parse(d.scheduledFor) <= now().getTime()
+      // Due count in SQL, status+schedule filtered before any limit:
+      // 500 older resolved/future items must not hide newer open ones.
+      const clauses = ["owner_id = ?", "status IN ('open','scheduled')",
+        '(scheduled_for IS NULL OR scheduled_for <= ?)'];
+      const params: any[] = [ownerId, now().toISOString()];
+      if (input.scope) { clauses.push('scope = ?'); params.push(cleanScope(input.scope)); }
+      if (input.scopes?.length) {
+        clauses.push(`scope IN (${input.scopes.map(() => '?').join(',')})`);
+        params.push(...input.scopes.map(cleanScope));
+      }
+      const openCount = Number(
+        (db.prepare(
+          `SELECT COUNT(*) AS n FROM secretary_debrief WHERE ${clauses.join(' AND ')}`
+        ).get(...params) as any)?.n ?? 0
       );
-      const openCount = due.length;
       if (input.context === 'mid-task') {
         return { surface: false, openCount, reason: 'never mid-task' };
       }
@@ -1448,6 +1482,13 @@ export function createSecretaryMemoryCore(
         "(question LIKE ? ESCAPE '\\' OR COALESCE(proposed_guess,'') LIKE ? ESCAPE '\\' OR COALESCE(resolution,'') LIKE ? ESCAPE '\\' OR COALESCE(semantic_json,'') LIKE ? ESCAPE '\\')",
         like ? [like, like, like, like] : []
       );
+      const linkedLegacyIds = episodicIds.length
+        ? (db.prepare(
+            `SELECT DISTINCT legacy_id FROM secretary_episodic
+              WHERE owner_id = ? AND legacy_id IS NOT NULL
+                AND id IN (${episodicIds.map(() => '?').join(',')})`
+          ).all(ownerId, ...episodicIds) as Array<{ legacy_id: string }>).map((r) => r.legacy_id)
+        : [];
       const episodicDeleted = deleteEpisodicIds(episodicIds);
       const deleteByIds = (table: string, ids: string[]) => {
         let n = 0;
@@ -1460,35 +1501,58 @@ export function createSecretaryMemoryCore(
       };
       // Legacy memory_items partitions for this owner: bare owner,
       // owner::scope:<scope>, owner::persona:*, owner::domain:*.
+      // A scoped forget touches only that scope's partitions
+      // (scope:<scope> and domain:<scope>); a numeric id under a
+      // scope is likewise confined. Unscoped forget covers all.
+      const legacyPartitions = scope
+        ? [`${ownerId}::scope:${scope}`, `${ownerId}::domain:${scope}`]
+        : null;
+      const legacyWhere = (withQuery: boolean): { sql: string; params: any[] } => {
+        const clauses: string[] = [];
+        const params: any[] = [];
+        if (legacyPartitions) {
+          clauses.push(`user_id IN (${legacyPartitions.map(() => '?').join(',')})`);
+          params.push(...legacyPartitions);
+        } else {
+          clauses.push("(user_id = ? OR user_id LIKE ? ESCAPE '\\')");
+          params.push(ownerId, `${likeEscape(ownerId)}::%`);
+        }
+        if (id && /^\d+$/.test(id)) { clauses.push('id = ?'); params.push(Number(id)); }
+        if (withQuery && like) { clauses.push("content LIKE ? ESCAPE '\\'"); params.push(like); }
+        return { sql: clauses.join(' AND '), params };
+      };
       let legacyMemoryItems = 0;
+      const legacyApplies = Boolean(query) || Boolean(scope && !id) || Boolean(id && /^\d+$/.test(id));
       try {
-        if (scope && !id && !query) {
+        if (legacyApplies) {
+          const where = legacyWhere(Boolean(query));
           legacyMemoryItems = Number(
-            db.prepare('DELETE FROM memory_items WHERE user_id = ?')
-              .run(`${ownerId}::scope:${scope}`)?.changes ?? 0
+            db.prepare(`DELETE FROM memory_items WHERE ${where.sql}`).run(...where.params)?.changes ?? 0
           );
-        } else if (query && scope) {
-          legacyMemoryItems = Number(
-            db.prepare(
-              `DELETE FROM memory_items
-                WHERE user_id = ? AND content LIKE ? ESCAPE '\\'`
-            ).run(`${ownerId}::scope:${scope}`, like)?.changes ?? 0
-          );
-        } else if (query) {
-          legacyMemoryItems = Number(
-            db.prepare(
-              `DELETE FROM memory_items
-                WHERE (user_id = ? OR user_id LIKE ? ESCAPE '\\')
-                  AND content LIKE ? ESCAPE '\\'`
-            ).run(ownerId, `${likeEscape(ownerId)}::%`, like)?.changes ?? 0
-          );
-        } else if (id && /^\d+$/.test(id)) {
-          legacyMemoryItems = Number(
-            db.prepare(
-              `DELETE FROM memory_items WHERE id = ?
-                 AND (user_id = ? OR user_id LIKE ? ESCAPE '\\')`
-            ).run(Number(id), ownerId, `${likeEscape(ownerId)}::%`)?.changes ?? 0
-          );
+          // REST/MCP legacy rows live under the bare owner id even
+          // when their episodic copy has a named scope: the linkage
+          // identifies exactly which bare rows this forget owns.
+          if (linkedLegacyIds.length > 0) {
+            legacyMemoryItems += Number(
+              db.prepare(
+                `DELETE FROM memory_items
+                  WHERE (user_id = ? OR user_id LIKE ? ESCAPE '\\')
+                    AND id IN (${linkedLegacyIds.map(() => '?').join(',')})`
+              ).run(ownerId, `${likeEscape(ownerId)}::%`, ...linkedLegacyIds.map(Number))?.changes ?? 0
+            );
+          }
+          // Episodic copies linked to deleted legacy notes go too when
+          // forgetting by numeric id (collect() above keyed on the
+          // episodic id, not the legacy id).
+          if (id && /^\d+$/.test(id)) {
+            const linked = (db.prepare(
+              'SELECT id FROM secretary_episodic WHERE owner_id = ? AND legacy_id = ?'
+            ).all(ownerId, id) as Array<{ id: string }>).map((r) => r.id);
+            const extra = deleteEpisodicIds(linked.filter((x) => !episodicIds.includes(x)));
+            episodicDeleted.episodic += extra.episodic;
+            episodicDeleted.fts += extra.fts;
+            episodicDeleted.embeddings += extra.embeddings;
+          }
         }
       } catch { /* legacy table absent in a bare test db: counts stay 0 */ }
       const counts = {
@@ -1516,6 +1580,26 @@ export function createSecretaryMemoryCore(
         collect('secretary_debrief',
           "(question LIKE ? ESCAPE '\\' OR COALESCE(proposed_guess,'') LIKE ? ESCAPE '\\' OR COALESCE(resolution,'') LIKE ? ESCAPE '\\' OR COALESCE(semantic_json,'') LIKE ? ESCAPE '\\')",
           like ? [like, like, like, like] : []).length;
+      let legacyRemaining = 0;
+      try {
+        if (legacyApplies) {
+          const where = legacyWhere(Boolean(query));
+          legacyRemaining = Number(
+            (db.prepare(`SELECT COUNT(*) AS n FROM memory_items WHERE ${where.sql}`)
+              .get(...where.params) as any)?.n ?? 0
+          );
+          if (scope && query && like) {
+            // Unlinked bare-owner rows matching the query may be
+            // pre-linkage copies of this scope: count them honestly
+            // instead of reporting a false zero proof.
+            legacyRemaining += Number(
+              (db.prepare(
+                "SELECT COUNT(*) AS n FROM memory_items WHERE user_id = ? AND content LIKE ? ESCAPE '\\'"
+              ).get(ownerId, like) as any)?.n ?? 0
+            );
+          }
+        }
+      } catch { legacyRemaining = 0; }
       let ftsRemaining = 0;
       if (query && secretaryMemoryFtsAvailable(db)) {
         const tokens = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
@@ -1540,9 +1624,9 @@ export function createSecretaryMemoryCore(
         ...(query ? { queryHash: crypto.createHash('sha256').update(query).digest('hex') } : {}),
       };
       audit(ownerId, 'secretary.memory.forgotten', id ?? scope ?? 'query', {
-        ...counts, verifiedRemaining: remaining + ftsRemaining, selector,
+        ...counts, verifiedRemaining: remaining + ftsRemaining + legacyRemaining, selector,
       });
-      return { counts, verifiedRemaining: remaining + ftsRemaining, selector };
+      return { counts, verifiedRemaining: remaining + ftsRemaining + legacyRemaining, selector };
     },
 
     exportScope(input) {
@@ -1601,7 +1685,13 @@ export function createSecretaryMemoryCore(
     deleteEpisodicForLegacyDelete(input) {
       const ownerId = cleanOwner(input.ownerId);
       let ids: string[] = [];
-      if (input.clearAll) {
+      if (input.legacyId !== undefined && input.legacyId !== null && String(input.legacyId) !== '') {
+        // Exact linkage: only the copy of this legacy note, whatever
+        // its text or scope — never substring neighbours.
+        ids = (db.prepare(
+          'SELECT id FROM secretary_episodic WHERE owner_id = ? AND legacy_id = ?'
+        ).all(ownerId, String(input.legacyId)) as Array<{ id: string }>).map((r) => r.id);
+      } else if (input.clearAll) {
         ids = (db.prepare(
           "SELECT id FROM secretary_episodic WHERE owner_id = ? AND source IN ('rest-memory','mcp-memory-store')"
         ).all(ownerId) as Array<{ id: string }>).map((r) => r.id);

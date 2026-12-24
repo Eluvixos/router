@@ -93,6 +93,16 @@ export async function POST(req: Request) {
             : 'unexplained',
           question: String(body.question ?? ''),
           proposedGuess: typeof body.proposedGuess === 'string' ? body.proposedGuess : undefined,
+          semantic:
+            body.semantic && typeof body.semantic === 'object'
+              ? {
+                  subject: String(body.semantic.subject ?? ''),
+                  predicate: String(body.semantic.predicate ?? ''),
+                  object: String(body.semantic.object ?? ''),
+                  confidence:
+                    typeof body.semantic.confidence === 'number' ? body.semantic.confidence : undefined,
+                }
+              : undefined,
           evidenceIds: Array.isArray(body.evidenceIds) ? body.evidenceIds : undefined,
           scheduledFor: typeof body.scheduledFor === 'string' ? body.scheduledFor : undefined,
         }),

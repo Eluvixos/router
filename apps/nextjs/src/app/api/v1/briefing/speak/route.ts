@@ -5,6 +5,7 @@ import {
   approvalsBriefingSection,
   delegatedWorkReportSection,
   isDedicatedAudioUpstreamType,
+  mintScopeManifest,
   resolvePersonaTtsVoice,
   type AudioResponseFormat,
 } from '@eluvix/router-core';
@@ -78,8 +79,14 @@ export async function POST(req: Request) {
       config?.briefings?.timezone ||
       config?.calendar?.timezone;
     const isPeek = body.peek !== false;
+    const { manifest } = mintScopeManifest({
+      identity: { userId: identity.userId, scopes: identity.scopes, via: identity.via },
+      scope: 'briefing',
+      signingKey: config?.secretary?.manifestSigningKey,
+    });
     const briefing = await composeBriefing({
       config: config?.briefings,
+      manifest,
       userId: identity.userId,
       captureEpisodic: !isPeek,
       progressReport: () =>

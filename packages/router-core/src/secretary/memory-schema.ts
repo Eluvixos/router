@@ -25,8 +25,11 @@ export const SECRETARY_MEMORY_TABLES_SQL = `
       sensitivity TEXT NOT NULL DEFAULT 'personal',
       text TEXT NOT NULL,
       metadata_json TEXT,
-      captured_at TEXT NOT NULL
+      captured_at TEXT NOT NULL,
+      legacy_id TEXT
     );
+    CREATE INDEX IF NOT EXISTS idx_secretary_episodic_legacy
+      ON secretary_episodic(owner_id, legacy_id);
     CREATE INDEX IF NOT EXISTS idx_secretary_episodic_owner_scope
       ON secretary_episodic(owner_id, scope, captured_at DESC);
     CREATE TABLE IF NOT EXISTS secretary_semantic (
@@ -106,6 +109,18 @@ export const SECRETARY_MEMORY_FTS_SQL = `
 
 export function ensureSecretaryMemorySchema(db: MemorySchemaDb): { fts5: boolean } {
   db.exec(SECRETARY_MEMORY_TABLES_SQL);
+  // Migration for stores created before legacy_id linkage: episodic
+  // copies of REST/MCP memory notes carry the legacy memory_items id
+  // so a legacy delete removes exactly its own copy.
+  try {
+    const cols = db.prepare('PRAGMA table_info(secretary_episodic)').all() as Array<{ name: string }>;
+    if (cols.length > 0 && !cols.some((c) => c.name === 'legacy_id')) {
+      db.exec('ALTER TABLE secretary_episodic ADD COLUMN legacy_id TEXT');
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_secretary_episodic_legacy ON secretary_episodic(owner_id, legacy_id)'
+      );
+    }
+  } catch { /* fresh schema above already carries the column */ }
   try {
     db.exec(SECRETARY_MEMORY_FTS_SQL);
     return { fts5: true };

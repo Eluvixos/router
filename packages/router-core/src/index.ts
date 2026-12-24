@@ -53,6 +53,9 @@ import {
   loadManifestForOwner,
   switchScopeManifest,
   verifyManifestSignature,
+  intersectManifestWithCredential,
+  chargeManifestToolCall,
+  loadManifestToolCallCounts,
   ManifestError,
   type ScopeManifest,
   type ModelCeiling,
@@ -1461,8 +1464,8 @@ export class Eluvix {
     captureEpisodic: boolean;
   }): void {
     if (!input.assistantText.trim()) return;
-    let gatedUser = input.userText;
-    let gatedAssistant = input.assistantText;
+    let gatedUser: string;
+    let gatedAssistant: string;
     let gateBlocked = false;
     try {
       if (input.captureEpisodic && input.manifest) {
@@ -1683,7 +1686,14 @@ export class Eluvix {
           ) {
             throw new ManifestError('forbidden', 'Supplied manifest is not valid for this owner.');
           }
-          manifest = candidate;
+          // Reuse re-intersects with the presenting credential: a
+          // broader key's manifest must not widen a narrower key
+          // sharing the same userId.
+          manifest = intersectManifestWithCredential({
+            manifest: candidate,
+            scopes: options?.scope?.scopes,
+            signingKey: this.config.secretary?.manifestSigningKey,
+          }).manifest;
         } else if (options?.manifestId) {
           const existing = loadManifestForOwner({
             id: options.manifestId,
@@ -1699,7 +1709,11 @@ export class Eluvix {
               signingKey: this.config.secretary?.manifestSigningKey,
             }).manifest;
           } else {
-            manifest = existing;
+            manifest = intersectManifestWithCredential({
+              manifest: existing,
+              scopes: options?.scope?.scopes,
+              signingKey: this.config.secretary?.manifestSigningKey,
+            }).manifest;
           }
         } else {
           manifest = mintScopeManifest({
@@ -1825,7 +1839,11 @@ export class Eluvix {
     const userId = options?.scope?.userId || 'default';
     const scopes = options?.scope?.scopes;
 
-    const toolCallCounts: Record<string, number> = {};
+    // Persisted per-manifest counters: the budget holds across turns
+    // reusing the same manifest id, charged atomically pre-execution.
+    const toolCallCounts: Record<string, number> = manifest
+      ? loadManifestToolCallCounts(manifest.id)
+      : {};
     const buildToolContext = async () => {
       const { createCalendarService, createDbCalendarStore, calendarBriefingSection } =
         await import('./calendar.js');
@@ -1850,6 +1868,9 @@ export class Eluvix {
         scopes,
         manifest,
         toolCallCounts,
+        chargeToolCall: manifest
+          ? (tool: string) => chargeManifestToolCall(manifest, tool)
+          : undefined,
         calendarService: calSvc,
         delegationService: delSvc,
         approvalService: aprSvc,
@@ -2514,6 +2535,7 @@ export class Eluvix {
                       text: p.text
                         .replace(/<(\/)?eluvix-memory([^>]*)>/gi, '&lt;$1eluvix-memory$2&gt;')
                         .replace(/<(\/)?eluvix-knowledge([^>]*)>/gi, '&lt;$1eluvix-knowledge$2&gt;')
+                        .replace(/<(\/)?eluvix-context([^>]*)>/gi, '&lt;$1eluvix-context$2&gt;')
                     };
                   }
                   return p;
@@ -2571,7 +2593,7 @@ export class Eluvix {
             : partition === 'family' || partition === 'domain:family'
               ? 'private'
               : 'personal';
-        let mergedBlocks: Array<{ text: string; uri?: string; score?: number; level?: 'L0' | 'L1' | 'L2' }> = [];
+        let mergedBlocks: Array<{ text: string; uri?: string; score?: number; level?: 'L0' | 'L1' | 'L2'; packetId?: string }> = [];
         let assembledPackets: ContextPacket[] | null = null;
         if (manifest) {
           // Assembler path: every candidate partition is a source
@@ -2616,7 +2638,10 @@ export class Eluvix {
                   source: 'memory',
                   scope: manifest.scope,
                   kind: 'episodic' as const,
-                  capturedAt: nowIso,
+                  // Stored capture date drives retention; recall time
+                  // is only checkedAt. Unknown age ('') fails closed
+                  // in the assembler rather than looking newly captured.
+                  capturedAt: b.capturedAt ?? '',
                   checkedAt: nowIso,
                   confidence: typeof b.score === 'number' ? Math.min(1, Math.max(0, b.score)) : 0.7,
                   sensitivity: partitionSensitivity(partition),
@@ -2654,6 +2679,7 @@ export class Eluvix {
             text: pkt.text,
             uri: pkt.citation,
             score: pkt.confidence,
+            packetId: pkt.packetId,
           }));
         } else {
           // Legacy persona recall: persona (own) + shared + granted
@@ -2761,7 +2787,9 @@ export class Eluvix {
             ? formatPacketsForPrompt(
                 assembledPackets
                   .map((pkt) => {
-                    const scrubbed = usableBlocks.find((b) => b.uri === pkt.citation);
+                    // Stable packet identity, never citation: distinct
+                    // memories can share a citation/source.
+                    const scrubbed = usableBlocks.find((b) => b.packetId === pkt.packetId);
                     return scrubbed ? { ...pkt, text: scrubbed.text } : null;
                   })
                   .filter((pkt): pkt is ContextPacket => pkt !== null)
@@ -2792,6 +2820,14 @@ export class Eluvix {
     knowledgeStatus = 'disabled';
     knowledgeTokens = 0;
     if (
+      manifest &&
+      !manifest.readableSources.some((s) => s.source === 'knowledge')
+    ) {
+      // Source-before-fetch: no knowledge grant in this manifest, so
+      // the provider is never queried (health chats must not pull
+      // unrelated project material into context).
+      knowledgeStatus = 'manifest-denied';
+    } else if (
       this.config.knowledge?.enabled &&
       lastUserQuery.trim().length > 0 &&
       effectiveRequest.messages
@@ -2804,16 +2840,16 @@ export class Eluvix {
           options?.signal
         );
         let usableKbBlocks = kbResult.blocks;
-        if (usableKbBlocks.length > 0 && this.config.privacyGuard?.enabled) {
+        if (usableKbBlocks.length > 0 && (manifest || this.config.privacyGuard?.enabled)) {
           const scrubbed: typeof usableKbBlocks = [];
           for (const b of usableKbBlocks) {
             const check = applyPrivacyGuard([{ role: 'system', content: b.text }], {
               enabled: true,
-              action: this.config.privacyGuard.action || 'anonymize',
-              detectPii: this.config.privacyGuard.detectPii,
-              customPatterns: this.config.privacyGuard.customPatterns,
-              redactionStyle: this.config.privacyGuard.redactionStyle,
-              whitelist: this.config.privacyGuard.whitelist,
+              action: this.config.privacyGuard?.action || 'anonymize',
+              detectPii: this.config.privacyGuard?.detectPii,
+              customPatterns: this.config.privacyGuard?.customPatterns,
+              redactionStyle: this.config.privacyGuard?.redactionStyle,
+              whitelist: this.config.privacyGuard?.whitelist,
               auditLogging: false
             });
             if (check.passed && check.modifiedMessages[0]) {
@@ -2829,12 +2865,12 @@ export class Eluvix {
           usableKbBlocks = scrubbed;
         }
 
-        if (usableKbBlocks.length > 0 && this.config.promptGuard?.enabled) {
+        if (usableKbBlocks.length > 0 && (manifest || this.config.promptGuard?.enabled)) {
           const kept: typeof usableKbBlocks = [];
           for (const b of usableKbBlocks) {
             const scan = validateChatPrompt(
               [{ role: 'user', content: b.text }],
-              this.config.promptGuard
+              this.config.promptGuard ?? { enabled: true }
             );
             if (scan.passed) {
               kept.push(b);
@@ -4018,6 +4054,14 @@ export class Eluvix {
       const studentUpstream = this.config.upstreams.find(u => u.id === studentId);
       if (!studentUpstream) return;
       if (this.config.egressPolicy === 'local-only' && !isLocalUpstream(studentUpstream)) return;
+      // Background copies obey the manifest ceiling too: a local-only
+      // (health) request must never be shadow-copied to a cloud student.
+      if (
+        effectiveModelCeiling &&
+        !upstreamSatisfiesModelCeiling(studentUpstream, effectiveModelCeiling)
+      ) {
+        return;
+      }
       if (!globalCircuitBreaker.isAllowed(studentUpstream.id)) return;
 
       const shadowMessages = stripKnowledgeFromMessages(

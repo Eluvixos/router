@@ -3,6 +3,7 @@ import {
   canUsePersona,
   deriveApprovalChannel,
   getSecretaryMemoryCore,
+  intersectManifestWithCredential,
   loadManifestForOwner,
   ManifestError,
   MemoryCoreError,
@@ -125,15 +126,29 @@ export function checkManifestScope(
         ),
       };
     }
-    return { ok: true, manifest: null, effectiveScope: requestedScope };
+    // No manifest and no scope: API/voice keys default to the
+    // personal partition — never an unscoped cross-partition read
+    // that would include private scopes. Tap (session/admin owner)
+    // keeps full owner access.
+    return {
+      ok: true,
+      manifest: null,
+      effectiveScope: requestedScope ?? (caller.channel === 'tap' ? undefined : 'personal'),
+    };
   }
   const config = getConfig() as any;
   try {
-    const manifest = loadManifestForOwner({
-      id: manifestId,
-      ownerId: caller.userId,
+    // Reuse re-intersects with the presenting credential, as in chat:
+    // a broader key's manifest must not widen a narrower key.
+    const manifest = intersectManifestWithCredential({
+      manifest: loadManifestForOwner({
+        id: manifestId,
+        ownerId: caller.userId,
+        signingKey: config?.secretary?.manifestSigningKey,
+      }),
+      scopes: caller.scopes,
       signingKey: config?.secretary?.manifestSigningKey,
-    });
+    }).manifest;
     if (
       requestedScope &&
       requestedScope !== manifest.scope &&
