@@ -6,7 +6,7 @@
 
 | Surface | Path / Location | Purpose |
 | :--- | :--- | :--- |
-| **Executive Console** | `/secretary` | Web UI for live briefing preview (`?peek=1`), spoken playback, calendar events, recurring/snoozed reminders, and tap-to-approve queue. |
+| **Executive Console** | `/secretary` | Tabbed console: briefing/approvals/delegations/calendar/reminders overview, memory browser, promotion queue, debrief backlog, scope/manifest editor, autonomy matrix, commitments board, audit view, embedded chat, and forget with deletion proof. |
 | **Visual Editor Node** | `secretaryPersonaNode` in the **Eluvix Visual Node Routing Editor** (`/editor`) | Configure briefing times, IANA timezone, TTS voice, scheduler webhook, approval write posture, and CalDAV/`.ics` sync with live diagnostics. |
 | **Configurator Key Presets** | `/configurator` | One-click scoped `elx_` API key presets for **WatchTalk Secretary**, **Coder Agent**, and **Designer Agent**. |
 | **REST API** | `/api/v1/{briefing,briefing/speak,report,delegate,calendar,calendar/sync,reminders,approvals,keys}` | Full OpenAI-style & REST automation surface (also mirrored on Desktop daemon `/v1/*`). |
@@ -276,3 +276,18 @@ MCP gains one propose-only tool, `eluvix_secretary_memory` (propose candidate/ru
 - `GET /api/v1/secretary/audit?limit=&manifestId=&action=` — secretary audit events for the owner, newest first: manifest minted/closed/denied, assembler included packet ids and excluded id/source/reason (never excluded text), memory/debrief/autonomy/briefing-delivery events. Another owner's manifest id reads as `404`.
 - `GET /api/v1/secretary/autonomy` — per-task autonomy: every task defaults to `prepare-and-tap`; the response lists each task with its approval class, scopes, effective mode, and whether the mode is the default or an owner override. `PUT` with `{ "autonomyPerTask": { "delegate_create": "read-only" } }` persists owner overrides (merge, or `replace: true`); they apply at manifest mint, with explicit mint-time autonomy winning per task.
 - `GET /api/v1/secretary/commitments?windowDays=7` — commitments board aggregating due reminders, active delegations, and pending approvals with counts and a needs-you-first item list. Under a presented manifest, sections whose source is not granted are withheld and named in `excludedSections`.
+
+## Secretary Console UI (Phase 1c)
+
+The `/secretary` console is the visible brain, organized in tabs over the same owner-scoped APIs documented above — no simulated data:
+
+- **Overview** — executive briefing (peek-safe, spoken playback, commit window), tap-to-approve queue, Multica delegations, calendar/CalDAV sync, and recurring/snoozed reminders.
+- **Memory** — episodic timeline grouped by day with full-text search and scope filter, plus semantic facts showing status, scope, decayed confidence, evidence count, and sensitive category, and versioned procedural rules.
+- **Promotions & Debrief** — candidate facts/rules are marked approve/reject and applied in one batched tap (`POST /api/v1/secretary/memory/promotions/decide`); unmarked candidates stay candidates, because silence is never approval. The debrief backlog presents one question at a time with its proposed guess: resolve, approve-the-guess, defer, or dismiss.
+- **Scope & Autonomy** — mint, switch, or close a scope manifest and inspect exactly what it grants (readable sources, memory partitions, callable tools with approval classes, model ceiling, expiry). While a manifest is active, console reads carry `x-eluvix-manifest` and narrow to that scope, and embedded chat is assembled under it. The autonomy matrix lists every manifest task with its approval class and scopes; mode edits (`prepare-and-tap` default, `autonomous`, `read-only`) persist via `PUT /api/v1/secretary/autonomy` and apply at manifest mint.
+- **Commitments** — the commitments board with a 1/7/30-day window, needs-you counts, overdue flags, and manifest-withheld sections named with their reason.
+- **Audit** — owner audit events with assembler included packet ids and excluded id/source/reason (never excluded text), filterable by action and by the active manifest.
+- **Chat** — embedded secretary-persona chat (`POST /api/v1/chat/completions` with `x-eluvix-persona: secretary`, plus `x-eluvix-manifest` when active).
+- **Forget** — forget by text query, record id, or whole scope behind an explicit confirm tap, then read the verifiable deletion proof: per-store deleted counts and the post-deletion recount (`verifiedRemaining`).
+
+Tap-only actions send no channel claim from the browser: the server derives the channel from the credential and refuses voice/api credentials. The desktop shell mirrors the console reads (memory, debrief, audit, autonomy, commitments) as admin-token routes on `DesktopRouterServer` with a Secretary Console card in the renderer; the full tabbed console lives in the web gateway.

@@ -123,6 +123,13 @@ import {
   deleteAlertWebhook,
   dispatchAlertWebhooks,
   inspectSafetensorsCheckpoint,
+  AUTONOMY_TASKS,
+  SecretaryConsoleError,
+  buildCommitmentsBoard,
+  getAutonomyDefaults,
+  getSecretaryMemoryCore,
+  listSecretaryAuditForOwner,
+  setAutonomyDefaults,
 } from '@eluvix/router-core';
 import EventEmitter from 'node:events';
 
@@ -2593,6 +2600,127 @@ export class DesktopRouterServer extends EventEmitter {
         }
         return;
       }
+      // Secretary console parity (Phase 1c): memory / debrief / audit /
+      // autonomy / commitments for the desktop owner. Admin-token routes
+      // by default (isDesktopAdminRoute fail-closed); the per-install
+      // admin token is the desktop tap channel, and every read/write is
+      // scoped to the single desktop owner identity ('default'), the
+      // same owner the briefing/delegation routes above use. Shapes
+      // mirror the Next.js /api/v1/secretary/* handlers.
+      if (pathname === '/api/v1/secretary/memory' && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const core = getSecretaryMemoryCore();
+        const scope = url.searchParams.get('scope') || undefined;
+        const q = url.searchParams.get('q') || '';
+        const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify({
+          ownerId: 'default',
+          scope: scope ?? null,
+          fts5: core.fts5Available(),
+          episodic: q.trim()
+            ? core.searchEpisodic({ ownerId: 'default', scope, query: q, limit })
+            : core.listEpisodic({ ownerId: 'default', scope, limit }),
+          semantic: core.listSemantic({ ownerId: 'default', scope, includeDecayed: true, limit }),
+          procedural: core.listProcedural({ ownerId: 'default', scope, limit }),
+        }));
+        return;
+      }
+
+      if (pathname === '/api/v1/secretary/debrief' && req.method === 'GET') {
+        const core = getSecretaryMemoryCore();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify({
+          ownerId: 'default',
+          items: core.listDebrief({ ownerId: 'default', limit: 200 }),
+        }));
+        return;
+      }
+
+      if (pathname === '/api/v1/secretary/audit' && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const limitRaw = Number(url.searchParams.get('limit'));
+        const events = listSecretaryAuditForOwner({
+          ownerId: 'default',
+          limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined,
+          action: url.searchParams.get('action')?.trim() || undefined,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify({ ownerId: 'default', count: events.length, events }));
+        return;
+      }
+
+      if (pathname === '/api/v1/secretary/autonomy' && (req.method === 'GET' || req.method === 'PUT')) {
+        try {
+          let defaults = getAutonomyDefaults('default');
+          if (req.method === 'PUT') {
+            const text = await this.readBody(req);
+            const body = text.trim() ? this.parseJsonBody(text) : {};
+            defaults = setAutonomyDefaults({
+              ownerId: 'default',
+              autonomyPerTask: body?.autonomyPerTask,
+              replace: body?.replace === true,
+            });
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+          res.end(JSON.stringify({
+            ownerId: defaults.ownerId,
+            defaultMode: defaults.defaultMode,
+            overrides: defaults.overrides,
+            autonomyPerTask: defaults.effective,
+            tasks: AUTONOMY_TASKS.map((t) => ({
+              task: t.task,
+              approval: t.approval,
+              scopes: t.scopes,
+              mode: defaults.effective[t.task],
+              source: defaults.overrides[t.task] ? 'owner' : 'default',
+            })),
+            updatedAt: defaults.updatedAt,
+          }));
+        } catch (err) {
+          if (err instanceof SecretaryConsoleError) {
+            this.rejectJson(res, 400, err.message, err.code);
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      if (pathname === '/api/v1/secretary/commitments' && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const windowRaw = Number(url.searchParams.get('windowDays'));
+        const cfg = this.router.getConfig() as any;
+        const calSvc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+        const delSvc = createDelegationService({
+          config: cfg?.delegation,
+          store: createDbDelegationStore(getDb()),
+        });
+        const aprSvc = createApprovalService({
+          store: createDbApprovalStore(getDb()),
+          config: cfg?.approvals,
+          calendarService: calSvc,
+        });
+        const excludedSections: Array<{ section: string; reason: string }> = [];
+        let delegations: Awaited<ReturnType<typeof delSvc.listDelegations>> = [];
+        try {
+          delegations = await delSvc.listDelegations('default', 50);
+        } catch {
+          excludedSections.push({ section: 'delegations', reason: 'unavailable' });
+        }
+        const board = buildCommitmentsBoard({
+          ownerId: 'default',
+          reminders: calSvc.listReminders('default', { status: 'pending', limit: 100 }),
+          delegations,
+          approvals: aprSvc.listApprovals('default', 'pending', 50),
+          excludedSections,
+          windowDays: Number.isFinite(windowRaw) && windowRaw >= 0 ? windowRaw : undefined,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify(board));
+        return;
+      }
+
       if ((pathname === '/v1/briefing' || pathname === '/api/v1/briefing') && req.method === 'GET') {
         const url = new URL(req.url || '/', 'http://127.0.0.1');
         const peekParam = url.searchParams.get('peek')?.trim().toLowerCase();

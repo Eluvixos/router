@@ -672,5 +672,46 @@ ${keyLine}`;
     providerJobsFeed.innerHTML = html;
   }
 
+  // Secretary console parity (Phase 1c): read the admin-token console
+  // routes on the local desktop server; autonomy edits PUT back.
+  async function loadSecretaryConsole() {
+    const summary = document.getElementById('secretarySummary');
+    const autonomyEl = document.getElementById('secretaryAutonomy');
+    const auditEl = document.getElementById('secretaryAudit');
+    if (!summary || !autonomyEl || !auditEl) return;
+    const base = serverEndpoint.replace(/\/v1$/, '');
+    const headers = desktopAuthHeaders(true);
+    try {
+      const [mem, deb, com, aut, aud] = await Promise.all([
+        fetch(`${base}/api/v1/secretary/memory?limit=100`, { headers }).then(r => r.json()),
+        fetch(`${base}/api/v1/secretary/debrief`, { headers }).then(r => r.json()),
+        fetch(`${base}/api/v1/secretary/commitments`, { headers }).then(r => r.json()),
+        fetch(`${base}/api/v1/secretary/autonomy`, { headers }).then(r => r.json()),
+        fetch(`${base}/api/v1/secretary/audit?limit=8`, { headers }).then(r => r.json()),
+      ]);
+      const openDebrief = (deb.items || []).filter(i => i.status === 'open' || i.status === 'scheduled').length;
+      const candidates = (mem.semantic || []).filter(f => f.status === 'candidate').length;
+      summary.textContent =
+        `Episodic ${(mem.episodic || []).length} · facts ${(mem.semantic || []).length} (${candidates} awaiting promotion tap) · ` +
+        `debrief backlog ${openDebrief} · commitments needing you ${com.counts ? com.counts.totalNeedsUser : '?'}`;
+      const overridden = (aut.tasks || []).filter(t => t.source === 'owner');
+      autonomyEl.innerHTML =
+        '<div class="muted-note">Autonomy: default ' + escapeHtml(aut.defaultMode || 'prepare-and-tap') +
+        (overridden.length
+          ? '; owner overrides: ' + overridden.map(t => escapeHtml(t.task) + '=' + escapeHtml(t.mode)).join(', ')
+          : '; no per-task overrides') + '</div>';
+      auditEl.innerHTML = (aud.events || []).map(e => {
+        const inc = e.includedIds ? ` · ${e.includedIds.length} included` : '';
+        const exc = e.excluded ? ` · ${e.excluded.length} excluded` : '';
+        return `<div class="muted-note">${escapeHtml(e.action)}${inc}${exc}</div>`;
+      }).join('');
+    } catch (err) {
+      summary.textContent = 'Secretary console unavailable: ' + (err && err.message ? err.message : err);
+    }
+  }
+  const secretaryRefreshBtn = document.getElementById('secretaryRefreshBtn');
+  if (secretaryRefreshBtn) secretaryRefreshBtn.addEventListener('click', loadSecretaryConsole);
+
   init();
+  setTimeout(loadSecretaryConsole, 1500);
 })();

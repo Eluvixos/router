@@ -2,6 +2,30 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import {
+  AuditPanel,
+  AutonomyMatrixPanel,
+  CommitmentsPanel,
+  DebriefPanel,
+  ForgetPanel,
+  ManifestPanel,
+  MemoryBrowserPanel,
+  PromotionQueuePanel,
+  SecretaryChatPanel,
+  type ConsoleManifest,
+} from '@/components/secretary/console-panels';
+
+const CONSOLE_TABS = [
+  ['overview', 'Overview'],
+  ['memory', 'Memory'],
+  ['promotions', 'Promotions & Debrief'],
+  ['scope', 'Scope & Autonomy'],
+  ['commitments', 'Commitments'],
+  ['audit', 'Audit'],
+  ['chat', 'Chat'],
+  ['forget', 'Forget'],
+] as const;
+type ConsoleTab = (typeof CONSOLE_TABS)[number][0];
 
 interface BriefingSection {
   id: string;
@@ -79,6 +103,13 @@ export default function SecretaryConsolePage() {
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
+  const [tab, setTab] = useState<ConsoleTab>('overview');
+  const [manifest, setManifest] = useState<ConsoleManifest | null>(null);
+  const panelProps = {
+    manifest,
+    notify: (msg: string) => { setStatusMsg(msg); setErrorMsg(''); },
+    fail: (msg: string) => setErrorMsg(msg),
+  };
 
   // Forms
   const [evTitle, setEvTitle] = useState('');
@@ -271,10 +302,10 @@ export default function SecretaryConsolePage() {
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
             <h1 className="text-2xl font-bold text-indigo-300 flex items-center gap-2">
-              <span>🎙️</span> Secretary Mode 2.0 Console
+              <span>🎙️</span> Secretary Console
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Executive briefings (`?peek=1` safe), tap-to-approve queue, Multica delegations &amp; bidirectional CalDAV sync · TZ: <span className="font-mono text-slate-300">{browserTz}</span>
+              Visible brain: memory, promotions, debriefs, scope manifests, autonomy, commitments, audit &amp; chat — plus briefings, tap-to-approve, delegations &amp; CalDAV sync · TZ: <span className="font-mono text-slate-300">{browserTz}</span>
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -304,6 +335,43 @@ export default function SecretaryConsolePage() {
           </div>
         )}
 
+        <nav className="flex flex-wrap gap-1.5" aria-label="Secretary console">
+          {CONSOLE_TABS.map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setTab(id)}
+              className={`px-3 py-1.5 text-xs rounded-sm border ${tab === id ? 'border-indigo-400 bg-indigo-950 text-indigo-100' : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'}`}
+            >
+              {label}
+            </button>
+          ))}
+          {manifest && (
+            <span className="px-2 py-1.5 text-[11px] font-mono text-sky-300">
+              manifest: {manifest.scope} · ceiling {manifest.modelCeiling}
+            </span>
+          )}
+        </nav>
+
+        {tab === 'memory' && <MemoryBrowserPanel {...panelProps} />}
+        {tab === 'promotions' && (
+          <div className="space-y-6">
+            <PromotionQueuePanel {...panelProps} />
+            <DebriefPanel {...panelProps} />
+          </div>
+        )}
+        {tab === 'scope' && (
+          <div className="space-y-6">
+            <ManifestPanel {...panelProps} setManifest={setManifest} />
+            <AutonomyMatrixPanel {...panelProps} />
+          </div>
+        )}
+        {tab === 'commitments' && <CommitmentsPanel {...panelProps} />}
+        {tab === 'audit' && <AuditPanel {...panelProps} />}
+        {tab === 'chat' && <SecretaryChatPanel {...panelProps} />}
+        {tab === 'forget' && <ForgetPanel {...panelProps} />}
+
+        {tab === 'overview' && (
+        <>
         {/* Executive Briefing */}
         <section className="rounded-lg border border-indigo-500/30 bg-slate-900/70 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -546,6 +614,8 @@ export default function SecretaryConsolePage() {
             </div>
           </section>
         </div>
+        </>
+        )}
       </div>
     </div>
   );
