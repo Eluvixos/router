@@ -414,7 +414,8 @@ function upstreamProblem(upstream: any): string | null {
         'plandex',
         'multica',
         'antigravity-sdk',
-        'harness2'
+        'harness2',
+        'cai'
       ].includes(upstream.harness.kind)
     ) {
       return `invalid harness.kind "${upstream.harness.kind}"`;

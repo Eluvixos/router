@@ -532,6 +532,93 @@ describe('Eluvix Canvas Compiler — tiers, capability, egress', () => {
       ).toBe(false);
     });
 
+    it('compiles a cai node to a harness/cai upstream with non-default options only', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            endpoint: undefined,
+            cai: {
+              repoPath: '/home/operator/src/my-repo',
+              model: 'openai/qwen2.5-coder',
+              timeoutMs: 1800000,
+              allowShell: true,
+              mcpEnabled: true,
+            },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.type).toBe('harness');
+      expect(upstream.endpoint).toBe('cai://local');
+      expect(upstream.models).toContain('harness/cai');
+      expect(upstream.harness.kind).toBe('cai');
+      expect(upstream.harness.cai).toEqual({
+        repoPath: '/home/operator/src/my-repo',
+        model: 'openai/qwen2.5-coder',
+        timeoutMs: 1800000,
+        allowShell: true,
+        mcpEnabled: true,
+      });
+      // Locality is never defaulted for cai either (fail closed).
+      expect(upstream.harness).not.toHaveProperty('providerIsLocal');
+    });
+
+    it('cai node with only default options emits no cai block (snapshot stability)', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            endpoint: undefined,
+            cai: { model: 'openai/auto', timeoutMs: 900000, allowShell: false },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.harness).not.toHaveProperty('cai');
+      expect(upstream.endpoint).toBe('cai://local');
+    });
+
+    it('cai node round-trips through decompileConfigToGraph', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            cai: { repoPath: '/home/operator/src/my-repo', allowShell: true },
+          }),
+        ],
+        []
+      );
+      const decompiled = decompileConfigToGraph(result.rawRouterConfig);
+      const node = decompiled.nodes.find((n: any) => n.id === 'harness-1');
+      expect(node?.type).toBe('harnessNode');
+      expect(node?.data.kind).toBe('cai');
+      expect(node?.data.cai).toEqual({
+        repoPath: '/home/operator/src/my-repo',
+        allowShell: true,
+      });
+    });
+
+    it('diagnostics flag a cai node without a repo and warn on allowShell', () => {
+      const missing = analyzeGraphDiagnostics([harnessNode({ kind: 'cai' })], []);
+      const error = missing.diagnostics.find((d: any) => d.code === 'CAI_MISSING_REPO');
+      expect(error).toBeDefined();
+      expect(error?.severity).toBe('error');
+
+      const shell = analyzeGraphDiagnostics(
+        [harnessNode({ kind: 'cai', cai: { repoPath: '/repo', allowShell: true } })],
+        []
+      );
+      expect(
+        shell.diagnostics.some((d: any) => d.code === 'CAI_MISSING_REPO')
+      ).toBe(false);
+      const warning = shell.diagnostics.find((d: any) => d.code === 'CAI_SHELL_ALLOWED');
+      expect(warning).toBeDefined();
+      expect(warning?.severity).toBe('warning');
+    });
+
     it('emits memory apiKey, recallTimeoutMs, autoCommitTurns, and openviking scopePrefixes from node data', () => {
       const nodes: Node[] = [
         {

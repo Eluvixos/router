@@ -175,6 +175,8 @@ export async function POST(req: Request) {
           ? 'cline://embedded'
           : kind === 'plandex'
           ? 'plandex://embedded'
+          : kind === 'cai'
+          ? 'cai://local'
           : 'trueforge://embedded';
 
       const endpoint =
@@ -229,6 +231,15 @@ export async function POST(req: Request) {
           repoMapTokens: harnessOverride.repoMapTokens,
           editFormat: harnessOverride.editFormat,
           aciProfile: harnessOverride.aciProfile,
+          // cai driven runs need a target repo; the scoped gateway key
+          // still comes only from a configured upstream's apiKey, so an
+          // override dispatch without one is refused by the adapter
+          // rather than minting or accepting a key from the request.
+          cwd: typeof harnessOverride.cwd === 'string' ? harnessOverride.cwd : undefined,
+          cai:
+            harnessOverride.cai && typeof harnessOverride.cai === 'object'
+              ? harnessOverride.cai
+              : undefined,
         },
       };
 

@@ -4914,6 +4914,7 @@ export default function RoutingEditor() {
                             else if (next === 'multica') updateData('endpoint', 'http://localhost:8080');
                             else if (next === 'antigravity-sdk') updateData('endpoint', 'antigravity-sdk://local');
                             else if (next === 'harness2') updateData('endpoint', 'harness2://deep');
+                            else if (next === 'cai') updateData('endpoint', 'cai://local');
                             else updateData('endpoint', 'http://localhost:8642/v1');
                           }}
                         >
@@ -4924,6 +4925,7 @@ export default function RoutingEditor() {
                           <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
                           <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
                           <option value="harness2">Harness² — deep/batch recursive refinement</option>
+                          <option value="cai">CrewsAIdarr (cai) — driven coding runs in a git repo</option>
                           <option value="openhands">OpenHands SWE Agent (:3000)</option>
                           <option value="mastra">Mastra TS Agent (:4111)</option>
                           <option value="letta">Letta Stateful Agent (:8283)</option>

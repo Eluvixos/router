@@ -1224,6 +1224,8 @@ function generateEluvixConfig(
         ? 'antigravity-sdk://local'
         : kind === 'harness2'
         ? 'harness2://deep'
+        : kind === 'cai'
+        ? 'cai://local'
         : 'http://localhost:8642/v1';
     const tierInfo = tierMap.get(node.id) || {
       tierId: 'tier-3',
@@ -1411,6 +1413,29 @@ function generateEluvixConfig(
             : {})
         }
       : null;
+    // CrewsAIdarr (cai) driven-run options (kind 'cai' only). Emitted
+    // only when set and non-default, so existing graphs compile
+    // identically (snapshot stability): model openai/auto, the 15m
+    // timeout, shell denied, and MCP off are adapter defaults.
+    const caiOpts =
+      node.data?.cai && typeof node.data.cai === 'object'
+        ? (node.data.cai as Record<string, any>)
+        : null;
+    const caiCfg = caiOpts
+      ? {
+          ...(caiOpts.repoPath ? { repoPath: String(caiOpts.repoPath) } : {}),
+          ...(caiOpts.model && caiOpts.model !== 'openai/auto'
+            ? { model: String(caiOpts.model) }
+            : {}),
+          ...(caiOpts.gatewayUrl ? { gatewayUrl: String(caiOpts.gatewayUrl) } : {}),
+          ...(caiOpts.timeoutMs !== undefined && Number(caiOpts.timeoutMs) !== 15 * 60 * 1000
+            ? { timeoutMs: Number(caiOpts.timeoutMs) }
+            : {}),
+          ...(caiOpts.allowShell === true ? { allowShell: true } : {}),
+          ...(caiOpts.allowOrchestrate === true ? { allowOrchestrate: true } : {}),
+          ...(caiOpts.mcpEnabled === true ? { mcpEnabled: true } : {})
+        }
+      : null;
     const vcApproveTools = harnessAc
       ? resolveArtCraftAutoApproveTools(harnessAc)
       : harnessVc
@@ -1467,6 +1492,7 @@ function generateEluvixConfig(
         ...(multicaCfg ? { multica: multicaCfg } : {}),
         ...(sdkCfg ? { antigravitySdk: sdkCfg } : {}),
         ...(harness2Cfg && Object.keys(harness2Cfg).length > 0 ? { harness2: harness2Cfg } : {}),
+        ...(caiCfg && Object.keys(caiCfg).length > 0 ? { cai: caiCfg } : {}),
         ...(node.data?.repoMapTokens !== undefined ? { repoMapTokens: Number(node.data.repoMapTokens) } : {}),
         ...(node.data?.editFormat ? { editFormat: String(node.data.editFormat) } : {}),
         ...(node.data?.aciProfile ? { aciProfile: String(node.data.aciProfile) } : {}),
