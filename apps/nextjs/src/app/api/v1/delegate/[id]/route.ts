@@ -11,6 +11,7 @@ import {
   type DelegationStore,
 } from '@eluvix/router-core';
 import { getRouter } from '@/lib/router';
+import { dbStoreOrDegraded } from '@/lib/persona-routes';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
@@ -34,11 +35,7 @@ export const dynamic = 'force-dynamic';
 const fallbackStore: DelegationStore = createInMemoryDelegationStore();
 
 function delegationStore(): DelegationStore {
-  try {
-    return createDbDelegationStore(getDb());
-  } catch {
-    return fallbackStore;
-  }
+  return dbStoreOrDegraded('delegation', () => createDbDelegationStore(getDb()), fallbackStore);
 }
 
 export async function GET(

@@ -327,7 +327,17 @@ export function memoryScopesForPersona(persona: Persona, scopes?: string[]): str
     if (normalized && !result.includes(normalized)) result.push(normalized);
   }
   const granted = grantedDomainScopes(scopes);
-  const domains = granted.includes('*') ? persona.domainScopes : granted;
+  // Persona domain ceiling (Phase 1a): a persona that declares
+  // domainScopes can never read outside them, however broad the key
+  // grant. Secretary declares none — its ceiling is the scope
+  // manifest template (health scope = health domain only), enforced
+  // by the assembler, so grant-defined domains pass here.
+  const ceiling = persona.domainScopes.map(normalizeScope).filter(Boolean);
+  const domains = granted.includes('*')
+    ? persona.domainScopes
+    : ceiling.length > 0
+      ? granted.filter((name) => ceiling.includes(normalizeScope(name)))
+      : granted;
   for (const name of domains) {
     const scope = domainScope(name);
     if (normalizeScope(name) && !result.includes(scope)) result.push(scope);
@@ -363,7 +373,9 @@ export function isMemoryScopeAllowed(
     const name = normalized.slice('domain:'.length);
     if (!name) return false;
     const granted = grantedDomainScopes(scopes);
-    return granted.includes('*') || granted.includes(name);
+    if (!(granted.includes('*') || granted.includes(name))) return false;
+    const ceiling = persona.domainScopes.map(normalizeScope).filter(Boolean);
+    return ceiling.length === 0 || ceiling.includes(name);
   }
   return persona.memoryScopes.some((own) => normalizeScope(own) === normalized);
 }

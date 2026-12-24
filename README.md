@@ -43,6 +43,7 @@
 - **Harness² Deep/Batch Harness (`harness/harness2`)**: Recursive harness refinement ([google-research/harness2](https://github.com/google-research/harness2), Apache-2.0, pinned commit `6868817`) as an opt-in deep-tier node — a shipped Python runner implements the upstream `BenchmarkAdapter` protocol for one ad-hoc task and drives `core.schedule.run_task` (no judge) under the operator's own Harness² install; Eluvix never bundles it. OpenCode executor by default with solver/improver routed back through the gateway (`eluvix/...`), Codex executor via the Eluvix Responses API, `k` 1–5, parallel/sequential modes, 30m default batch timeout with process-group kill, cloud-by-default locality (operator assertion only), and a chat-scoped capped `elx_` key injected into the child environment only. Live Harness² run not yet executed — first dispatch is the proof.
 - **Stateful Memory & RAG**: Temporal knowledge graphs (**Graphiti**), semantic preference memory (**Mem0**, **Letta**), dual-level RAG (**LightRAG**), and sub-millisecond **Semantic Caching**.
 - **Secretary Mode 2.0 (`/secretary` & `SecretaryPersonaNode`)**: Voice-first executive briefings (`?peek=1`, `?tz=`, `?format=audio`), automatic scope-gated in-chat tool loop, recurring/snoozed reminders, SSRF-guarded bidirectional CalDAV & `.ics` sync, idempotent briefing scheduler, expanded approval adapters (`file-issue`, `run-report`, `delegate-work`, `reminder-complete`, plus tap-only `github-merge-pr` & `openproject-work-package`), WatchTalk scoped key preset, and 4 `eluvix_secretary_*` MCP tools.
+- **Secretary Scope Manifests & Context Assembler (Phase 1a, `@eluvix/router-core/secretary/manifest` + `secretary/assembler`)**: Every secretary conversation now runs under a server-minted, HMAC-signed, expiring scope manifest (health/family `local-only`, personal/side-conversation/briefing `lan`, projects `cloud-allowed`; default 12h, max 7d) intersecting proved identity scopes with scope templates — private scopes fail closed, scope switch closes and re-mints with no packet residue, child manifests are strict subsets. The context assembler enforces source/partition grants before any fetch, provenance-tags packets, forces health/private packets to local models with structured stop-and-ask, and audit-logs included/excluded packet ids; Switchyard hard-filters by `modelCeiling` with a `secretary-manifest-ceiling` explainRoute step; chat/briefing carry `x-eluvix-manifest`/`x-eluvix-scope`; `request_logs` gains `manifest_id`/`scope`. Holes closed: approval channel is credential-derived (session `tap`, `voice`-scoped key `voice`, other keys `api`; body channel refused on mismatch), REST memory + preference writes pass `gateTextForMemory`, persona/scope domain ceilings are enforced in production recall, and degraded in-memory store fallback is loud (`/api/health` `secretaryStores`). Proven by a canary suite planting per-scope/user/persona codewords and adversarially extracting across scopes, users, personas, tools, scope switches, REST gates, and MCP with mocked models, including negative controls for assembler denial and channel derivation.
 - **Privacy, Neural Classifier Guard, ZTAgent Zero-Trust Gate & Socket-Pinned SSRF Defense**: In-flight PII masking/blocking (API keys, SSNs, credit cards, emails), heuristic + optional `Qwen3Guard` / `Llama-Guard` neural classifier sidecar, **Hybrid ZTAgent Zero-Trust Containment** (`ZtAgentNode` & `@eluvix/router-core/ztagent`: SQLite identity containment blocklist, 24h anomaly thresholds, destructive-command signatures, OPA Rego evaluation, HMAC revocation webhooks, and optional ZTAgent Core sidecar), and single-lookup socket-pinned DNS fetch (`pinned-fetch.ts`).
 - **Dual-Protocol Same-Port TLS Auto-Upgrade**: Userspace first-byte demuxing on port `3588` (`apps/nextjs/server.mjs`: a Node `net` server reads the first byte — `0x16` TLS ClientHello goes to the HTTPS server, anything else to the HTTP server). Plaintext HTTP **browser navigation** receives an `HTTP 308` redirect to HTTPS on the exact same port; `/api/` requests on port 3588 are served directly over plain HTTP by design, so API clients must use `https://127.0.0.1:3588`.
 - **Interactive Roofline & RDMA Lab**: Client-side simulator on `/provider` modeling arithmetic intensity, network wire time, layer overlap %, and exposed TTFT overhead across hardware architectures.
@@ -171,7 +172,7 @@ docker compose --profile core --profile inference --profile harnesses --profile 
 Eluvix maintains a comprehensive test suite across the monorepo:
 
 ```bash
-# Test router core (81 active test files, 929 passing tests; 1 opt-in live-ollama smoke skip)
+# Test router core (82 active test files, 945 passing tests; 1 opt-in live-ollama smoke skip)
 npm --prefix packages/router-core test
 
 # Test Paperclip plugin & adapter packages (4 test files, 31 tests)
@@ -180,7 +181,7 @@ npm --prefix packages/paperclip-plugin test && npm --prefix packages/paperclip-a
 # Run offline Paperclip x Eluvix full-stack E2E harness (loopback HTTP + SQLite + adapter + plugin; also run in CI)
 node scripts/paperclip-e2e.mjs
 
-# Test Next.js application & Eluvix Visual Node Routing Editor (39 test files, 334 tests)
+# Test Next.js application & Eluvix Visual Node Routing Editor (40 test files, 339 tests)
 npm --prefix apps/nextjs test
 
 # Test Desktop application (2 test files, 22 tests)
@@ -189,7 +190,7 @@ npm --prefix apps/desktop test
 # Run Golden Routing & Security Regression Eval Suite from CLI
 npx eluvix-eval run suite.json
 
-# Run full monorepo production build (builds only — run the test commands above to verify the suites; 126 passing Vitest files / 1316 tests + offline E2E)
+# Run full monorepo production build (builds only — run the test commands above to verify the suites; 128 passing Vitest files / 1337 tests + offline E2E)
 pnpm build
 ```
 

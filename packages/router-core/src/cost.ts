@@ -199,6 +199,60 @@ export function isLocalUpstream(upstream: UpstreamConfig): boolean {
   return false;
 }
 
+
+/**
+ * Strict loopback/in-process locality for manifest modelCeiling
+ * 'local-only' (Phase 1a): the prompt never leaves this machine.
+ * LAN upstreams satisfy 'lan' (isLocalUpstream) but NOT this.
+ */
+export function isLoopbackUpstream(upstream: UpstreamConfig): boolean {
+  if (!upstream) return false;
+  if (isCloudMetadataEndpoint(upstream.endpoint || '')) return false;
+  if (upstream.type === 'antigravity') return false;
+  if (upstream.type === 'harness' && upstream.harness?.kind === 'antigravity-sdk') {
+    const sdk = upstream.harness.antigravitySdk;
+    if (sdk?.mode === 'litert') return true;
+    if (sdk?.mode === 'openai') return isLoopbackEndpoint(sdk.baseUrl || upstream.endpoint || '');
+    return false;
+  }
+  if (upstream.type === 'harness' && upstream.harness?.kind === 'harness2') return false;
+  const endpoint = (upstream.endpoint || '').trim().toLowerCase();
+  if (
+    endpoint.startsWith('trueforge://') ||
+    endpoint.startsWith('inprocess://') ||
+    endpoint.startsWith('opencode://') ||
+    endpoint.startsWith('opencode-eluvix://') ||
+    endpoint.startsWith('swe-agent://') ||
+    endpoint.startsWith('cline://') ||
+    endpoint.startsWith('plandex://')
+  ) {
+    return true;
+  }
+  if (upstream.harness?.embedded === true && !/^https?:\/\//i.test(endpoint)) return true;
+  return isLoopbackEndpoint(endpoint);
+}
+
+function isLoopbackEndpoint(endpoint: string): boolean {
+  let host: string;
+  try {
+    host = new URL(endpoint.trim().toLowerCase()).hostname.replace(/^\[|\]$/g, '').trim();
+  } catch {
+    return false;
+  }
+  if (host.startsWith('::ffff:')) host = host.slice(7);
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/** Manifest modelCeiling check for one upstream (Phase 1a hard filter). */
+export function upstreamSatisfiesModelCeiling(
+  upstream: UpstreamConfig,
+  ceiling: 'local-only' | 'lan' | 'cloud-allowed'
+): boolean {
+  if (ceiling === 'cloud-allowed') return true;
+  if (ceiling === 'lan') return isLocalUpstream(upstream);
+  return isLoopbackUpstream(upstream);
+}
+
 /**
  * Computes the effective USD cost per 1,000 tokens for an upstream.
  * Explicit `upstream.costPer1kTokens` always takes precedence; otherwise external

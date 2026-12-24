@@ -183,6 +183,16 @@
       "types": "./dist/secretary-types.d.ts",
       "import": "./dist/secretary-types.js",
       "default": "./dist/secretary-types.js"
+    },
+    "./secretary/manifest": {
+      "types": "./dist/secretary/manifest.d.ts",
+      "import": "./dist/secretary/manifest.js",
+      "default": "./dist/secretary/manifest.js"
+    },
+    "./secretary/assembler": {
+      "types": "./dist/secretary/assembler.d.ts",
+      "import": "./dist/secretary/assembler.js",
+      "default": "./dist/secretary/assembler.js"
     }
   },
   "files": [

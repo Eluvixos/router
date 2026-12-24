@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   composeBriefing,
+  mintScopeManifest,
   calendarBriefingSection,
   approvalsBriefingSection,
   delegatedWorkReportSection,
@@ -99,12 +100,22 @@ export async function GET(req: Request) {
     config?.briefings?.timezone ||
     config?.calendar?.timezone;
 
+  // Briefing scope manifest (Phase 1a): sections/connectors outside
+  // the manifest are never fetched; health packets stay local.
+  const { manifest } = mintScopeManifest({
+    identity: { userId: identity.userId, scopes: identity.scopes, via: identity.via },
+    scope: 'briefing',
+    signingKey: config?.secretary?.manifestSigningKey,
+  });
   const briefing = await composeBriefing({
     config: config?.briefings,
+    manifest,
+    assemblerAudit: (event) => router.auditAssemblerEvent(event),
     progressReport: () =>
       router.progressReport({
         userId: identity.userId,
         scopes: identity.scopes,
+        manifest,
         commitSince: !isPeek,
         timeZone,
         ...(sinceParam !== null ? { since: sinceParam || null } : {}),
@@ -169,6 +180,10 @@ export async function GET(req: Request) {
   }
 
   return NextResponse.json(briefing, {
-    headers: { 'x-eluvix-persona': briefing.persona },
+    headers: {
+      'x-eluvix-persona': briefing.persona,
+      'x-eluvix-manifest': manifest.id,
+      'x-eluvix-scope': manifest.scope,
+    },
   });
 }

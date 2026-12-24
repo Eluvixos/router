@@ -15,28 +15,67 @@ const fallbackMockup: MockupStore = createInMemoryMockupStore();
 const fallbackApproval: ApprovalStore = createInMemoryApprovalStore();
 const fallbackDelegation: DelegationStore = createInMemoryDelegationStore();
 
+/**
+ * Degraded-store health (Phase 1a): if SQLite open throws, secretary
+ * stores fall back to in-memory — data would be lost on restart.
+ * That fallback is now LOUD: console.error on every degraded store
+ * resolution plus a health flag surfaced by /api/health. Never
+ * silent loss.
+ */
+const degradedStores = new Map<string, { since: string; error: string }>();
+
+export function getSecretaryStoreHealth(): {
+  degraded: boolean;
+  stores: Array<{ store: string; since: string; error: string }>;
+} {
+  return {
+    degraded: degradedStores.size > 0,
+    stores: [...degradedStores.entries()].map(([store, v]) => ({ store, ...v })),
+  };
+}
+
+/** Test hook: clear degraded flags between suites. */
+export function resetSecretaryStoreHealth(): void {
+  degradedStores.clear();
+}
+
+export function dbStoreOrDegraded<T>(name: string, make: () => T, fallback: T): T {
+  try {
+    const store = make();
+    degradedStores.delete(name);
+    return store;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!degradedStores.has(name)) {
+      degradedStores.set(name, { since: new Date().toISOString(), error: message });
+    }
+    console.error(
+      `[Secretary] DEGRADED: ${name} store fell back to in-memory (data lost on restart): ${message}`
+    );
+    return fallback;
+  }
+}
+
 export function calendarService() {
-  try { return createCalendarService({ store: createDbCalendarStore(getDb()) }); }
-  catch { return createCalendarService({ store: fallbackCalendar }); }
+  return createCalendarService({
+    store: dbStoreOrDegraded('calendar', () => createDbCalendarStore(getDb()), fallbackCalendar),
+  });
 }
 export function delegationService() {
   const config = (getRouter().getConfig() as any)?.delegation;
-  let store: DelegationStore;
-  try { store = createDbDelegationStore(getDb()); } catch { store = fallbackDelegation; }
+  const store = dbStoreOrDegraded('delegation', () => createDbDelegationStore(getDb()), fallbackDelegation);
   return createDelegationService({ config, store });
 }
 export function mockupService() {
   const router: any = getRouter();
-  let store: MockupStore;
-  try { store = createDbMockupStore(getDb()); } catch { store = fallbackMockup; }
+  const store = dbStoreOrDegraded('mockup', () => createDbMockupStore(getDb()), fallbackMockup);
   return createMockupService({
     store,
     recordPreference: (input) => router.recordDesignerPreference(input),
   });
 }
 export function approvalService() {
-  let store: ApprovalStore;
-  try { store = createDbApprovalStore(getDb()); } catch { store = fallbackApproval; }
+  const store = dbStoreOrDegraded('approvals', () => createDbApprovalStore(getDb()), fallbackApproval);
   const delSvc = (getRouter().getConfig() as any)?.delegation?.multica
     ? delegationService()
     : undefined;

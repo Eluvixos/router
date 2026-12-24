@@ -738,6 +738,8 @@ curl -k -X POST https://127.0.0.1:3588/api/v1/memory \\
               ['X-Eluvix-ZTAgent-Decision', 'Zero-Trust gate outcome (`allow`, `warn`, `block`, `contain`)'],
               ['X-Eluvix-ZTAgent-Contained', 'Boolean indicating whether the caller identity is locally contained'],
               ['x-eluvix-persona', 'Resolved active persona id (`secretary`, `coder`, `designer`, or custom)'],
+              ['x-eluvix-manifest', 'Secretary scope manifest id governing the request (Phase 1a)'],
+              ['x-eluvix-scope', 'Secretary scope (health/projects/family/personal/side-conversation/briefing)'],
               ['x-eluvix-persona-voice', 'Resolved TTS voice profile for the active persona (e.g. `af_bella`)'],
               ['x-eluvix-secretary-tool-calls', 'Comma-separated list of built-in Secretary tools auto-executed during the chat turn'],
               ['X-Eluvix-Cost-USD', 'Estimated USD cost recorded in SQLite telemetry for this request'],
@@ -754,7 +756,9 @@ curl -k -X POST https://127.0.0.1:3588/api/v1/memory \\
               ['/api/v1/mockups/:id', 'GET / POST', 'Fetch one mockup; POST/PATCH an accepted/rejected decision to record designer preference memory'],
               ['/api/v1/approvals', 'GET / POST', 'Approvals framework: create payload-hashed pending approvals and list them; named key needs domain-write + persona:secretary scopes'],
               ['/api/v1/approvals/:id', 'GET', 'Fetch one approval with its payload hash, expiry, and decision state'],
-              ['/api/v1/approvals/:id/decide', 'POST', 'Decide an approval (idempotent, payload-hash checked); voice channel never approves merge/payment/health/finance/publish'],
+              ['/api/v1/secretary/manifests', 'POST', 'Mint a signed secretary scope manifest (health/projects/family/personal/side-conversation/briefing) intersecting identity scopes with the template; private scopes fail closed'],
+              ['/api/v1/secretary/manifests/:id/close', 'POST', 'Close an owned scope manifest (scope switch; packets never carry over)'],
+              ['/api/v1/approvals/:id/decide', 'POST', 'Decide an approval (idempotent, payload-hash checked); channel derived from credential (session tap, voice-scoped key voice, other keys api), body channel refused on mismatch'],
               ['/api/v1/sandbox/execute', 'POST', 'Server-side sandbox proxy: admin:config scope; holds SANDBOX_AUTH_TOKEN server-side so it never reaches the browser, layout, or config exports'],
               ['X-Eluvix-Hops', 'Current hop count enforced by Loop Guard across nested harnesses, cascades, and MCP calls'],
               ['X-Eluvix-Step-Tier', 'Resolved intra-heartbeat trajectory step tier (fast-local, code-specialist, heavy-reasoning, frontier-verified)'],
@@ -1371,7 +1375,7 @@ curl https://127.0.0.1:3588/api/v1/chat/completions \\
           table: {
             headers: ['Preset', 'Scopes Granted'],
             rows: [
-              ['WatchTalk Secretary', 'chat, audio, report, delegate, calendar, reminders, domain-write, persona:secretary (plus optional domain:* selections)'],
+              ['WatchTalk Secretary', 'chat, audio, report, delegate, calendar, reminders, domain-write, voice, persona:secretary (plus optional domain:* selections)'],
               ['Coder Agent', 'chat, mcp, persona:coder, domain:code'],
               ['Designer Agent', 'chat, images, mockup, persona:designer, domain:design'],
             ],
@@ -1419,6 +1423,21 @@ curl -sS "https://127.0.0.1:3588/api/v1/briefing?peek=1&format=audio&audio_forma
             rows: [
               ['Voice-Approvable', 'file-issue, run-report, delegate-work, reminder-complete'],
               ['Tap-to-Approve Only', 'merge, github-merge-pr (SHA-pinned), deploy, payment, publish, health-write, finance-write, close-delegation, openproject-work-package'],
+            ],
+          },
+        },
+        {
+          title: 'Scope Manifests & Context Assembler (Phase 1a)',
+          body: 'Every secretary conversation runs under a server-minted, HMAC-signed scope manifest (default 12h, max 7d) intersecting proved identity scopes with a scope template (health local-only, family local-only, personal/side-conversation/briefing lan, projects cloud-allowed). POST /api/v1/secretary/manifests mints, POST /api/v1/secretary/manifests/:id/close closes (scope switch drops packets); chat accepts x-eluvix-scope / x-eluvix-manifest and returns both headers. The context assembler checks source/partition grants before any fetch, tags packets with provenance, forces health/private packets to local-only models with stop-and-ask when none exists, and audit-logs included/excluded packet ids. Switchyard hard-filters candidates by modelCeiling (secretary-manifest-ceiling explainRoute step). Approval channel is credential-derived (session tap, voice-scoped key voice, other keys api); REST memory and preference writes pass gateTextForMemory; degraded in-memory store fallback is loud via /api/health secretaryStores. A canary suite proves no scope/user/persona bleed.',
+          table: {
+            headers: ['Scope', 'Model ceiling', 'Gate'],
+            rows: [
+              ['health', 'local-only', 'domain:health required'],
+              ['family', 'local-only', 'domain:family required'],
+              ['personal', 'lan', 'default scope'],
+              ['side-conversation', 'lan', 'side memory only'],
+              ['briefing', 'lan (health packets force local-only)', 'templated union'],
+              ['projects', 'cloud-allowed', 'delegate_create prepare-and-tap'],
             ],
           },
         },

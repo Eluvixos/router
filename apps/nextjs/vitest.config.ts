@@ -45,6 +45,8 @@ export default defineConfig({
       '@eluvix/router-core/mockup': path.resolve(__dirname, '../../packages/router-core/src/mockup.ts'),
       '@eluvix/router-core/approvals': path.resolve(__dirname, '../../packages/router-core/src/approvals.ts'),
       '@eluvix/router-core/secretary-types': path.resolve(__dirname, '../../packages/router-core/src/secretary-types.ts'),
+      '@eluvix/router-core/secretary/manifest': path.resolve(__dirname, '../../packages/router-core/src/secretary/manifest.ts'),
+      '@eluvix/router-core/secretary/assembler': path.resolve(__dirname, '../../packages/router-core/src/secretary/assembler.ts'),
       '@eluvix/router-core': path.resolve(__dirname, '../../packages/router-core/src/index.ts'),
     },
   },

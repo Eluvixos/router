@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import pkg from '../../../../package.json';
+import { getSecretaryStoreHealth } from '@/lib/persona-routes';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,5 +11,11 @@ export const dynamic = 'force-dynamic';
 // always reports the release it was built from (hunt-2 M13); it cannot
 // drift from the docs the way a hardcoded badge can.
 export async function GET() {
-  return NextResponse.json({ status: 'ok', service: 'eluvix-nextjs', version: pkg.version });
+  const secretaryStores = getSecretaryStoreHealth();
+  return NextResponse.json({
+    status: secretaryStores.degraded ? 'degraded' : 'ok',
+    service: 'eluvix-nextjs',
+    version: pkg.version,
+    secretaryStores,
+  });
 }
