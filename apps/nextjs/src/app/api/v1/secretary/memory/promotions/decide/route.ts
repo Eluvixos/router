@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { parseJsonBody } from '@/lib/persona-routes';
 import {
   assertBodyChannel,
+  checkManifestScope,
   memoryCoreErrorResponse,
   requireSecretaryMemoryCaller,
 } from '@/lib/secretary-memory-routes';
@@ -34,6 +35,25 @@ export async function POST(req: Request) {
       { error: { message: 'decisions: [{id, decision}] is required.', code: 'invalid_input' } },
       { status: 400 }
     );
+  }
+  const gate = checkManifestScope(req, caller, undefined);
+  if (!gate.ok) return gate.response;
+  if (gate.manifest) {
+    const items =
+      body.kind === 'procedural'
+        ? caller.core.listProcedural({ ownerId: caller.userId, limit: 500 })
+        : caller.core.listSemantic({ ownerId: caller.userId, includeDecayed: true, limit: 500 });
+    const allowed = new Set([gate.manifest.scope, ...gate.manifest.memory.readPartitions]);
+    const outside = decisions.some((d) => {
+      const item = items.find((i) => i.id === d.id);
+      return item !== undefined && !allowed.has(item.scope);
+    });
+    if (outside) {
+      return NextResponse.json(
+        { error: { message: 'Decision item is outside the manifest scope; switch scope first.', code: 'scope_not_granted' } },
+        { status: 403 }
+      );
+    }
   }
   try {
     const result =

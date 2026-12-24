@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { parseJsonBody } from '@/lib/persona-routes';
 import {
   assertBodyChannel,
+  checkManifestScope,
   memoryCoreErrorResponse,
   requireSecretaryMemoryCaller,
 } from '@/lib/secretary-memory-routes';
@@ -23,6 +24,20 @@ export async function POST(req: Request) {
   const body = parsed.body ?? {};
   const channelError = assertBodyChannel(body, caller);
   if (channelError) return channelError;
+  const gate = checkManifestScope(req, caller, undefined);
+  if (!gate.ok) return gate.response;
+  if (gate.manifest) {
+    const item = caller.core
+      .listDebrief({ ownerId: caller.userId, limit: 500 })
+      .find((d) => d.id === String(body.id ?? ''));
+    const allowed = new Set([gate.manifest.scope, ...gate.manifest.memory.readPartitions]);
+    if (item && !allowed.has(item.scope)) {
+      return NextResponse.json(
+        { error: { message: 'Debrief item is outside the manifest scope; switch scope first.', code: 'scope_not_granted' } },
+        { status: 403 }
+      );
+    }
+  }
   try {
     return NextResponse.json(
       caller.core.resolveDebrief({

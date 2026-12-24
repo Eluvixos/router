@@ -23,9 +23,10 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.response;
   const { caller } = auth;
   const url = new URL(req.url);
-  const scope = validScopeParam(url.searchParams.get('scope') ?? undefined);
-  const gate = checkManifestScope(req, caller, scope);
+  const requestedScope = validScopeParam(url.searchParams.get('scope') ?? undefined);
+  const gate = checkManifestScope(req, caller, requestedScope);
   if (!gate.ok) return gate.response;
+  const scope = gate.effectiveScope;
   const kind = url.searchParams.get('kind') || 'all';
   const q = url.searchParams.get('q') || '';
   const status = url.searchParams.get('status') || undefined;

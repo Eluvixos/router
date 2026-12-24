@@ -2030,7 +2030,12 @@ export class Eluvix {
         const fnArgs = tc?.function?.arguments;
         const outcome = await executeSecretaryToolCall(fnName, fnArgs, toolCtx);
         executedTools.push(fnName);
-        if (manifest) {
+        if (
+          manifest &&
+          this.config.memory?.writeBack !== false &&
+          !options?.skipMemory &&
+          !options?.skipMemoryWriteBack
+        ) {
           captureEpisodicBestEffort({
             ownerId: userId,
             scope: manifest.scope,

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { parseJsonBody } from '@/lib/persona-routes';
 import { getConfig } from '@/lib/router';
 import {
+  checkManifestScope,
   memoryCoreErrorResponse,
   requireSecretaryMemoryCaller,
   validScopeParam,
@@ -24,6 +25,8 @@ export async function POST(req: Request) {
   if (!parsed.ok) return parsed.response;
   const body = parsed.body ?? {};
   const scope = validScopeParam(body.scope) ?? 'personal';
+  const gate = checkManifestScope(req, caller, scope);
+  if (!gate.ok) return gate.response;
   try {
     if (body.action === 'retention') {
       const config = getConfig() as any;

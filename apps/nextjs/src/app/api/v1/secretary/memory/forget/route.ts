@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { parseJsonBody } from '@/lib/persona-routes';
 import {
   assertBodyChannel,
+  checkManifestScope,
   memoryCoreErrorResponse,
   requireSecretaryMemoryCaller,
   validScopeParam,
@@ -24,12 +25,17 @@ export async function POST(req: Request) {
   const body = parsed.body ?? {};
   const channelError = assertBodyChannel(body, caller);
   if (channelError) return channelError;
+  const requestedScope = validScopeParam(body.scope);
+  const gate = checkManifestScope(req, caller, requestedScope);
+  if (!gate.ok) return gate.response;
   try {
     const result = caller.core.forget({
       ownerId: caller.userId,
       channel: caller.channel,
       id: typeof body.id === 'string' ? body.id : undefined,
-      scope: validScopeParam(body.scope),
+      // Under a manifest, forget is confined to its scope unless an
+      // explicit in-manifest scope was named.
+      scope: gate.manifest ? gate.effectiveScope : requestedScope,
       query: typeof body.query === 'string' ? body.query : undefined,
     });
     return NextResponse.json({ channel: caller.channel, ...result });

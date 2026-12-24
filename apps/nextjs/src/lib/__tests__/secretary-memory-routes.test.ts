@@ -249,6 +249,30 @@ describe('Secretary Phase 1b (memory core routes)', () => {
     );
     expect(denied.status).toBe(403);
     expect((await denied.json()).error.code).toBe('scope_not_granted');
+
+    // Omitting scope under a manifest defaults to the manifest scope,
+    // never an unscoped cross-partition read (Greptile P2).
+    const defaulted = await memoryGet(
+      new Request(`${BASE}/api/v1/secretary/memory`, {
+        headers: { Authorization: `Bearer ${key}`, 'x-eluvix-manifest': manifestId },
+      })
+    );
+    expect(defaulted.status).toBe(200);
+    expect((await defaulted.json()).scope).toBe('projects');
+
+    // Export/extraction are manifest-gated too (Greptile P2).
+    const exportDenied = await extractPost(
+      new Request(`${BASE}/api/v1/secretary/memory/extract`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          'x-eluvix-manifest': manifestId,
+        },
+        body: JSON.stringify({ action: 'export', scope: 'health' }),
+      })
+    );
+    expect(exportDenied.status).toBe(403);
   });
 
   it('forged key and non-secretary key are refused', async () => {

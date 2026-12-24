@@ -95,9 +95,11 @@ export function checkManifestScope(
   req: Request,
   caller: SecretaryMemoryCaller,
   requestedScope?: string
-): { ok: true; manifest: ScopeManifest | null } | { ok: false; response: NextResponse } {
+):
+  | { ok: true; manifest: ScopeManifest | null; effectiveScope?: string }
+  | { ok: false; response: NextResponse } {
   const manifestId = req.headers.get('x-eluvix-manifest')?.trim();
-  if (!manifestId) return { ok: true, manifest: null };
+  if (!manifestId) return { ok: true, manifest: null, effectiveScope: requestedScope };
   const config = getConfig() as any;
   try {
     const manifest = loadManifestForOwner({
@@ -124,7 +126,9 @@ export function checkManifestScope(
         ),
       };
     }
-    return { ok: true, manifest };
+    // No explicit scope under a manifest means the manifest's own
+    // scope — never an unscoped cross-partition read.
+    return { ok: true, manifest, effectiveScope: requestedScope ?? manifest.scope };
   } catch (err) {
     if (err instanceof ManifestError) {
       return {
