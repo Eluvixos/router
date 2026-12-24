@@ -165,10 +165,24 @@ export async function runBriefingSchedulerTick(deps: {
        delivered_at = excluded.delivered_at, delivered = 0, reason = 'in_flight'
        WHERE briefing_deliveries.delivered = 0`
   ).run(slot.slotKey, userId, slot.scheduledIso, now.toISOString());
-  const briefing = await deps.compose(userId);
-  const outcome = await deliverBriefingWebhook(briefing, config, deps.fetchImpl, {
-    deliveryId: `sched_${slot.slotKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64)}`,
-  });
+  let briefing: Briefing;
+  let outcome: Awaited<ReturnType<typeof deliverBriefingWebhook>>;
+  try {
+    briefing = await deps.compose(userId);
+    outcome = await deliverBriefingWebhook(briefing, config, deps.fetchImpl, {
+      deliveryId: `sched_${slot.slotKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64)}`,
+    });
+  } catch (err) {
+    // Release the claim immediately: a compose/deliver throw must not
+    // block retry for the claim TTL past the slot's eligibility window.
+    try {
+      db.prepare(
+        `UPDATE briefing_deliveries SET delivered = 0, reason = 'failed'
+         WHERE slot_key = ? AND delivered = 0`
+      ).run(slot.slotKey);
+    } catch { /* claim release is best-effort; original error wins */ }
+    throw err;
+  }
 
   db.prepare(
     `INSERT INTO briefing_deliveries (slot_key, user_id, scheduled_at, delivered_at, status, delivered, reason)

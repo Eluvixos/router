@@ -277,7 +277,6 @@ export function listSecretaryAuditForOwner(input: {
   const owner = cleanOwner(input.ownerId);
   const db = input.db ?? getDb();
   const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 50) || 50));
-  const fetchLimit = input.scope ? 200 : limit;
   const clauses = [
     `action LIKE 'secretary.%'`,
     `(actor_id = ? OR resource_id IN (SELECT id FROM secretary_manifests WHERE owner_id = ?))`,
@@ -291,13 +290,20 @@ export function listSecretaryAuditForOwner(input: {
     clauses.push('action = ?');
     params.push(input.action);
   }
+  if (input.scope) {
+    // Filter in SQL before LIMIT (canonical JSON details): scoped
+    // history must not disappear behind 200 newer other-scope rows.
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(input.scope)) return [];
+    clauses.push(`details_json LIKE '%"scope":"' || ? || '"%'`);
+    params.push(input.scope);
+  }
   const rows = db
     .prepare(
       `SELECT seq, id, timestamp, actor_id, action, resource_type, resource_id, details_json
        FROM audit_events WHERE ${clauses.join(' AND ')}
        ORDER BY seq DESC LIMIT ?`
     )
-    .all(...params, fetchLimit) as Array<Record<string, any>>;
+    .all(...params, limit) as Array<Record<string, any>>;
   const events = rows.map((row) => {
     let details: Record<string, unknown> = {};
     try {
@@ -340,10 +346,8 @@ export function listSecretaryAuditForOwner(input: {
     }
     return event;
   });
-  return (input.scope
-    ? events.filter((e) => e.scope === input.scope)
-    : events
-  ).slice(0, limit);
+  // Belt-and-braces: exact scope match on the parsed details too.
+  return input.scope ? events.filter((e) => e.scope === input.scope) : events;
 }
 
 // ---------------------------------------------------------------------------
