@@ -51,6 +51,19 @@ export const CHILD_ENV_DENYLIST: readonly string[] = [
   // reaches the agent shell — the key must be chat-scoped/capped/
   // revocable (see harness/harness2.ts).
   'ELUVIX_API_KEY',
+  // OPENAI_API_KEY / OPENAI_API_BASE: the scoped gateway key + gateway
+  // URL a `cai` (CrewsAIdarr) harness dispatch hands its child so the
+  // run's model calls flow back through Eluvix. The cai adapter is the
+  // ONE spawn site that may carry them, injected by direct assignment
+  // AFTER buildChildEnv returns (same pattern as MULTICA_TOKEN above).
+  // The ^OPENAI_ deny pattern already strips both everywhere —
+  // including an ambient OPENAI_API_BASE, which must never redirect a
+  // driven run away from the configured gateway — and the explicit
+  // entries document the single intended injection point. The key
+  // must be chat-scoped/capped/revocable with a distinct owner userId
+  // (see harness/cai.ts).
+  'OPENAI_API_KEY',
+  'OPENAI_API_BASE',
   // BAO_TOKEN / VAULT_TOKEN: the router uses them (secrets.ts) to fetch
   // upstream API keys from a Vault/Bao server. A spawned agent holding
   // one can read every SecretRef-stored upstream key (hunt-3 B-M5).

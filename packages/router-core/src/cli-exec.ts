@@ -64,6 +64,15 @@ export const MULTICA_CLI_BINARIES: readonly string[] = ['multica'];
  */
 export const PYTHON_CLI_BINARIES: readonly string[] = ['python3', 'python'];
 
+/**
+ * The CrewsAIdarr CLI binaries (kind 'cai'). The operator installs
+ * `cai` themselves (`pip install crewsaidarr` ships both the `cai`
+ * and `crewsaidarr` console scripts); Eluvix never bundles it. The
+ * harness spawns it via resolveCliExecutable with this allowlist
+ * only — a bare config value cannot name an arbitrary binary.
+ */
+export const CAI_CLI_BINARIES: readonly string[] = ['cai', 'crewsaidarr'];
+
 export interface ResolveCliExecutableOptions {
   /** Basenames that may execute (e.g. ANTIGRAVITY_CLI_BINARIES). */
   allowedBasenames: readonly string[];

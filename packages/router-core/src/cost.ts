@@ -78,9 +78,11 @@ export function isTrustedRemoteUpstream(upstream: UpstreamConfig): boolean {
 
 /**
  * Whether an endpoint string points at a loopback/LAN host (HTTP(S)
- * URLs only; anything else returns false).
+ * URLs only; anything else returns false). Exported for harness
+ * adapters that must decide whether a credential may be attached to
+ * a configured endpoint (e.g. the cai MCP passthrough).
  */
-function isLoopbackOrLanEndpoint(endpoint: string): boolean {
+export function isLoopbackOrLanEndpoint(endpoint: string): boolean {
   let host: string;
   try {
     host = new URL(endpoint.trim().toLowerCase()).hostname
@@ -152,6 +154,16 @@ export function isLocalUpstream(upstream: UpstreamConfig): boolean {
   if (upstream.type === 'harness' && upstream.harness?.kind === 'harness2') {
     return false;
   }
+  // CrewsAIdarr (kind 'cai') is cloud by default, fail closed: the
+  // driven agent is autonomous code steered by prompt text, its model
+  // calls go wherever the gateway routes them, and a shell-enabled run
+  // has the operator's full network reach. Locality is never derived
+  // from the cai:// scheme or a loopback gateway URL; the only way in
+  // is the operator's explicit providerIsLocal assertion, handled by
+  // the branch above.
+  if (upstream.type === 'harness' && upstream.harness?.kind === 'cai') {
+    return false;
+  }
   const endpoint = (upstream.endpoint || '').trim().toLowerCase();
   if (
     (upstream.harness?.embedded === true &&
@@ -216,6 +228,8 @@ export function isLoopbackUpstream(upstream: UpstreamConfig): boolean {
     return false;
   }
   if (upstream.type === 'harness' && upstream.harness?.kind === 'harness2') return false;
+  // cai: same fail-closed posture as harness2 (see isLocalUpstream).
+  if (upstream.type === 'harness' && upstream.harness?.kind === 'cai') return false;
   const endpoint = (upstream.endpoint || '').trim().toLowerCase();
   if (
     endpoint.startsWith('trueforge://') ||
