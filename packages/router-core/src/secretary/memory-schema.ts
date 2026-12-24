@@ -28,8 +28,6 @@ export const SECRETARY_MEMORY_TABLES_SQL = `
       captured_at TEXT NOT NULL,
       legacy_id TEXT
     );
-    CREATE INDEX IF NOT EXISTS idx_secretary_episodic_legacy
-      ON secretary_episodic(owner_id, legacy_id);
     CREATE INDEX IF NOT EXISTS idx_secretary_episodic_owner_scope
       ON secretary_episodic(owner_id, scope, captured_at DESC);
     CREATE TABLE IF NOT EXISTS secretary_semantic (
@@ -116,10 +114,12 @@ export function ensureSecretaryMemorySchema(db: MemorySchemaDb): { fts5: boolean
     const cols = db.prepare('PRAGMA table_info(secretary_episodic)').all() as Array<{ name: string }>;
     if (cols.length > 0 && !cols.some((c) => c.name === 'legacy_id')) {
       db.exec('ALTER TABLE secretary_episodic ADD COLUMN legacy_id TEXT');
-      db.exec(
-        'CREATE INDEX IF NOT EXISTS idx_secretary_episodic_legacy ON secretary_episodic(owner_id, legacy_id)'
-      );
     }
+    // Index only after the column exists (earlier Phase 1b DBs lack it;
+    // creating the index in the table DDL would throw before ALTER).
+    db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_secretary_episodic_legacy ON secretary_episodic(owner_id, legacy_id)'
+    );
   } catch { /* fresh schema above already carries the column */ }
   try {
     db.exec(SECRETARY_MEMORY_FTS_SQL);

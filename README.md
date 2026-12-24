@@ -173,7 +173,7 @@ docker compose --profile core --profile inference --profile harnesses --profile 
 Eluvix maintains a comprehensive test suite across the monorepo:
 
 ```bash
-# Test router core (85 active test files, 993 passing tests; 1 opt-in live-ollama smoke skip)
+# Test router core (85 active test files, 996 passing tests; 1 opt-in live-ollama smoke skip)
 npm --prefix packages/router-core test
 
 # Test Paperclip plugin & adapter packages (4 test files, 31 tests)
@@ -191,7 +191,7 @@ npm --prefix apps/desktop test
 # Run Golden Routing & Security Regression Eval Suite from CLI
 npx eluvix-eval run suite.json
 
-# Run full monorepo production build (builds only — run the test commands above to verify the suites; 132 passing Vitest files / 1393 tests + offline E2E)
+# Run full monorepo production build (builds only — run the test commands above to verify the suites; 132 passing Vitest files / 1396 tests + offline E2E)
 pnpm build
 ```
 

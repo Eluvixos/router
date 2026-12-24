@@ -51,6 +51,30 @@ export interface RecallBlock {
   capturedAt?: string;
 }
 
+/**
+ * Extract a stored capture date from an external provider entry,
+ * across the field spellings providers use. Undefined when the
+ * provider does not report one (age unprovable under a manifest).
+ */
+export function recallCapturedAt(entry: any): string | undefined {
+  const candidates = [
+    entry?.created_at, entry?.createdAt, entry?.updated_at, entry?.updatedAt,
+    entry?.timestamp, entry?.date, entry?.valid_at, entry?.validAt,
+    entry?.metadata?.created_at, entry?.metadata?.createdAt,
+    entry?.metadata?.timestamp, entry?.metadata?.date,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      const parsed = Date.parse(candidate);
+      if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+    } else if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      const ms = candidate < 10_000_000_000 ? candidate * 1000 : candidate;
+      return new Date(ms).toISOString();
+    }
+  }
+  return undefined;
+}
+
 export interface RecallResult {
   blocks: RecallBlock[];
   tokenEstimate: number;

@@ -219,6 +219,9 @@ export const SCOPE_TEMPLATES: Record<string, ScopeTemplate> = {
       { source: 'delegation', access: 'read', requiredScope: 'delegate' },
       { source: 'calendar', access: 'read', requiredScope: 'calendar' },
       { source: 'memory', access: 'read' },
+      // Project documents: knowledge recall is grant-checked before
+      // fetch; only non-private scopes carry this source.
+      { source: 'knowledge', access: 'read', requiredScope: 'memory' },
     ],
     tools: [
       { tool: 'report_get', maxCalls: 10, approval: 'none', requiredScope: 'report' },
@@ -337,6 +340,7 @@ export const SCOPE_TEMPLATES: Record<string, ScopeTemplate> = {
       { source: 'reminders', access: 'read', requiredScope: 'reminders' },
       { source: 'approvals', access: 'read', requiredScope: 'domain-write' },
       { source: 'memory', access: 'read' },
+      { source: 'knowledge', access: 'read', requiredScope: 'memory' },
     ],
     tools: [
       { tool: 'briefing_get', maxCalls: 5, approval: 'none', requiredScope: 'report' },
