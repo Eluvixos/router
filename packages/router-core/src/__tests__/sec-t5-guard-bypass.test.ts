@@ -267,6 +267,18 @@ describe('M-12: privacy guard pattern coverage', () => {
     expect(b.types).toContain('api_key');
   });
 
+  it('detects short elx_ keys (floor aligned with output-guard {8,})', () => {
+    // 16 chars after the prefix: below the old {20,} floor, so this
+    // sailed past the PII guard while output-guard redacted it.
+    const shortKey = 'elx_' + 'secret_token_123';
+    const { types, redacted } = scanAndMaskPii(`key: ${shortKey} end`, {
+      enabled: true,
+      action: 'anonymize'
+    } as any);
+    expect(types).toContain('api_key');
+    expect(redacted).not.toContain(shortKey);
+  });
+
   it('detects JWTs', () => {
     const jwt =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c';
