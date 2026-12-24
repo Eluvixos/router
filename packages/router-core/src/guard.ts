@@ -327,15 +327,38 @@ export function extractDecodedCandidates(text: string): string[] {
       out.push(trimmed);
     }
   };
-  const b64re = /[A-Za-z0-9+/=_-]{24,}/g;
-  for (const m of text.match(b64re) || []) {
-    if (out.length >= MAX_DECODED_CANDIDATES) break;
-    const cleaned = m.replace(/=+$/, '');
-    if (cleaned.length % 4 === 1) continue; // cannot be valid base64
+  // Linear scan for base64-ish runs (CodeQL polynomial-regex: a
+  // {24,} class containing '=' rescans long '=' runs quadratically).
+  // Runs are capped before decoding; all-'=' runs carry no payload.
+  const isB64Char = (c: number) =>
+    (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) ||
+    (c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2f ||
+    c === 0x3d || c === 0x5f || c === 0x2d;
+  const isAlnum = (c: number) =>
+    (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39);
+  let runStart = -1;
+  let runHasAlnum = false;
+  const flushRun = (end: number) => {
+    if (runStart < 0 || end - runStart < 24 || !runHasAlnum) return;
+    const m = text.slice(runStart, Math.min(end, runStart + MAX_DECODED_CHARS * 2));
+    let cleanedEnd = m.length;
+    while (cleanedEnd > 0 && m.charCodeAt(cleanedEnd - 1) === 0x3d) cleanedEnd--;
+    if (cleanedEnd % 4 === 1) return; // cannot be valid base64
     try {
       push(Buffer.from(m, 'base64').toString('utf8'));
     } catch {
       /* not decodable — ignore */
+    }
+  };
+  for (let i = 0; i <= text.length; i++) {
+    const c = i < text.length ? text.charCodeAt(i) : 0;
+    if (i < text.length && isB64Char(c)) {
+      if (runStart < 0) { runStart = i; runHasAlnum = false; }
+      if (isAlnum(c)) runHasAlnum = true;
+    } else if (runStart >= 0) {
+      flushRun(i);
+      runStart = -1;
+      if (out.length >= MAX_DECODED_CANDIDATES) break;
     }
   }
   const hexre = /\b(?:[0-9a-fA-F]{2}){12,}\b/g;

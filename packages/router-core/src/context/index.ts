@@ -25,6 +25,8 @@ import type { ContextProvider, MemoryConfig, RecallBlock } from './types.js';
 
 export const MEMORY_BLOCK_START = '<eluvix-memory>';
 export const MEMORY_BLOCK_END = '</eluvix-memory>';
+export const CONTEXT_BLOCK_START = '<eluvix-context>';
+export const CONTEXT_BLOCK_END = '</eluvix-context>';
 
 /**
  * Escape the block delimiters inside recalled memory text (security audit
@@ -106,10 +108,21 @@ export function stripMemoryFromMessages(messages: ChatMessage[]): ChatMessage[] 
   // exactly one block. (Transcripts formatted by pre-fix code and
   // replayed by a client can still contain unescaped blocks; those are
   // stripped only up to their first closing tag, as before.)
-  const regex = new RegExp(`${MEMORY_BLOCK_START}[\\s\\S]*?${MEMORY_BLOCK_END}\\s*`, 'g');
+  // Secretary manifest recall renders <eluvix-context> packets instead
+  // of <eluvix-memory>; cloud strip must remove both or recalled text
+  // egresses intact (Greptile P1). Packet text is delimiter-escaped at
+  // format time, so the first literal closing tag is the real one.
+  const regex = new RegExp(
+    `(?:${MEMORY_BLOCK_START}[\\s\\S]*?${MEMORY_BLOCK_END}|${CONTEXT_BLOCK_START}[\\s\\S]*?${CONTEXT_BLOCK_END})\\s*`,
+    'g'
+  );
   const result: ChatMessage[] = [];
   for (const m of messages) {
-    if (m.role === 'system' && typeof m.content === 'string' && m.content.includes(MEMORY_BLOCK_START)) {
+    if (
+      m.role === 'system' &&
+      typeof m.content === 'string' &&
+      (m.content.includes(MEMORY_BLOCK_START) || m.content.includes(CONTEXT_BLOCK_START))
+    ) {
       const cleaned = m.content.replace(regex, '').trim();
       if (cleaned.length > 0) {
         result.push({ ...m, content: cleaned });

@@ -41,8 +41,9 @@ import { gateTextForMemory, scanAndMaskPii, checkPromptHeuristics } from './guar
 // (applyPrivacyGuard/scanAndMaskPii/validateChatPrompt) are therefore
 // intentionally not re-added here.
 import { clampMaxTokens, clampTemperature } from './sampling.js';
-import { mintScopeManifest, type ScopeManifest } from './secretary/manifest.js';
+import { mintScopeManifest, projectSourceFields, type ScopeManifest } from './secretary/manifest.js';
 import { checkToolGrant } from './secretary/assembler.js';
+import { captureEpisodicBestEffort, getSecretaryMemoryCore } from './secretary/memory-core.js';
 import { runEvalSuite, STARTER_GOLDEN_EVAL_SUITES } from './evals.js';
 import { readCappedBytes, readCappedJson, readCappedText } from './fetch-policy.js';
 
@@ -726,6 +727,32 @@ export const ELUVIX_MCP_TOOLS: McpToolDefinition[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'eluvix_secretary_memory',
+    description:
+      'Secretary memory core (Phase 1b), propose-only: propose a semantic candidate or procedural rule for tap promotion, list the promotion queue, or list the debrief backlog. Decide/promote/forget are tap-only and deliberately have no MCP tool.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['propose-candidate', 'propose-rule', 'list-candidates', 'list-debrief', 'extract'] },
+        scope: { type: 'string', description: 'Secretary scope (default personal).' },
+        subject: { type: 'string' },
+        predicate: { type: 'string' },
+        object: { type: 'string' },
+        confidence: { type: 'number' },
+        ruleKey: { type: 'string' },
+        ruleText: { type: 'string' },
+      },
+      required: ['action'],
+    },
+    annotations: {
+      title: 'Secretary Memory (propose-only)',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
 ];
 
 export const ELUVIX_MCP_RESOURCES = [
@@ -1065,6 +1092,13 @@ function executeMemoryStore(
     content: gated.text,
     metadata: { source: 'mcp_tool', ...(provenance ? provenance.meta : {}) },
   });
+  captureEpisodicBestEffort({
+    ownerId: userId,
+    scope: typeof args.scope === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.scope) ? args.scope : 'personal',
+    source: 'mcp-memory-store',
+    text: gated.text,
+    legacyId: stored?.id,
+  });
   return mcpTextResult({
     stored: Boolean(stored),
     action: gated.action,
@@ -1146,6 +1180,8 @@ async function executeMcpToolCall(
         const briefing = await composeBriefing({
           config: ctx.config?.briefings,
           manifest: gate.manifest,
+          userId,
+          captureEpisodic: !isPeek,
           assemblerAudit: (event) => ctx.router.auditAssemblerEvent(event),
           progressReport: () =>
             ctx.router.progressReport({
@@ -1188,10 +1224,14 @@ async function executeMcpToolCall(
         const svc = createCalendarService({ store: createDbCalendarStore(getDb()) });
         if (args.action === 'list') {
           return mcpTextResult({
-            events: svc.listEvents(userId, {
-              from: typeof args.from === 'string' ? args.from : undefined,
-              to: typeof args.to === 'string' ? args.to : undefined,
-            }),
+            events: projectSourceFields(
+              gate.manifest,
+              'calendar',
+              svc.listEvents(userId, {
+                from: typeof args.from === 'string' ? args.from : undefined,
+                to: typeof args.to === 'string' ? args.to : undefined,
+              }) as unknown as Array<Record<string, unknown>>
+            ),
           });
         }
         if (args.action === 'create') {
@@ -1292,6 +1332,50 @@ async function executeMcpToolCall(
         return mcpTextResult({ error: 'action must be list or propose' }, true);
       } catch (err) {
         return mcpTextResult({ error: err instanceof Error ? err.message : 'approvals failed' }, true);
+      }
+    }
+    case 'eluvix_secretary_memory': {
+      const scope =
+        typeof args.scope === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(args.scope)
+          ? args.scope
+          : 'personal';
+      const gate = secretaryManifestGate(scope, 'secretary_memory_propose');
+      if ('refusal' in gate) return mcpTextResult({ error: gate.refusal }, true);
+      try {
+        const core = getSecretaryMemoryCore();
+        if (args.action === 'propose-candidate') {
+          return mcpTextResult(
+            core.proposeSemanticCandidate({
+              ownerId: userId, scope,
+              subject: String(args.subject ?? ''),
+              predicate: String(args.predicate ?? ''),
+              object: String(args.object ?? ''),
+              confidence: typeof args.confidence === 'number' ? args.confidence : undefined,
+              source: 'manual-propose',
+            })
+          );
+        }
+        if (args.action === 'propose-rule') {
+          return mcpTextResult(
+            core.proposeProceduralRule({
+              ownerId: userId, scope,
+              ruleKey: String(args.ruleKey ?? ''),
+              ruleText: String(args.ruleText ?? ''),
+            })
+          );
+        }
+        if (args.action === 'list-candidates') {
+          return mcpTextResult({ candidates: core.listSemantic({ ownerId: userId, scope, status: 'candidate' }) });
+        }
+        if (args.action === 'list-debrief') {
+          return mcpTextResult({ debrief: core.listDebrief({ ownerId: userId, scope }) });
+        }
+        if (args.action === 'extract') {
+          return mcpTextResult(await core.extractSemanticCandidates({ ownerId: userId, scope }));
+        }
+        return mcpTextResult({ error: 'action must be propose-candidate, propose-rule, list-candidates, list-debrief, or extract' }, true);
+      } catch (err) {
+        return mcpTextResult({ error: err instanceof Error ? err.message : 'memory core failed' }, true);
       }
     }
     case 'eluvix_route_chat': {
@@ -2402,6 +2486,8 @@ export async function handleEluvixMcpMessage(
           });
           const briefing = await composeBriefing({
             config: ctx.config?.briefings,
+            userId,
+            captureEpisodic: false,
             progressReport: () =>
               ctx.router.progressReport({
                 userId,

@@ -174,6 +174,7 @@ const READ_TOOLS: TemplateTool[] = [
   { tool: 'reminders_list', maxCalls: 20, approval: 'none', requiredScope: 'reminders' },
   { tool: 'approvals_list', maxCalls: 20, approval: 'none', requiredScope: 'domain-write' },
   { tool: 'secretary_remember_preference', maxCalls: 10, approval: 'none', requiredScope: 'memory' },
+  { tool: 'secretary_memory_propose', maxCalls: 20, approval: 'none', requiredScope: 'memory' },
 ];
 const REMINDER_WRITE_TOOLS: TemplateTool[] = [
   { tool: 'reminders_create', maxCalls: 10, approval: 'none', requiredScope: 'reminders' },
@@ -218,6 +219,9 @@ export const SCOPE_TEMPLATES: Record<string, ScopeTemplate> = {
       { source: 'delegation', access: 'read', requiredScope: 'delegate' },
       { source: 'calendar', access: 'read', requiredScope: 'calendar' },
       { source: 'memory', access: 'read' },
+      // Project documents: knowledge recall is grant-checked before
+      // fetch; only non-private scopes carry this source.
+      { source: 'knowledge', access: 'read', requiredScope: 'memory' },
     ],
     tools: [
       { tool: 'report_get', maxCalls: 10, approval: 'none', requiredScope: 'report' },
@@ -336,6 +340,7 @@ export const SCOPE_TEMPLATES: Record<string, ScopeTemplate> = {
       { source: 'reminders', access: 'read', requiredScope: 'reminders' },
       { source: 'approvals', access: 'read', requiredScope: 'domain-write' },
       { source: 'memory', access: 'read' },
+      { source: 'knowledge', access: 'read', requiredScope: 'memory' },
     ],
     tools: [
       { tool: 'briefing_get', maxCalls: 5, approval: 'none', requiredScope: 'report' },
@@ -920,4 +925,192 @@ export function isManifestActive(
     verifyManifestSignature(manifest, signingKey) &&
     Date.parse(manifest.expiresAt) > now.getTime()
   );
+}
+
+/**
+ * Re-intersect a stored/supplied manifest with the presenting
+ * credential's scopes (Greptile P1: reused manifests bypassed key
+ * limits). Two keys may share a userId with different domain/feature
+ * grants; a manifest minted by the broader key must not widen the
+ * narrower one. Private scopes fail closed when their domain grant is
+ * absent (same rule as mint); other grants the credential cannot prove
+ * are dropped with notices. The narrowed copy is re-signed server-side
+ * under the same manifest id (tool-budget counters key on the id);
+ * the stored manifest is unchanged, so every reuse re-intersects.
+ */
+export function intersectManifestWithCredential(input: {
+  manifest: ScopeManifest;
+  scopes?: string[];
+  signingKey?: string;
+}): MintManifestResult {
+  const { manifest, scopes } = input;
+  const template = SCOPE_TEMPLATES[manifest.scope];
+  const notices: string[] = [];
+  if (template?.requiredDomain && !hasDomainGrant(scopes, template.requiredDomain)) {
+    const message =
+      `Manifest ${manifest.id} is scope '${manifest.scope}', which requires the ` +
+      `domain:${template.requiredDomain} grant this credential does not hold; refusing reuse.`;
+    throw new ManifestError('scope_not_granted', message, [message]);
+  }
+  const templateSources = new Map((template?.sources ?? []).map((s) => [s.source, s]));
+  const readableSources = manifest.readableSources.filter((grant) => {
+    const t = templateSources.get(grant.source);
+    const requiredDomain = t?.requiredDomain ?? grant.domain;
+    if (requiredDomain && !hasDomainGrant(scopes, requiredDomain)) {
+      notices.push(`source ${grant.source} dropped on reuse: domain:${requiredDomain} not granted`);
+      return false;
+    }
+    if (t?.requiredScope && !hasFeatureScope(scopes, t.requiredScope)) {
+      notices.push(`source ${grant.source} dropped on reuse: ${t.requiredScope} scope not granted`);
+      return false;
+    }
+    if (!t && !(scopes ?? []).includes('*')) {
+      notices.push(`source ${grant.source} dropped on reuse: not in the ${manifest.scope} template`);
+      return false;
+    }
+    return true;
+  });
+  const templateTools = new Map((template?.tools ?? []).map((t) => [t.tool, t]));
+  const callableTools = manifest.callableTools.filter((grant) => {
+    const t = templateTools.get(grant.tool);
+    if (t?.requiredScope && !hasFeatureScope(scopes, t.requiredScope)) {
+      notices.push(`tool ${grant.tool} dropped on reuse: ${t.requiredScope} scope not granted`);
+      return false;
+    }
+    if (!t && !(scopes ?? []).includes('*')) {
+      notices.push(`tool ${grant.tool} dropped on reuse: not in the ${manifest.scope} template`);
+      return false;
+    }
+    return true;
+  });
+  const templatePartitions = new Map(
+    (template?.readPartitions ?? []).map((p) => [p.partition, p])
+  );
+  const partitionDomain = (partition: string): string | undefined =>
+    templatePartitions.get(partition)?.requiredDomain ??
+    (partition.startsWith('domain:')
+      ? partition.slice('domain:'.length)
+      : partition === 'health' || partition === 'family'
+        ? partition
+        : undefined);
+  const readPartitions = manifest.memory.readPartitions.filter((partition) => {
+    const domain = partitionDomain(partition);
+    if (domain && !hasDomainGrant(scopes, domain)) {
+      notices.push(`partition ${partition} dropped on reuse: domain:${domain} not granted`);
+      return false;
+    }
+    return true;
+  });
+  const writeDomain = partitionDomain(manifest.memory.writePartition);
+  if (writeDomain && !hasDomainGrant(scopes, writeDomain)) {
+    const message =
+      `Manifest ${manifest.id} writes to the '${manifest.memory.writePartition}' partition, ` +
+      `which requires domain:${writeDomain}; refusing reuse under this credential.`;
+    throw new ManifestError('scope_not_granted', message, [message]);
+  }
+  if (notices.length === 0) return { manifest, notices };
+  const narrowed: ScopeManifest = {
+    ...manifest,
+    readableSources,
+    callableTools,
+    memory: { ...manifest.memory, readPartitions },
+    signature: '',
+  };
+  narrowed.signature = signManifest(narrowed, input.signingKey);
+  return { manifest: narrowed, notices };
+}
+
+/**
+ * Project rows to a source grant's field limit (e.g. health calendar
+ * grants only title/startsAt/endsAt — notes/location/remoteHref must
+ * not reach the model). No manifest or no field limit = rows unchanged.
+ */
+export function projectSourceFields<T extends Record<string, unknown>>(
+  manifest: ScopeManifest | undefined,
+  source: string,
+  rows: T[]
+): Array<Partial<T>> {
+  const fields = manifest?.readableSources.find((s) => s.source === source)?.fields;
+  if (!fields || fields.length === 0) return rows;
+  return rows.map((row) => {
+    const projected: Partial<T> = {};
+    for (const field of fields) {
+      if (field in row) projected[field as keyof T] = row[field as keyof T];
+    }
+    return projected;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Per-manifest tool-call budget (persisted; Greptile P1: tool limits
+// reset between turns). Counters live in secretary_manifest_tool_calls
+// keyed by manifest id, charged atomically BEFORE execution so per-tool
+// maxCalls and budget.maxToolCalls hold across requests/turns reusing
+// the same manifest. A failed execution still consumes its charge:
+// the budget is an abuse limit, not a success counter.
+// ---------------------------------------------------------------------------
+
+function ensureToolCallTable(db: SqliteDb): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS secretary_manifest_tool_calls (
+      manifest_id TEXT NOT NULL,
+      tool TEXT NOT NULL,
+      calls INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (manifest_id, tool)
+    );
+  `);
+}
+
+export function loadManifestToolCallCounts(
+  manifestId: string,
+  db: SqliteDb = getDb()
+): Record<string, number> {
+  ensureToolCallTable(db);
+  const rows = db
+    .prepare('SELECT tool, calls FROM secretary_manifest_tool_calls WHERE manifest_id = ?')
+    .all(manifestId) as Array<{ tool: string; calls: number }>;
+  return Object.fromEntries(rows.map((r) => [r.tool, Number(r.calls) || 0]));
+}
+
+export type ToolChargeVerdict =
+  | { allowed: true; counts: Record<string, number> }
+  | { allowed: false; code: 'tool_budget_exceeded'; message: string; counts: Record<string, number> };
+
+/**
+ * Atomically check + charge one tool call against the manifest's
+ * per-tool maxCalls and total budget. BEGIN IMMEDIATE serializes
+ * concurrent requests reusing the same manifest id.
+ */
+export function chargeManifestToolCall(
+  manifest: ScopeManifest,
+  tool: string,
+  db: SqliteDb = getDb()
+): ToolChargeVerdict {
+  ensureToolCallTable(db);
+  const grant = manifest.callableTools.find((t) => t.tool === tool);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const counts = loadManifestToolCallCounts(manifest.id, db);
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    if (!grant || (counts[tool] ?? 0) >= grant.maxCalls || total >= manifest.budget.maxToolCalls) {
+      db.exec('ROLLBACK');
+      return {
+        allowed: false,
+        code: 'tool_budget_exceeded',
+        message: `Tool '${tool}' call budget exhausted under manifest ${manifest.id}.`,
+        counts,
+      };
+    }
+    db.prepare(
+      `INSERT INTO secretary_manifest_tool_calls (manifest_id, tool, calls)
+       VALUES (?, ?, 1)
+       ON CONFLICT(manifest_id, tool) DO UPDATE SET calls = calls + 1`
+    ).run(manifest.id, tool);
+    db.exec('COMMIT');
+    counts[tool] = (counts[tool] ?? 0) + 1;
+    return { allowed: true, counts };
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* already committed/rolled back */ }
+    throw err;
+  }
 }

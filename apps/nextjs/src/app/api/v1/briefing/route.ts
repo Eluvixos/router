@@ -110,6 +110,9 @@ export async function GET(req: Request) {
   const briefing = await composeBriefing({
     config: config?.briefings,
     manifest,
+    userId: identity.userId,
+    captureEpisodic: !isPeek,
+    debriefSurfaceThreshold: config?.secretary?.memory?.debriefSurfaceThreshold,
     assemblerAudit: (event) => router.auditAssemblerEvent(event),
     progressReport: () =>
       router.progressReport({

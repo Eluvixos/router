@@ -5,7 +5,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedText } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -449,7 +450,8 @@ export class MemPalaceContextProvider implements ContextProvider {
               uri: mempalaceEntryUri(entry, wing),
               text: sliced,
               score: typeof entry?.similarity === 'number' ? entry.similarity : undefined,
-              level: 'L1'
+              level: 'L1',
+              capturedAt: recallCapturedAt(entry)
             });
             usedTokens += Math.ceil(sliced.length / 4);
           }
@@ -459,7 +461,8 @@ export class MemPalaceContextProvider implements ContextProvider {
           uri: mempalaceEntryUri(entry, wing),
           text,
           score: typeof entry?.similarity === 'number' ? entry.similarity : undefined,
-          level: 'L1'
+          level: 'L1',
+          capturedAt: recallCapturedAt(entry)
         });
         usedTokens += est;
       }

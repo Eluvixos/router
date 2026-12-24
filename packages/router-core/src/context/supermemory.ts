@@ -6,7 +6,8 @@ import {
   type MemoryConfig,
   type RecallBlock,
   type RecallResult,
-  type RequestScope
+  type RequestScope,
+  recallCapturedAt
 } from './types.js';
 import { readCappedJson } from '../fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
@@ -107,7 +108,8 @@ export class SupermemoryContextProvider implements ContextProvider {
             uri: item.id ? `supermemory://${scope.userId}/${item.id}` : `supermemory://${scope.userId}`,
             text,
             score: typeof c.score === 'number' ? c.score : 0.8,
-            level: 'L1'
+            level: 'L1',
+            capturedAt: recallCapturedAt(item) ?? recallCapturedAt(c)
           });
           if (usedTokens >= budgetTokens) break;
         }
