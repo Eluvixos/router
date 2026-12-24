@@ -1606,12 +1606,14 @@ export function createSecretaryMemoryCore(
           "SELECT id FROM secretary_episodic WHERE owner_id = ? AND source IN ('rest-memory','mcp-memory-store')"
         ).all(ownerId) as Array<{ id: string }>).map((r) => r.id);
       } else if (input.query && input.query.trim().length >= 3) {
-        const like = `%${likeEscape(input.query.trim())}%`;
+        // Exact-text match, one episode: deleting one legacy note must
+        // not erase other notes/scopes that merely contain its text.
         ids = (db.prepare(
           `SELECT id FROM secretary_episodic
             WHERE owner_id = ? AND source IN ('rest-memory','mcp-memory-store')
-              AND text LIKE ? ESCAPE '\\'`
-        ).all(ownerId, like) as Array<{ id: string }>).map((r) => r.id);
+              AND text = ?
+            ORDER BY captured_at ASC LIMIT 1`
+        ).all(ownerId, input.query.trim()) as Array<{ id: string }>).map((r) => r.id);
       }
       const deleted = deleteEpisodicIds(ids);
       if (deleted.episodic > 0) {
