@@ -192,7 +192,9 @@ function makeFixture(
     apiKey: created.key,
     harness: {
       kind: 'cai',
-      command: ['node', scriptPath, recordPath, scenarioPath],
+      // process.execPath, not bare 'node': findOnPath skips group/world-writable
+      // PATH dirs (CI toolcache), so the trust gate cannot resolve 'node' there.
+      command: [process.execPath, scriptPath, recordPath, scenarioPath],
       cai: { repoPath: repo },
       ...harnessOverrides
     }

@@ -212,14 +212,19 @@ function isInsideDir(candidate: string, dir: string): boolean {
 function readGitBranch(gitPath: string): string | null {
   try {
     let gitDir = gitPath;
+    // gitPath is a canonicalised repo ancestor + '.git' (validateCaiRepo);
+    // operator-configured repo, not request input.
+    // codeql[js/path-injection]
     const stat = fs.statSync(gitPath);
     if (stat.isFile()) {
       // Linked worktree: `.git` is a file containing `gitdir: <path>`.
+      // codeql[js/path-injection]
       const content = fs.readFileSync(gitPath, 'utf8').trim();
       const match = content.match(/^gitdir:\s*(.+)$/m);
       if (!match) return null;
       gitDir = path.resolve(path.dirname(gitPath), match[1].trim());
     }
+    // codeql[js/path-injection]
     const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
     const ref = head.match(/^ref:\s*refs\/heads\/(.+)$/);
     return ref ? ref[1] : null;
@@ -251,6 +256,9 @@ export function validateCaiRepo(repoPath: string): CaiRepoInfo {
   }
   let stat: fs.Stats;
   try {
+    // canonical is the realpath of the operator-configured repo path;
+    // state-dir denial + git-work-tree checks follow before any use.
+    // codeql[js/path-injection]
     stat = fs.statSync(canonical);
   } catch {
     throw new Error(`cai target repo does not exist: ${raw}`);
@@ -274,6 +282,7 @@ export function validateCaiRepo(repoPath: string): CaiRepoInfo {
   let dir = canonical;
   for (;;) {
     const gitPath = path.join(dir, '.git');
+    // codeql[js/path-injection]
     if (fs.existsSync(gitPath)) {
       return { root: dir, cwd: canonical, branch: readGitBranch(gitPath) };
     }
@@ -508,10 +517,31 @@ export function runCaiProcess(input: {
   timeoutMs: number;
   clientSignal?: AbortSignal;
 }): Promise<CaiRunOutcome> {
+  // Spawn-boundary gate, re-checked here so this exported entry point is
+  // safe regardless of caller: the binary must resolve through
+  // resolveCliExecutable's allowlist (cai binaries; `node` only under the
+  // explicit test-agents opt-in), and cwd must canonicalise to an
+  // existing directory. Callers already resolved both; re-resolving the
+  // canonical paths is idempotent.
+  const allowTestAgents = process.env.ELUVIX_ALLOW_TEST_AGENTS === '1';
+  const resolvedBin = resolveCliExecutable(input.bin, {
+    allowedBasenames: allowTestAgents ? [...CAI_CLI_BINARIES, 'node'] : CAI_CLI_BINARIES
+  });
+  // codeql[js/path-injection]
+  const canonicalCwd = fs.realpathSync(input.cwd);
+  // codeql[js/path-injection]
+  if (!fs.statSync(canonicalCwd).isDirectory()) {
+    throw new Error(`cai cwd is not a directory: ${input.cwd}`);
+  }
   return new Promise<CaiRunOutcome>((resolve, reject) => {
     const startedAt = Date.now();
-    const child = spawn(input.bin, input.argv, {
-      cwd: input.cwd,
+    // resolvedBin is the canonical path returned by the allowlist gate
+    // above (denied dirs refused, shell: false, argv array).
+    // codeql[js/command-line-injection]
+    const child = spawn(resolvedBin, input.argv, {
+      // canonicalCwd is the realpath-verified repo directory above.
+      // codeql[js/path-injection]
+      cwd: canonicalCwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: input.env,
       shell: false
@@ -716,11 +746,20 @@ function runGit(
 ): Promise<string | null> {
   const gitBin = resolveGitBin();
   if (!gitBin) return Promise.resolve(null);
+  // repoRoot is the canonical work-tree root from validateCaiRepo.
+  let canonicalRoot: string;
+  try {
+    // codeql[js/path-injection]
+    canonicalRoot = fs.realpathSync(repoRoot);
+  } catch {
+    return Promise.resolve(null);
+  }
   return new Promise(resolve => {
     execFile(
       gitBin,
       args,
-      { cwd: repoRoot, timeout: 30000, maxBuffer, env: buildChildEnv() },
+      // codeql[js/path-injection]
+      { cwd: canonicalRoot, timeout: 30000, maxBuffer, env: buildChildEnv() },
       (err, stdout) => {
         if (err) {
           resolve(null);
