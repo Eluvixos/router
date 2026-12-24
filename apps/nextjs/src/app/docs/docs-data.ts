@@ -278,13 +278,13 @@ pnpm dev`,
     category: 'Agent Ecosystem',
     icon: '🤖',
     badge: 'NEW',
-    summary: 'Orchestrate stateful multi-turn agent loops with TrueForge, OpenHands, Mastra, Letta, A2A, opencode, ACP, Hermes, and Multica, protected by the Loop Guard firewall.',
+    summary: 'Orchestrate stateful multi-turn agent loops with TrueForge, OpenHands, Mastra, Letta, A2A, opencode, ACP, Hermes, Multica, and CrewsAIdarr (cai), protected by the Loop Guard firewall.',
     content: {
-      overview: 'Traditional LLM routers are purely reactive. Eluvix integrates 9 Agent Harnesses—runtimes that manage autonomous execution loops, tool calling, human-in-the-loop approvals, and sub-agent spawning.',
+      overview: 'Traditional LLM routers are purely reactive. Eluvix integrates 10 Agent Harnesses—runtimes that manage autonomous execution loops, tool calling, human-in-the-loop approvals, and sub-agent spawning.',
       subsections: [
         {
           title: 'Supported Agent Harnesses',
-          body: 'Eluvix provides native protocol adapters for 9 self-hosted and federated agent runtimes:',
+          body: 'Eluvix provides native protocol adapters for 10 self-hosted and federated agent runtimes:',
           table: {
             headers: ['Harness Kind', 'Default Port', 'Protocol & Primary Use Case'],
             rows: [
@@ -297,6 +297,7 @@ pnpm dev`,
               ['acp', 'stdio', 'Agent Client Protocol JSON-RPC 2.0 over stdio (e.g. Goose, Zed agents)'],
               ['hermes', ':8642', 'Lightweight OpenAI-compatible multi-step tool loop'],
               ['multica', ':8080', 'Dispatch work to Multica agents: create issue, assign agent, poll runs, steer — CLI-spawn, review-gated'],
+              ['cai', 'stdio', 'CrewsAIdarr driven runs in a git repo: one task per spawn, real diff returned, shell denied by default'],
             ],
           },
         },
@@ -403,6 +404,33 @@ asyncio.run(main())
 #   ).lightweight()
 # NOTE: no Authorization/api_key parameter exists — this cannot
 # authenticate to the Eluvix gateway (:3588) or desktop daemon.`,
+          },
+        },
+        {
+          title: 'CrewsAIdarr (cai) Harness — Driven Coding Runs in a Git Repo',
+          body: 'The cai kind (model harness/cai) drives the operator-installed cai CLI (CrewsAIdarr, the aider fork; pip install crewsaidarr — Eluvix never bundles it) as a one-shot batch agent in a real git repo: one task per spawn (cai --message … --yes --no-check-update --no-auto-commits), argv arrays only, cwd canonicalised to the target repo (symlink aliases resolve to the same root; Eluvix state directories are refused). The run model calls flow back through this gateway: the child environment is the scrubbed buildChildEnv plus exactly OPENAI_API_BASE (gatewayUrl, default http://127.0.0.1:3588/api/v1 — never the :3580 redirect listener) and one scoped elx_ key from the upstream apiKey, injected into the direct child only. The key must be chat-scoped, spend-capped, and owned by a distinct userId; the admin password, unknown keys, and wrong-scope keys are refused. Approvals: --yes pre-approves file tools only (cai --yes explicitly excludes CLI commands); shell is denied unless harness.cai.allowShell is set (--yes-always-commands; --yolo is never emitted and is rejected in operator args); orchestrate/delegate are stripped from autoApproveTools unless allowOrchestrate; auto-commit is off so the working-tree diff is reviewed before anything lands; read-only maps to --dry-run. The git diff is the source of truth — cai exit code is not a pass/fail signal (a dead gateway retries ~72s then exits 0 with no edits), so the adapter snapshots git status before/after and reports per-file results; exit 0 with an empty diff is reported as no-edits. Usage is measured from request_logs by key owner over the run window and disclosed as such; unmeasured usage reports zeros, never estimates. Response headers X-Eluvix-Cai-Files-Changed, X-Eluvix-Cai-Exit-Code, X-Eluvix-Cai-Repo. Batch timeout timeoutMs defaults to 15m (bounded 1m–1h) with SIGTERM then SIGKILL; stdout is capped at 8 MiB. The Phase 3 MCP seam is available via harness.mcpServers (passed through a 0600 temp file, key header only for loopback/LAN endpoints) or harness.cai.mcpEnabled (local eluvix-mcp stdio for the key owner), so driven runs recall/store memory through the T5 gate. Locality is cloud by default, fail closed; providerIsLocal true is the operator assertion for local-only egress. Live verification is operator-run: see docs/cai-harness-runbook.md (not yet run live).',
+          code: {
+            language: 'json',
+            content: `// Upstream entry (model: "harness/cai"). The apiKey is a
+// chat-scoped, spend-capped elx_ key with its own owner userId —
+// a SecretRef is preferred.
+{
+  "id": "cai-1",
+  "name": "CrewsAIdarr",
+  "type": "harness",
+  "endpoint": "cai://local",
+  "models": ["harness/cai"],
+  "apiKey": "env:CAI_HARNESS_ELX_KEY",
+  "harness": {
+    "kind": "cai",
+    "approvals": "auto-approve-readonly",
+    "cai": {
+      "repoPath": "/home/operator/src/my-repo",
+      "model": "openai/auto",
+      "mcpEnabled": true
+    }
+  }
+}`,
           },
         },
         {

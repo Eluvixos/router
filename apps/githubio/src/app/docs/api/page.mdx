@@ -129,6 +129,10 @@ Authorization: Bearer <ADMIN_PASSWORD_OR_NAMED_KEY>
 - `X-Eluvix-Rerank-Model`: Model identifier that scored a `/api/v1/rerank` request.
 - `X-Eluvix-Harness2-Run`: Harness² deep/batch dispatch run id (`h2-...`) when the `harness/harness2` upstream served the request; artifacts (`summary.json`, selected run directory) live under the configured runs dir.
 - `X-Eluvix-Harness2-Usage`: `reported` when Harness² run artifacts expose usage/cost, otherwise `unknown` — token counts are not exposed by the artifacts and are never invented.
+- `X-Eluvix-Cai-Files-Changed`: Number of working-tree files the driven `cai` run changed, from the before/after `git status` diff — the diff, not the exit code, is the result signal.
+- `X-Eluvix-Cai-Exit-Code`: The `cai` child exit code (`null` when terminated by signal). Exit `0` with zero files changed means no edits, not success.
+- `X-Eluvix-Cai-Repo`: URL-encoded canonical target repo root for the driven run.
+- `X-Eluvix-Cai-Timed-Out`: `true` when the run hit its batch timeout and was terminated (SIGTERM, then SIGKILL).
 - `X-Eluvix-Prompt`: Resolved versioned Prompt Registry template (`<id>@v<version>`) when `X-Eluvix-Prompt` or `metadata.promptRef` is supplied.
 - `X-Eluvix-Audit-Chain-Valid`: Cryptographic SHA-256 hash-chain verification status (`true` / `false`) on `GET /api/v1/audit?verify=1`.
 - `X-Eluvix-ZTAgent-Mode`, `X-Eluvix-ZTAgent-Decision`, `X-Eluvix-ZTAgent-Contained`: Zero-Trust pre-execution gate mode (`observe` / `inline` / `enforced`), verdict (`allow` / `warn` / `block` / `contain`), and containment flag.
