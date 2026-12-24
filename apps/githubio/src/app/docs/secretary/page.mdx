@@ -68,7 +68,7 @@ curl -sS -X POST "https://127.0.0.1:3588/api/v1/briefing/speak" \
 
 ### Idempotent Briefing Scheduler
 
-`@eluvix/router-core/briefing-scheduler` persists delivered slots in SQLite (`briefing_deliveries`) keyed by `(userId, YYYY-MM-DDTHH:MM@timezone)` so each scheduled briefing fires **at most once** even across restarts. Signed `briefing.ready` webhooks refuse unsigned non-loopback delivery.
+`@eluvix/router-core/briefing-scheduler` persists delivered slots in SQLite (`briefing_deliveries`) keyed by `(userId, YYYY-MM-DDTHH:MM@timezone)` so each scheduled briefing fires **at most once** even across restarts. Signed `briefing.ready` webhooks refuse unsigned non-loopback delivery. Since Phase 1c the scheduler daemon starts with the Next.js server (see below); `ELUVIX_BRIEFING_SCHEDULER=off` disables it.
 
 ---
 
@@ -264,3 +264,15 @@ curl -sS -X POST "https://127.0.0.1:3588/api/v1/secretary/memory/forget" \
 ```
 
 MCP gains one propose-only tool, `eluvix_secretary_memory` (propose candidate/rule, list candidates/debrief, extract). Decide, promote, and forget deliberately have no MCP tool: they are tap-only REST actions with credential-derived channels, exactly like approval decisions. Memory routes fail closed without a grant: private scopes need domain grants or a manifest, omitted scope defaults to personal for API/voice keys, retention/forget/scheduling are confined to the gated scope (including legacy partitions), exports are uncapped with an explicit truncated flag, legacy note deletes remove exactly their linked episodic copy, embedding inserts are existence-guarded against forget, and debrief surfacing counts due items in SQL past any resolved backlog.
+
+## Console Backend, Projects Provider & Scheduler Daemon (Phase 1c)
+
+**Scheduled briefings now run.** The briefing scheduler starts with the Next.js server (`src/instrumentation.ts` `register()`, Node runtime, singleton-guarded; disable with `ELUVIX_BRIEFING_SCHEDULER=off`). Each tick re-reads config: delivery happens only when `briefings.enabled`, `briefings.schedulerEnabled`, a `webhookUrl`, and `times` are set. Scheduled briefings compose through the same path as `GET /api/v1/briefing` (briefing manifest, manifest-gated sections, projects provenance packets, assembler audit) under projects-first scopes — never health/family/finance — and the signed webhook is slot-deduped via `briefing_deliveries`. When the debrief backlog is at or above `secretary.memory.debriefSurfaceThreshold`, the briefing carries an idle-moment footer with the backlog count and a schedule offer; it never surfaces mid-task.
+
+**Projects scope provider** (`@eluvix/router-core/secretary/projects`): Paperclip, GitHub, and Multica-delegation read context enters secretary chat and briefing assembly as provenance packets whose source names match the manifest templates (`paperclip`, `github`, `delegation`). Ungranted sources are denied by the assembler before any fetch and audit-logged. Egress reuses the domain connectors: SSRF-validated base URLs, pinned-DNS fetch, SecretRef credentials sent only as an `Authorization` header to the configured origin, never printed in packets or errors.
+
+**Console APIs** (owner-scoped, credential-derived identity, in-handler `elx_` verification; optional `x-eluvix-manifest` header must be owner-valid):
+
+- `GET /api/v1/secretary/audit?limit=&manifestId=&action=` — secretary audit events for the owner, newest first: manifest minted/closed/denied, assembler included packet ids and excluded id/source/reason (never excluded text), memory/debrief/autonomy/briefing-delivery events. Another owner's manifest id reads as `404`.
+- `GET /api/v1/secretary/autonomy` — per-task autonomy: every task defaults to `prepare-and-tap`; the response lists each task with its approval class, scopes, effective mode, and whether the mode is the default or an owner override. `PUT` with `{ "autonomyPerTask": { "delegate_create": "read-only" } }` persists owner overrides (merge, or `replace: true`); they apply at manifest mint, with explicit mint-time autonomy winning per task.
+- `GET /api/v1/secretary/commitments?windowDays=7` — commitments board aggregating due reminders, active delegations, and pending approvals with counts and a needs-you-first item list. Under a presented manifest, sections whose source is not granted are withheld and named in `excludedSections`.

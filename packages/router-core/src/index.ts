@@ -71,6 +71,11 @@ import {
   getSecretaryMemoryCore,
   memoryCoreAssemblerSources,
 } from './secretary/memory-core.js';
+import {
+  manifestGrantsProjectsSource,
+  projectsAssemblerSources,
+} from './secretary/projects.js';
+import { getAutonomyDefaults } from './secretary/console.js';
 import { recordAuditEvent } from './audit.js';
 import {
   buildConnectorsFromConfig,
@@ -441,6 +446,8 @@ export * from './approvals.js';
 export * from './secretary/manifest.js';
 export * from './secretary/assembler.js';
 export * from './secretary/memory-core.js';
+export * from './secretary/projects.js';
+export * from './secretary/console.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -1676,6 +1683,16 @@ export class Eluvix {
       const userId = options?.scope?.userId || 'default';
       const requestedScope =
         options?.secretaryScope || request.secretaryScope || undefined;
+      // Owner-persisted autonomy defaults (Phase 1c console) apply at
+      // mint; explicit per-request autonomy wins per task. A defaults
+      // read failure must not break chat: fall back to the locked
+      // prepare-and-tap default, loudly.
+      let autonomyDefaults: Record<string, AutonomyMode> | undefined;
+      try {
+        autonomyDefaults = getAutonomyDefaults(userId).overrides;
+      } catch (err) {
+        console.error('[Secretary] autonomy defaults read failed; using prepare-and-tap:', err);
+      }
       try {
         if (options?.manifest) {
           const candidate = options.manifest;
@@ -1706,6 +1723,7 @@ export class Eluvix {
               identity: { userId, scopes: options?.scope?.scopes },
               scope: requestedScope,
               autonomyPerTask: options?.autonomyPerTask,
+              autonomyDefaults,
               signingKey: this.config.secretary?.manifestSigningKey,
             }).manifest;
           } else {
@@ -1720,6 +1738,7 @@ export class Eluvix {
             identity: { userId, scopes: options?.scope?.scopes },
             scope: requestedScope || this.config.secretary?.defaultScope || 'personal',
             autonomyPerTask: options?.autonomyPerTask,
+            autonomyDefaults,
             signingKey: this.config.secretary?.manifestSigningKey,
           }).manifest;
         }
@@ -1891,6 +1910,18 @@ export class Eluvix {
             captureEpisodic: opts.peek === false,
             debriefSurfaceThreshold: this.config.secretary?.memory?.debriefSurfaceThreshold,
             assemblerAudit: (event) => this.auditAssemblerEvent(event),
+            // Projects provenance packets (delegation already arrives
+            // as its own section packet).
+            extraSources: manifest
+              ? projectsAssemblerSources({
+                  ownerId: userId,
+                  manifest,
+                  deps: {
+                    connectors: this.config.connectors,
+                    sources: ['paperclip', 'github'],
+                  },
+                })
+              : undefined,
             progressReport: () =>
               this.progressReport({
                 userId,
@@ -2565,16 +2596,28 @@ export class Eluvix {
       }
     }
 
+    // Assembler path runs for memory recall (provider + enabled) and,
+    // since Phase 1c, for a manifest granting projects sources even
+    // without a memory provider — Paperclip/GitHub/Multica context is
+    // manifest-gated either way, denied sources never fetch.
+    const memoryRecallEnabled = Boolean(
+      this.contextProvider && this.config.memory?.enabled
+    );
+    const projectsAssembly = Boolean(
+      manifest && manifestGrantsProjectsSource(manifest)
+    );
     if (
       !options?.skipMemory &&
       !isFederatedInbound &&
-      this.contextProvider &&
-      this.config.memory?.enabled &&
+      (memoryRecallEnabled || projectsAssembly) &&
       lastUserQuery.trim().length > 0 &&
       effectiveRequest.messages
     ) {
       try {
-        const budgetTokens = this.config.memory.recallBudgetTokens ?? 600;
+        const budgetTokens = Math.max(
+          this.config.memory?.recallBudgetTokens ?? 600,
+          projectsAssembly ? 2400 : 0
+        );
         // Partition -> storage userId mapping. Logical partitions are
         // what manifests grant; storage partitions are per-user.
         const partitionStorageId = (partition: string): string => {
@@ -2613,6 +2656,17 @@ export class Eluvix {
             hasLocalModel: this.config.upstreams.some((u) => isLoopbackUpstream(u)),
             audit: (event) => this.auditAssemblerEvent(event),
             sources: [
+              ...projectsAssemblerSources({
+                ownerId: scope.userId,
+                manifest,
+                deps: {
+                  connectors: this.config.connectors,
+                  delegation: this.config.delegation,
+                  delegationStore: this.config.delegation?.multica
+                    ? createDbDelegationStore(dbModule.getDb())
+                    : undefined,
+                },
+              }),
               ...memoryCoreAssemblerSources({
                 core: getSecretaryMemoryCore(),
                 ownerId: scope.userId,
@@ -2624,6 +2678,7 @@ export class Eluvix {
               source: 'memory',
               partition,
               fetch: async (): Promise<ContextPacket[]> => {
+                if (!memoryRecallEnabled) return [];
                 const result = await this.contextProvider!.recall(
                   lastUserQuery,
                   { ...pcMemoryScope, userId: partitionStorageId(partition) },
@@ -2722,7 +2777,7 @@ export class Eluvix {
         const recallResult = {
           blocks: mergedBlocks,
           tokenEstimate: Math.ceil(mergedBlocks.reduce((acc, b) => acc + b.text.length, 0) / 4),
-          provider: this.contextProvider.id,
+          provider: this.contextProvider?.id ?? 'secretary-assembler',
           latencyMs: 0,
         };
 
@@ -2812,7 +2867,7 @@ export class Eluvix {
         }
       } catch (err) {
         console.warn('[ContextProvider] Memory recall error (failing open):', err);
-        memoryStatus = `${this.contextProvider.id}:error`;
+        memoryStatus = `${this.contextProvider?.id ?? 'secretary-assembler'}:error`;
       }
     }
 

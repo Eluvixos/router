@@ -1432,7 +1432,8 @@ export function createSecretaryMemoryCore(
       return (
         `Debrief backlog: ${verdict.openCount} open question${verdict.openCount === 1 ? '' : 's'}` +
         (next ? ` — next: ${next.question}` : '') +
-        ' (resolve one at a time in the secretary console; nothing is assumed.)'
+        ' (idle moment only, never mid-task: schedule a debrief in the secretary console' +
+        ' or resolve one at a time there; nothing is assumed.)'
       );
     },
 

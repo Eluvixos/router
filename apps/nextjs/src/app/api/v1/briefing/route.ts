@@ -1,17 +1,12 @@
 import { NextResponse } from 'next/server';
 import {
-  composeBriefing,
-  mintScopeManifest,
-  calendarBriefingSection,
-  approvalsBriefingSection,
-  delegatedWorkReportSection,
   isDedicatedAudioUpstreamType,
   resolvePersonaTtsVoice,
   type AudioResponseFormat,
 } from '@eluvix/router-core';
-import { approvalService, calendarService, delegationService } from '@/lib/persona-routes';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
+import { composeSecretaryBriefing } from '@/lib/secretary-briefing';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,49 +90,19 @@ export async function GET(req: Request) {
   const sinceParam = url.searchParams.get('since');
   const peekParam = url.searchParams.get('peek')?.trim().toLowerCase();
   const isPeek = peekParam === '1' || peekParam === 'true';
-  const timeZone =
-    url.searchParams.get('tz')?.trim() ||
-    config?.briefings?.timezone ||
-    config?.calendar?.timezone;
+  const timeZone = url.searchParams.get('tz')?.trim() || undefined;
 
   // Briefing scope manifest (Phase 1a): sections/connectors outside
   // the manifest are never fetched; health packets stay local.
-  const { manifest } = mintScopeManifest({
-    identity: { userId: identity.userId, scopes: identity.scopes, via: identity.via },
-    scope: 'briefing',
-    signingKey: config?.secretary?.manifestSigningKey,
-  });
-  const briefing = await composeBriefing({
-    config: config?.briefings,
-    manifest,
+  // Composition is shared with the scheduled-briefing daemon
+  // (lib/secretary-briefing.ts) so pulled and pushed briefings match.
+  const { briefing, manifest } = await composeSecretaryBriefing({
     userId: identity.userId,
-    captureEpisodic: !isPeek,
-    debriefSurfaceThreshold: config?.secretary?.memory?.debriefSurfaceThreshold,
-    assemblerAudit: (event) => router.auditAssemblerEvent(event),
-    progressReport: () =>
-      router.progressReport({
-        userId: identity.userId,
-        scopes: identity.scopes,
-        manifest,
-        commitSince: !isPeek,
-        timeZone,
-        ...(sinceParam !== null ? { since: sinceParam || null } : {}),
-      }),
-    calendar: async () =>
-      calendarBriefingSection(calendarService(), identity.userId, new Date(), { timeZone }),
-    delegatedWork: async () => {
-      const delegations = await delegationService().listDelegations(identity.userId, 20);
-      const section = delegatedWorkReportSection(delegations);
-      return {
-        id: 'delegated-work' as const,
-        status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
-        headline: section.headline,
-        items: section.blockers,
-        needsUser: section.nextActions,
-      };
-    },
-    approvals: async () =>
-      approvalsBriefingSection(approvalService().listApprovals(identity.userId, 'pending', 20)),
+    scopes: identity.scopes,
+    via: identity.via,
+    peek: isPeek,
+    timeZone,
+    ...(sinceParam !== null ? { since: sinceParam || null } : {}),
   });
 
   if (wantAudio) {

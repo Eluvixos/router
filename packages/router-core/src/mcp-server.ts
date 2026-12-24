@@ -44,6 +44,7 @@ import { clampMaxTokens, clampTemperature } from './sampling.js';
 import { mintScopeManifest, projectSourceFields, type ScopeManifest } from './secretary/manifest.js';
 import { checkToolGrant } from './secretary/assembler.js';
 import { captureEpisodicBestEffort, getSecretaryMemoryCore } from './secretary/memory-core.js';
+import { getAutonomyDefaults } from './secretary/console.js';
 import { runEvalSuite, STARTER_GOLDEN_EVAL_SUITES } from './evals.js';
 import { readCappedBytes, readCappedJson, readCappedText } from './fetch-policy.js';
 
@@ -1142,6 +1143,7 @@ async function executeMcpToolCall(
       const { manifest } = mintScopeManifest({
         identity: { userId, scopes: ctx.scope?.scopes ?? ['*'] },
         scope,
+        autonomyDefaults: getAutonomyDefaults(userId).overrides,
         signingKey: (ctx.config as any)?.secretary?.manifestSigningKey,
       });
       const verdict = checkToolGrant(manifest, tool);

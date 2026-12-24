@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   canUsePersona,
+  getAutonomyDefaults,
   mintScopeManifest,
   switchScopeManifest,
   loadManifestForOwner,
@@ -74,6 +75,9 @@ export async function POST(req: Request) {
         body.autonomyPerTask && typeof body.autonomyPerTask === 'object'
           ? body.autonomyPerTask
           : undefined,
+      // Owner-persisted console defaults apply at mint (Phase 1c);
+      // explicit body autonomy wins per task.
+      autonomyDefaults: getAutonomyDefaults(identity.userId).overrides,
       signingKey,
     };
     const result =
