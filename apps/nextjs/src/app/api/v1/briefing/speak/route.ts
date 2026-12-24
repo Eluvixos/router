@@ -80,6 +80,8 @@ export async function POST(req: Request) {
     const isPeek = body.peek !== false;
     const briefing = await composeBriefing({
       config: config?.briefings,
+      userId: identity.userId,
+      captureEpisodic: !isPeek,
       progressReport: () =>
         router.progressReport({
           userId: identity.userId,

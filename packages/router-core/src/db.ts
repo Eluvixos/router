@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { getAppPaths } from './paths.js';
 import { isBlockedSsrfHost } from './ssrf-guard.js';
 import type { BanditArmStats } from './cascade.js';
+import { ensureSecretaryMemorySchema } from './secretary/memory-schema.js';
 
 const require = createRequire(import.meta.url);
 
@@ -416,6 +417,9 @@ function initSchema(db: SqliteDb) {
     CREATE INDEX IF NOT EXISTS idx_secretary_manifests_owner
       ON secretary_manifests(owner_id, created_at DESC);
   `);
+  // Secretary memory core (Phase 1b): episodic/semantic/procedural/
+  // debrief/embeddings + FTS5, owner+scope partitioned.
+  ensureSecretaryMemorySchema(db);
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_user ON request_logs(user_id, id DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_timestamp ON request_logs(timestamp DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_request_logs_correlation_id ON request_logs(correlation_id)');

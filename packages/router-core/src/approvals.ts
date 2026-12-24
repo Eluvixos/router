@@ -18,6 +18,7 @@ import { readCappedJson } from './fetch-policy.js';
 import { computeWebhookHmacSignature } from './webhooks.js';
 import type { ConnectorFetch } from './connectors.js';
 import type { BriefingSection } from './briefings.js';
+import { captureEpisodicBestEffort } from './secretary/memory-core.js';
 
 export type ApprovalChannel = 'voice' | 'tap' | 'api';
 export const VOICE_APPROVABLE_KINDS = new Set([
@@ -811,6 +812,12 @@ export function createApprovalService(
       };
       audit('approval.create', approval);
       store.put(approval);
+      captureEpisodicBestEffort({
+        ownerId: userId,
+        scope: typeof payload.scope === 'string' ? payload.scope : 'personal',
+        source: 'approval',
+        text: `Approval proposed (${kind}): ${title} [${approval.id}, payload ${approval.payloadHash.slice(0, 12)}]`,
+      });
       if (deps.config?.notifyWebhookUrl) {
         void deliverApprovalWebhook(approval, deps.config, deps.fetchImpl).catch(() => {});
       }
@@ -895,6 +902,12 @@ export function createApprovalService(
           }
         }
       }
+      captureEpisodicBestEffort({
+        ownerId: userId,
+        scope: typeof approval.payload.scope === 'string' ? approval.payload.scope : 'personal',
+        source: 'approval',
+        text: `Approval ${approval.status} via ${input.channel} (${approval.kind}): ${approval.title} [${approval.id}]`,
+      });
       return approval;
     },
   };

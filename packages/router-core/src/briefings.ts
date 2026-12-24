@@ -20,6 +20,7 @@ import { personaMemoryPartition, type Persona } from './personas.js';
 import { gateTextForMemory } from './guard.js';
 import { assembleContext, type ContextPacket } from './secretary/assembler.js';
 import type { ScopeManifest } from './secretary/manifest.js';
+import { captureEpisodicBestEffort, getSecretaryMemoryCore } from './secretary/memory-core.js';
 import type { ConnectorFetch, ProgressReport } from './connectors.js';
 import { computeWebhookHmacSignature } from './webhooks.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
@@ -375,17 +376,40 @@ export async function recordSecretaryPreference(
       scope: SecretaryPreferenceMemory['requestScope']
     ) => Promise<void>;
   } = {}
-): Promise<{ stored: boolean; partition: string; reason?: string }> {
+): Promise<{ stored: boolean; partition: string; reason?: string; proceduralCandidateId?: string }> {
   const memory = buildSecretaryPreferenceMemory(input);
   const gated = gatePreferenceTurn(memory.turn);
   if (gated.blocked) {
     return { stored: false, partition: memory.partition, reason: `memory gate blocked preference (${gated.rules.join(', ')})` };
   }
+  // Phase 1b: preferences land episodically and as tap-approved
+  // procedural-rule candidates (never silently confirmed rules).
+  captureEpisodicBestEffort({
+    ownerId: input.userId,
+    scope: 'personal',
+    source: 'preference',
+    text: memory.text,
+  });
+  let proceduralCandidateId: string | undefined;
+  try {
+    const proposed = getSecretaryMemoryCore().proposeProceduralRule({
+      ownerId: input.userId,
+      scope: 'personal',
+      ruleKey: input.subject.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80),
+      ruleText: gated.turn.user.content,
+    });
+    proceduralCandidateId = proposed.rule.id;
+  } catch (err) {
+    console.error('[Secretary] procedural candidate proposal failed:', err);
+  }
   if (!deps.remember) {
-    return { stored: false, partition: memory.partition, reason: 'no memory provider wired' };
+    return {
+      stored: false, partition: memory.partition,
+      reason: 'no memory provider wired', proceduralCandidateId,
+    };
   }
   await deps.remember(gated.turn, memory.requestScope);
-  return { stored: true, partition: memory.partition };
+  return { stored: true, partition: memory.partition, proceduralCandidateId };
 }
 
 // ---------------------------------------------------------------------------
@@ -431,6 +455,9 @@ export interface Briefing {
   nextScheduledAt: string | null;
   sections: BriefingSection[];
   spokenSummary: string;
+  /** Debrief backlog footer (Phase 1b): idle/briefing surfacing only,
+   * never mid-task. Null when below threshold. */
+  debriefFooter?: string | null;
   needsUser: string[];
   report?: ProgressReport;
 }
@@ -512,6 +539,12 @@ export interface BriefingDeps {
   calendar?: () => Promise<BriefingSection>;
   /** Pending approvals section provider (approvals.ts); appended only when provided. */
   approvals?: () => Promise<BriefingSection>;
+  /** Owner for episodic capture + debrief footer. Default manifest owner / config userId. */
+  userId?: string;
+  /** Capture the composed briefing episodically (default true; pass
+   * false for peek/preview compositions that are not delivered). */
+  captureEpisodic?: boolean;
+  debriefSurfaceThreshold?: number;
 }
 
 const DELEGATED_STUB: BriefingSection = {
@@ -667,7 +700,18 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
     packetIds = assembled.includedIds;
   }
 
-  return {
+  const ownerId = deps.userId ?? manifest?.ownerId ?? config.userId ?? 'default';
+  let debriefFooter: string | null = null;
+  try {
+    debriefFooter = getSecretaryMemoryCore().debriefBriefingFooter({
+      ownerId,
+      surfaceThreshold: deps.debriefSurfaceThreshold,
+    });
+  } catch (err) {
+    console.error('[Secretary] debrief footer failed:', err);
+  }
+  if (debriefFooter && !needsUser.includes(debriefFooter)) needsUser.push(debriefFooter);
+  const briefing: Briefing = {
     ...(manifest ? { manifestId: manifest.id, scope: manifest.scope, packetIds, excludedSections } : {}),
     generatedAt: now.toISOString(),
     persona,
@@ -675,9 +719,22 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
     nextScheduledAt: next ? next.toISOString() : null,
     sections,
     spokenSummary: spoken.join(' ').replace(/\s+/g, ' ').trim(),
+    debriefFooter,
     needsUser,
     ...(report ? { report } : {}),
   };
+  if (deps.captureEpisodic !== false) {
+    captureEpisodicBestEffort({
+      ownerId,
+      scope: manifest?.scope ?? 'briefing',
+      manifestId: manifest?.id ?? null,
+      source: 'briefing',
+      text: [briefing.spokenSummary, ...sections.map((sec) => `${sec.id}: ${sec.headline}`)]
+        .join('\n')
+        .slice(0, 4000),
+    });
+  }
+  return briefing;
 }
 
 // ---------------------------------------------------------------------------

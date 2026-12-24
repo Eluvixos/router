@@ -193,6 +193,11 @@
       "types": "./dist/secretary/assembler.d.ts",
       "import": "./dist/secretary/assembler.js",
       "default": "./dist/secretary/assembler.js"
+    },
+    "./secretary/memory-core": {
+      "types": "./dist/secretary/memory-core.d.ts",
+      "import": "./dist/secretary/memory-core.js",
+      "default": "./dist/secretary/memory-core.js"
     }
   },
   "files": [

@@ -174,6 +174,7 @@ const READ_TOOLS: TemplateTool[] = [
   { tool: 'reminders_list', maxCalls: 20, approval: 'none', requiredScope: 'reminders' },
   { tool: 'approvals_list', maxCalls: 20, approval: 'none', requiredScope: 'domain-write' },
   { tool: 'secretary_remember_preference', maxCalls: 10, approval: 'none', requiredScope: 'memory' },
+  { tool: 'secretary_memory_propose', maxCalls: 20, approval: 'none', requiredScope: 'memory' },
 ];
 const REMINDER_WRITE_TOOLS: TemplateTool[] = [
   { tool: 'reminders_create', maxCalls: 10, approval: 'none', requiredScope: 'reminders' },

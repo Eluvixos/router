@@ -6,7 +6,8 @@ import {
   deleteMemoryItem,
   invalidateUserCache,
   listMemoryItems,
-  searchMemoryItems
+  searchMemoryItems,
+  captureEpisodicBestEffort
 } from '@eluvix/router-core';
 import { getConfig, getRouter } from '@/lib/router';
 import { resolveCallerIdentity, type CallerIdentityResult } from '@/lib/caller-identity';
@@ -142,6 +143,18 @@ export async function POST(req: Request) {
   const content = gated.text;
 
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined;
+  // Phase 1b: REST memory writes also land in the episodic core under
+  // their (validated) secretary scope partition.
+  const episodicScope =
+    typeof body?.scope === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(body.scope)
+      ? body.scope
+      : 'personal';
+  captureEpisodicBestEffort({
+    ownerId: userId,
+    scope: episodicScope,
+    source: 'rest-memory',
+    text: content,
+  });
   const item = addMemoryItem({
     userId,
     sessionId,

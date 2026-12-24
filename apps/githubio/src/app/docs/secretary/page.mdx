@@ -10,7 +10,7 @@
 | **Visual Editor Node** | `secretaryPersonaNode` in the **Eluvix Visual Node Routing Editor** (`/editor`) | Configure briefing times, IANA timezone, TTS voice, scheduler webhook, approval write posture, and CalDAV/`.ics` sync with live diagnostics. |
 | **Configurator Key Presets** | `/configurator` | One-click scoped `elx_` API key presets for **WatchTalk Secretary**, **Coder Agent**, and **Designer Agent**. |
 | **REST API** | `/api/v1/{briefing,briefing/speak,report,delegate,calendar,calendar/sync,reminders,approvals,keys}` | Full OpenAI-style & REST automation surface (also mirrored on Desktop daemon `/v1/*`). |
-| **MCP Tools & Resource** | `@eluvix/router-core/mcp-server` | Exposes 4 `eluvix_secretary_*` tools and the `eluvix://briefing/latest` read-only resource. |
+| **MCP Tools & Resource** | `@eluvix/router-core/mcp-server` | Exposes 5 `eluvix_secretary_*` tools and the `eluvix://briefing/latest` read-only resource. |
 
 ---
 
@@ -228,3 +228,39 @@ curl -sS -X POST "https://127.0.0.1:3588/api/v1/secretary/manifests/<id>/close" 
 ```
 
 Approval decisions derive their channel from the proved credential, never the request body: browser session/admin is `tap`, a key carrying the `voice` scope (WatchTalk preset) is `voice`, other authorized keys are `api`; a disagreeing body `channel` is refused. REST memory writes and preference writes pass the forced `gateTextForMemory` gate. If SQLite is unavailable and secretary stores fall back to in-memory, the fallback is loud: an error log plus `status: "degraded"` with `secretaryStores` detail on `GET /api/health`.
+
+---
+
+## Memory Core & Debrief Backlog (Phase 1b)
+
+The secretary brain is the user's memory, strictly per-user and partitioned by `(owner, scope)`. Builtin SQLite is the store behind an abstract interface (ownership/RLS-shaped rows, so a Supabase-or-further substrate can enforce the same predicates later). Three layers:
+
+- **Episodic (remember everything):** secretary turns, tool summaries, briefings, approval proposals/decisions, delegation outcomes, REST/MCP memory writes, and preferences land as episodic records with owner, scope, manifest id, source, captured-at, gated text, and metadata. Every write passes the forced `gateTextForMemory` gate: PII is redacted and stored, injection is blocked fail-closed, and chat write-back gates **both** user and assistant text (redact, never skip-or-store-raw; an injection side becomes a placeholder). Per-scope retention (defaults: `health`/`family` 365d, `projects`/`personal` 730d, `side-conversation` 180d, `briefing` 90d) is enforced by a real deletion job with audit counts.
+- **Semantic (tap-promoted):** deterministic/heuristic extraction (plus an optional local-model hook interface; no live model calls ship in Phase 1b) proposes candidate facts with subject, predicate, object, scope, confidence, evidence ids, first/last seen, and validity. Promotion to `confirmed` requires a tap — always for health/identity/relationship facts, and for every scope in Phase 1b (no auto-confirm code path is enabled). Contradictions surface in the debrief backlog; confirming a new fact supersedes the old with `validityTo` set (history kept, never silent overwrite). Confidence decays with a 180-day half-life; decayed facts leave default retrieval but stay queryable with staleness shown.
+- **Procedural (tap-approved rules):** preferences become versioned rule candidates; confirming a new version supersedes the prior one, and rule conflicts surface instead of silently merging.
+
+**Forget-on-word:** `POST /api/v1/secretary/memory/forget` with an `id`, a `scope`, or a `query` verifiably deletes across episodic, semantic, procedural, debrief, the FTS5 index, embeddings, and legacy memory items — tap-only, with per-store audit counts and a post-deletion recount proof (`verifiedRemaining`). Per-scope export contains only that scope.
+
+**Debrief backlog:** uncertainty is a first-class record (`ambiguity`, `contradiction`, `low-confidence`, `unexplained`) with evidence ids and a proposed guess. Items surface only at idle moments (`GET /api/v1/secretary/debrief?idleMinutes=`) or as a briefing footer — never mid-task — and resolve one at a time on a tap, optionally confirming the proposed guess in the same tap. Scheduling/deferral is supported; scheduler wiring lands in Phase 1c.
+
+**Retrieval:** SQLite FTS5 BM25 fused with recency for episodic search, confidence-decayed semantic facts, and confirmed procedural rules, assembled as provenance-tagged packets inside the manifest partitions. Embeddings are a local-model hook interface with in-process cosine fusion (mocked in tests; no live embedding calls ship yet). If a SQLite build lacks FTS5, retrieval falls back to token-overlap scoring within the owner's partition.
+
+```bash
+# Inspect memory (owner-scoped; optional x-eluvix-manifest gate)
+curl -sS "https://127.0.0.1:3588/api/v1/secretary/memory?scope=health&q=sleep" \
+  -H "Authorization: Bearer $SECRETARY_KEY"
+
+# Tap-promote a candidate (session/admin credential = tap channel)
+curl -sS -X POST "https://127.0.0.1:3588/api/v1/secretary/memory/promotions/decide" \
+  -H "Authorization: Bearer $ADMIN_OR_SESSION" \
+  -H "Content-Type: application/json" \
+  -d '{"decisions": [{"id": "sem_...", "decision": "approve"}]}'
+
+# Forget a topic everywhere, with proof counts
+curl -sS -X POST "https://127.0.0.1:3588/api/v1/secretary/memory/forget" \
+  -H "Authorization: Bearer $ADMIN_OR_SESSION" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "the thing to forget"}'
+```
+
+MCP gains one propose-only tool, `eluvix_secretary_memory` (propose candidate/rule, list candidates/debrief, extract). Decide, promote, and forget deliberately have no MCP tool: they are tap-only REST actions with credential-derived channels, exactly like approval decisions.

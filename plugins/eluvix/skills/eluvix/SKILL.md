@@ -39,7 +39,7 @@ Use Eluvix from Antigravity to offload work onto `$0.00` local models, verify ro
 
 ### D. Query & Persist T5-Gated Sovereign Memory
 1. Recall relevant user-scoped context at task start with `eluvix_memory_query`.
-2. Persist durable architectural decisions or preferences via `eluvix_memory_store`, or `eluvix_multica_memory_store` (`issue_key` required; optional `run_id`, `agent`). Every write passes the forced T5 gate: prompt injections fail closed and PII is redacted before storage.
+2. Persist durable architectural decisions or preferences via `eluvix_memory_store`, or `eluvix_multica_memory_store` (`issue_key` required; optional `run_id`, `agent`). Every write passes the forced T5 gate: prompt injections fail closed and PII is redacted before storage. Secretary memory candidates/rules are proposed via `eluvix_secretary_memory` (propose-only; promotion and forget are tap-only and have no MCP tool).
 
 ### E. Gateway Administration, Checkpoints & Hardware Tuning
 Eluvix MCP intentionally exposes **zero admin or config-mutation tools**. For gateway installation, `POST /api/v1/config?authoritative=1`, zero-VRAM `.safetensors` inspection, `recipes.vllm.ai`, vLLM HBM+NVRAM offloading (`blockSize: 64`, `FSOffloadingSpec` GDS), `llama.cpp`, Neural Guard sidecars, or Prometheus telemetry, read [references/gateway-admin-and-hardware.md](./references/gateway-admin-and-hardware.md).

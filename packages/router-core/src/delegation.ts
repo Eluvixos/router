@@ -31,6 +31,7 @@
  */
 
 import type { ConnectorSummary, DomainConnector } from './connectors.js';
+import { captureEpisodicBestEffort } from './secretary/memory-core.js';
 
 // ---------------------------------------------------------------------------
 // Types + config
@@ -645,6 +646,14 @@ export function createDelegationService(deps: {
     const rawStatus = latestRun?.status ?? issue.status;
     if (record) {
       store.put({ ...record, status, rawStatus, updatedAt: nowIso() });
+      if (record.status !== status) {
+        captureEpisodicBestEffort({
+          ownerId: record.userId,
+          scope: 'projects',
+          source: 'delegation-outcome',
+          text: `Delegation ${id} (${record.persona}) moved ${record.status} -> ${status}: ${record.title}`,
+        });
+      }
     }
     return toDelegation(record, id, status, rawStatus, issue.title);
   }
@@ -697,6 +706,12 @@ export function createDelegationService(deps: {
         store.put({ ...record, status: 'blocked', error: message, updatedAt: nowIso() });
         throw new DelegationError('multica_unreachable', message, id);
       }
+      captureEpisodicBestEffort({
+        ownerId: valid.userId,
+        scope: 'projects',
+        source: 'delegation-outcome',
+        text: `Delegation created ${id} for ${valid.persona}: ${valid.title}`,
+      });
       return toDelegation(record, id, 'queued', created.status);
     },
 
