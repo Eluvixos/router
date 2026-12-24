@@ -267,7 +267,7 @@ export async function assembleContext(input: {
 export function formatPacketsForPrompt(packets: ContextPacket[]): string {
   if (packets.length === 0) return '';
   const lines = packets.map((p) => {
-    const text = p.text.replace(/<\/?eluvix-(?:context|memory|knowledge)[^>]*>/gi, '');
+    const text = p.text.replace(/<(?=\/?eluvix-(?:context|memory|knowledge)\b)/gi, '&lt;');
     return (
       `[packet ${p.packetId} source=${p.source} scope=${p.scope} kind=${p.kind} ` +
       `sensitivity=${p.sensitivity} captured=${p.capturedAt} checked=${p.checkedAt} ` +
