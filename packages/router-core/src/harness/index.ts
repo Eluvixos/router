@@ -16,6 +16,7 @@ export * from './multica.js';
 export * from './multica-ingestion.js';
 export * from './antigravity-sdk.js';
 export * from './harness2.js';
+export * from './cai.js';
 
 import type { RequestScope } from '../context/types.js';
 import type { ChatRequest, UpstreamConfig } from '../index.js';
@@ -27,6 +28,7 @@ import { forwardMastraHarness } from './mastra.js';
 import { forwardMulticaHarness } from './multica.js';
 import { forwardAntigravitySdkHarness } from './antigravity-sdk.js';
 import { forwardHarness2Harness } from './harness2.js';
+import { forwardCaiHarness } from './cai.js';
 import type { MulticaIngestionDeps } from './multica-ingestion.js';
 import { forwardOpencodeHarness } from './opencode.js';
 import { forwardOpenHandsHarness } from './openhands.js';
@@ -71,6 +73,9 @@ export function resolveHarnessKind(upstream: UpstreamConfig): HarnessKind {
   }
   if (endpoint.startsWith('harness2://')) {
     return 'harness2';
+  }
+  if (endpoint.startsWith('cai://')) {
+    return 'cai';
   }
   return 'trueforge';
 }
@@ -123,6 +128,9 @@ export async function forwardHarnessRequest(
   }
   if (kind === 'harness2') {
     return forwardHarness2Harness(upstream, request, timeoutMs, clientSignal, scope, hops);
+  }
+  if (kind === 'cai') {
+    return forwardCaiHarness(upstream, request, timeoutMs, clientSignal, scope, hops);
   }
 
   // kind === 'hermes': OpenAI-compatible HTTP endpoint with origin + hop headers
