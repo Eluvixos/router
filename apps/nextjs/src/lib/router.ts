@@ -1,9 +1,24 @@
 import {
   Eluvix,
   RouterConfig,
+  approvalsBriefingSection,
+  calendarBriefingSection,
+  composeBriefing,
+  createApprovalService,
+  createCalendarService,
+  createDbApprovalStore,
+  createDbCalendarStore,
+  createDbDelegationStore,
+  createDelegationService,
+  delegatedWorkReportSection,
   getAppPaths,
+  getDb,
+  getSecretaryMemoryCore,
   isSecretReference,
   redactZtAgentConfigForApi,
+  runSecretaryMaintenanceTick,
+  SECRETARY_SCOPE_IDS,
+  startBriefingScheduler,
 } from '@eluvix/router-core';
 import { ANTIGRAVITY_CLI_BINARIES, getDeniedCliDirs } from '@eluvix/router-core/cli-exec';
 import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
@@ -206,6 +221,21 @@ export function sanitizeLoadedConfig(raw: unknown): LoadedConfigSanitization {
     }
   }
 
+  if (config.secretary !== undefined) {
+    if (!config.secretary || typeof config.secretary !== 'object' || Array.isArray(config.secretary)) {
+      warnings.push('Dropping invalid "secretary" config (expected an object)');
+      delete config.secretary;
+    } else if (
+      config.secretary.defaultScope !== undefined &&
+      !(SECRETARY_SCOPE_IDS as readonly string[]).includes(String(config.secretary.defaultScope).trim().toLowerCase())
+    ) {
+      warnings.push(
+        `Repairing invalid secretary.defaultScope ${JSON.stringify(config.secretary.defaultScope)} to "personal"`
+      );
+      config.secretary = { ...config.secretary, defaultScope: 'personal' };
+    }
+  }
+
   return { config: config as RouterConfig, warnings, changed: warnings.length > 0, recognizable: true };
 }
 
@@ -238,7 +268,89 @@ let activeConfig: RouterConfig = loadConfig();
 let activeRouter: Eluvix = new Eluvix(activeConfig);
 let activeProviderAgent: EluvixProviderAgent | null = null;
 
+let secretarySchedulerHandle: { stop: () => void } | null = null;
+
+function ensureSecretaryBackgroundScheduler(): void {
+  if (secretarySchedulerHandle) return;
+  if (
+    process.env.NODE_ENV === 'test' ||
+    Boolean(process.env.VITEST) ||
+    process.env.ELUVIX_DISABLE_SCHEDULER === '1'
+  ) {
+    return;
+  }
+  const cfg = activeConfig as any;
+  if (!cfg?.briefings?.schedulerEnabled && !cfg?.secretary?.memory?.autoRetentionEnabled) {
+    return;
+  }
+  secretarySchedulerHandle = startBriefingScheduler({
+    intervalMs: 60_000,
+    tick: async () => {
+      const currentCfg = activeConfig as any;
+      if (!currentCfg?.briefings?.schedulerEnabled && !currentCfg?.secretary?.memory?.autoRetentionEnabled) {
+        return;
+      }
+      const db = getDb();
+      const calSvc = createCalendarService({ store: createDbCalendarStore(db) });
+      const delSvc = createDelegationService({
+        config: currentCfg?.delegation,
+        store: createDbDelegationStore(db),
+      });
+      const aprSvc = createApprovalService({
+        store: createDbApprovalStore(db),
+        config: currentCfg?.approvals,
+        delegationService: currentCfg?.delegation?.multica ? delSvc : undefined,
+        calendarService: calSvc,
+      });
+      const memoryCore = getSecretaryMemoryCore({
+        guardConfig: {
+          promptGuard: currentCfg?.promptGuard,
+          privacyGuard: currentCfg?.privacyGuard,
+        },
+      });
+      const ownerId = currentCfg?.briefings?.userId || 'default';
+      await runSecretaryMaintenanceTick({
+        db,
+        briefingsConfig: currentCfg?.briefings,
+        memoryConfig: currentCfg?.secretary?.memory,
+        memoryCore,
+        ownerId,
+        composeBriefingForUser: async (userId) =>
+          composeBriefing({
+            config: currentCfg?.briefings,
+            userId,
+            debriefSurfaceThreshold: currentCfg?.secretary?.memory?.debriefSurfaceThreshold,
+            progressReport: () =>
+              activeRouter.progressReport({
+                userId,
+                scopes: ['*'],
+                commitSince: true,
+                timeZone: currentCfg?.briefings?.timezone || currentCfg?.calendar?.timezone,
+              }),
+            calendar: async () =>
+              calendarBriefingSection(calSvc, userId, new Date(), {
+                timeZone: currentCfg?.briefings?.timezone || currentCfg?.calendar?.timezone,
+              }),
+            delegatedWork: async () => {
+              const section = delegatedWorkReportSection(await delSvc.listDelegations(userId, 20));
+              return {
+                id: 'delegated-work' as const,
+                status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+                headline: section.headline,
+                items: section.blockers,
+                needsUser: section.nextActions,
+              };
+            },
+            approvals: async () =>
+              approvalsBriefingSection(aprSvc.listApprovals(userId, 'pending', 20)),
+          }),
+      });
+    },
+  });
+}
+
 export function getRouter(): Eluvix {
+  ensureSecretaryBackgroundScheduler();
   return activeRouter;
 }
 

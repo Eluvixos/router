@@ -361,17 +361,20 @@ export interface RouterConfig {
   calendar?: CalendarConfig;
   /** Approvals / domain write-back (file-issue, merge PR, OpenProject, delegate, reminder-complete). */
   approvals?: import('./approvals.js').ApprovalsConfig;
-  /** Secretary scope manifests (Phase 1a). */
+  /** Secretary scope manifests (Phase 1a / 1b / 1c). */
   secretary?: {
     /** HMAC key for manifest signing; default env/file under config dir. */
     manifestSigningKey?: string;
     /** Scope minted when a secretary chat requests none. Default 'personal'. */
     defaultScope?: string;
-    /** Memory core (Phase 1b): retention + debrief surfacing. */
+    /** Default per-task autonomy applied when minting manifests (Phase 1c). */
+    autonomyPerTask?: Record<string, AutonomyMode>;
+    /** Memory core (Phase 1b/1c): retention + debrief surfacing. */
     memory?: {
       retentionDaysByScope?: Record<string, number>;
       debriefIdleThresholdMinutes?: number;
       debriefSurfaceThreshold?: number;
+      autoRetentionEnabled?: boolean;
     };
   };
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
@@ -1700,12 +1703,19 @@ export class Eluvix {
             ownerId: userId,
             signingKey: this.config.secretary?.manifestSigningKey,
           });
+          const mergedAutonomy =
+            this.config.secretary?.autonomyPerTask || options?.autonomyPerTask
+              ? {
+                  ...(this.config.secretary?.autonomyPerTask ?? {}),
+                  ...(options?.autonomyPerTask ?? {}),
+                }
+              : undefined;
           if (requestedScope && requestedScope.trim().toLowerCase() !== existing.scope) {
             manifest = switchScopeManifest({
               current: existing,
               identity: { userId, scopes: options?.scope?.scopes },
               scope: requestedScope,
-              autonomyPerTask: options?.autonomyPerTask,
+              autonomyPerTask: mergedAutonomy,
               signingKey: this.config.secretary?.manifestSigningKey,
             }).manifest;
           } else {
@@ -1716,10 +1726,17 @@ export class Eluvix {
             }).manifest;
           }
         } else {
+          const mergedAutonomy =
+            this.config.secretary?.autonomyPerTask || options?.autonomyPerTask
+              ? {
+                  ...(this.config.secretary?.autonomyPerTask ?? {}),
+                  ...(options?.autonomyPerTask ?? {}),
+                }
+              : undefined;
           manifest = mintScopeManifest({
             identity: { userId, scopes: options?.scope?.scopes },
             scope: requestedScope || this.config.secretary?.defaultScope || 'personal',
-            autonomyPerTask: options?.autonomyPerTask,
+            autonomyPerTask: mergedAutonomy,
             signingKey: this.config.secretary?.manifestSigningKey,
           }).manifest;
         }

@@ -50,6 +50,18 @@ import {
   createCalendarService,
   createDbCalendarStore,
   calendarBriefingSection,
+  createDbManifestStore,
+  getSecretaryMemoryCore,
+  isManifestActive,
+  loadManifestForOwner,
+  loadManifestToolCallCounts,
+  ManifestError,
+  MemoryCoreError,
+  mintScopeManifest,
+  closeScopeManifest,
+  runSecretaryMaintenanceTick,
+  SCOPE_TEMPLATES,
+  switchScopeManifest,
   createMockupService,
   createDbMockupStore,
   createApprovalService,
@@ -2666,6 +2678,511 @@ export class DesktopRouterServer extends EventEmitter {
         }
         res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': briefing.persona });
         res.end(JSON.stringify(briefing));
+        return;
+      }
+      if ((pathname === '/v1/briefing/speak' || pathname === '/api/v1/briefing/speak') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON in request body.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const hasTts = this.router.getUpstreams().some(
+          (u: any) =>
+            isDedicatedAudioUpstreamType(u.type) ||
+            (Array.isArray(u.capabilities) && u.capabilities.includes('tts')) ||
+            u.type === 'eluvix'
+        );
+        if (!hasTts) {
+          res.writeHead(503, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+          res.end(JSON.stringify({ error: { message: 'No TTS audio upstream configured.', code: 'tts_unconfigured' } }));
+          return;
+        }
+        let spoken = typeof body?.text === 'string' && body.text.trim() ? body.text.trim() : '';
+        if (!spoken) {
+          const timeZone =
+            (typeof body?.timezone === 'string' && body.timezone.trim()) ||
+            cfg?.briefings?.timezone ||
+            cfg?.calendar?.timezone;
+          const isPeek = body?.peek !== false;
+          const calSvc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+          const delSvc = createDelegationService({ config: cfg?.delegation, store: createDbDelegationStore(getDb()) });
+          const aprSvc = createApprovalService({
+            store: createDbApprovalStore(getDb()),
+            config: cfg?.approvals,
+            delegationService: cfg?.delegation?.multica ? delSvc : undefined,
+            calendarService: calSvc,
+          });
+          const briefing = await composeBriefing({
+            config: cfg?.briefings,
+            progressReport: () =>
+              this.router.progressReport({ userId: 'default', scopes: ['*'], commitSince: !isPeek, timeZone }),
+            calendar: async () => calendarBriefingSection(calSvc, 'default', new Date(), { timeZone }),
+            delegatedWork: async () => {
+              const section = delegatedWorkReportSection(await delSvc.listDelegations('default', 20));
+              return {
+                id: 'delegated-work' as const,
+                status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+                headline: section.headline,
+                items: section.blockers,
+                needsUser: section.nextActions,
+              };
+            },
+            approvals: async () => approvalsBriefingSection(aprSvc.listApprovals('default', 'pending', 20)),
+          });
+          spoken = briefing.spokenSummary;
+        }
+        const voice =
+          (typeof body?.voice === 'string' && body.voice.trim()) ||
+          resolvePersonaTtsVoice('persona-secretary', cfg?.audio);
+        const audioRes = await this.router.routeAudioSpeech(
+          { input: spoken, voice, response_format: (body?.response_format as any) || 'mp3' },
+          { scope: { userId: 'default', scopes: ['*'], personaId: 'secretary' }, hops: 1 }
+        );
+        const buf = Buffer.from(await audioRes.arrayBuffer());
+        res.writeHead(audioRes.status, {
+          'Content-Type': audioRes.headers.get('content-type') || 'audio/mpeg',
+          'x-eluvix-persona': 'secretary',
+          'x-eluvix-persona-voice': voice,
+        });
+        res.end(buf);
+        return;
+      }
+      if ((pathname === '/v1/secretary/manifests' || pathname === '/api/v1/secretary/manifests') && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit') || '20', 10) || 20));
+        const activeOnly = ['1', 'true'].includes((url.searchParams.get('activeOnly') || '').toLowerCase());
+        const cfg = this.router.getConfig() as any;
+        const signingKey = cfg?.secretary?.manifestSigningKey;
+        const manifests = createDbManifestStore()
+          .listByOwner('default', limit)
+          .map((rec) => ({
+            manifest: rec.manifest,
+            closedAt: rec.closedAt,
+            active: !rec.closedAt && isManifestActive(rec.manifest, new Date(), signingKey),
+            toolCallCounts: loadManifestToolCallCounts(rec.manifest.id),
+          }))
+          .filter((entry) => (!activeOnly ? true : entry.active));
+        const templates = Object.values(SCOPE_TEMPLATES).map((t) => ({
+          scope: t.scope,
+          purpose: t.purpose,
+          modelCeiling: t.modelCeiling,
+          ...(t.requiredDomain ? { requiredDomain: t.requiredDomain } : {}),
+          tools: t.tools.map((tool) => ({ tool: tool.tool, maxCalls: tool.maxCalls, approval: tool.approval })),
+        }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ownerId: 'default',
+          defaultScope: cfg?.secretary?.defaultScope || 'personal',
+          configuredAutonomyPerTask: cfg?.secretary?.autonomyPerTask ?? {},
+          manifests,
+          templates,
+        }));
+        return;
+      }
+      if ((pathname === '/v1/secretary/manifests' || pathname === '/api/v1/secretary/manifests') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const scope = typeof body?.scope === 'string' ? body.scope.trim().toLowerCase() : '';
+        if (!scope || !SCOPE_TEMPLATES[scope]) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: `Unknown secretary scope: ${scope || '(missing)'}.`, code: 'unknown_scope' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const signingKey = cfg?.secretary?.manifestSigningKey;
+        const mergedAutonomy =
+          cfg?.secretary?.autonomyPerTask || body?.autonomyPerTask
+            ? { ...(cfg?.secretary?.autonomyPerTask ?? {}), ...(body?.autonomyPerTask ?? {}) }
+            : undefined;
+        try {
+          const mintInput = {
+            identity: { userId: 'default', scopes: ['*'], via: 'desktop-admin' },
+            scope,
+            purpose: typeof body?.purpose === 'string' ? body.purpose : undefined,
+            ttlHours: typeof body?.ttlHours === 'number' ? body.ttlHours : undefined,
+            autonomyPerTask: mergedAutonomy,
+            signingKey,
+          };
+          const result =
+            typeof body?.switchFromManifestId === 'string' && body.switchFromManifestId
+              ? switchScopeManifest({
+                  ...mintInput,
+                  current: loadManifestForOwner({ id: body.switchFromManifestId, ownerId: 'default', signingKey }),
+                })
+              : mintScopeManifest(mintInput);
+          res.writeHead(201, {
+            'Content-Type': 'application/json',
+            'x-eluvix-manifest': result.manifest.id,
+            'x-eluvix-scope': result.manifest.scope,
+          });
+          res.end(JSON.stringify({ manifest: result.manifest, notices: result.notices }));
+        } catch (err) {
+          if (err instanceof ManifestError) {
+            res.writeHead(err.code === 'not_found' ? 404 : 403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      const manifestCloseMatch = pathname.match(/^\/(?:api\/)?v1\/secretary\/manifests\/([^/]+)\/close$/);
+      if (manifestCloseMatch && req.method === 'POST') {
+        const cfg = this.router.getConfig() as any;
+        try {
+          const closed = closeScopeManifest({
+            id: decodeURIComponent(manifestCloseMatch[1]),
+            ownerId: 'default',
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(closed));
+        } catch (err) {
+          if (err instanceof ManifestError) {
+            res.writeHead(err.code === 'not_found' ? 404 : 403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/secretary/memory' || pathname === '/api/v1/secretary/memory') && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const scope = url.searchParams.get('scope') || undefined;
+        const q = url.searchParams.get('q') || '';
+        const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ownerId: 'default',
+          scope: scope ?? null,
+          fts5: core.fts5Available(),
+          episodic: q.trim()
+            ? core.searchEpisodic({ ownerId: 'default', scope, query: q, limit })
+            : core.listEpisodic({ ownerId: 'default', scope, limit }),
+          semantic: core.listSemantic({ ownerId: 'default', scope, includeDecayed: true, limit }),
+          procedural: core.listProcedural({ ownerId: 'default', scope, limit }),
+        }));
+        return;
+      }
+      if ((pathname === '/v1/secretary/memory' || pathname === '/api/v1/secretary/memory') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        const scope = typeof body?.scope === 'string' && body.scope.trim() ? body.scope.trim().toLowerCase() : 'personal';
+        try {
+          if (body?.action === 'propose-candidate') {
+            const proposed = core.proposeSemanticCandidate({
+              ownerId: 'default',
+              scope,
+              subject: String(body.subject ?? ''),
+              predicate: String(body.predicate ?? ''),
+              object: String(body.object ?? ''),
+              confidence: typeof body.confidence === 'number' ? body.confidence : undefined,
+              evidenceIds: Array.isArray(body.evidenceIds) ? body.evidenceIds : undefined,
+              source: 'manual-propose',
+            });
+            res.writeHead(201, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(proposed));
+            return;
+          }
+          if (body?.action === 'propose-rule') {
+            const proposed = core.proposeProceduralRule({
+              ownerId: 'default',
+              scope,
+              ruleKey: String(body.ruleKey ?? ''),
+              ruleText: String(body.ruleText ?? ''),
+              evidenceIds: Array.isArray(body.evidenceIds) ? body.evidenceIds : undefined,
+            });
+            res.writeHead(201, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(proposed));
+            return;
+          }
+          const result = core.captureEpisodic({
+            ownerId: 'default',
+            scope,
+            manifestId: null,
+            source: typeof body?.source === 'string' ? body.source : 'desktop-rest-memory',
+            text: String(body?.text ?? body?.content ?? ''),
+            metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : undefined,
+          });
+          if (!result.stored) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Memory write blocked by the forced memory gate.', code: 'memory_gate_blocked', rules: result.rules } }));
+            return;
+          }
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          if (err instanceof MemoryCoreError) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/secretary/memory/promotions/decide' || pathname === '/api/v1/secretary/memory/promotions/decide') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        const decisions = Array.isArray(body?.decisions) ? body.decisions : [];
+        try {
+          const result =
+            body?.kind === 'procedural'
+              ? core.decideProceduralRules({ ownerId: 'default', channel: 'tap', decisions })
+              : core.decideSemanticCandidates({ ownerId: 'default', channel: 'tap', decisions });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ channel: 'tap', ...result }));
+        } catch (err) {
+          if (err instanceof MemoryCoreError) {
+            res.writeHead(err.code === 'not_found' ? 404 : err.code === 'tap_required' ? 403 : 400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/secretary/memory/forget' || pathname === '/api/v1/secretary/memory/forget') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        try {
+          const result = core.forget({
+            ownerId: 'default',
+            channel: 'tap',
+            id: typeof body?.id === 'string' ? body.id : undefined,
+            scope: typeof body?.scope === 'string' ? body.scope : undefined,
+            query: typeof body?.query === 'string' ? body.query : undefined,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ channel: 'tap', ...result }));
+        } catch (err) {
+          if (err instanceof MemoryCoreError) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/secretary/memory/extract' || pathname === '/api/v1/secretary/memory/extract') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        const scope = typeof body?.scope === 'string' && body.scope.trim() ? body.scope.trim().toLowerCase() : 'personal';
+        const result =
+          body?.action === 'retention'
+            ? core.runRetention({ ownerId: 'default', scopes: [scope], retentionDaysByScope: cfg?.secretary?.memory?.retentionDaysByScope })
+            : body?.action === 'export'
+              ? core.exportScope({ ownerId: 'default', scope })
+              : await core.extractSemanticCandidates({ ownerId: 'default', scope });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+        return;
+      }
+      if ((pathname === '/v1/secretary/debrief' || pathname === '/api/v1/secretary/debrief') && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const scope = url.searchParams.get('scope') || undefined;
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        const items = core.listDebrief({ ownerId: 'default', scope, limit: 200 });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ownerId: 'default', items }));
+        return;
+      }
+      if ((pathname === '/v1/secretary/debrief' || pathname === '/api/v1/secretary/debrief') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        try {
+          if (body?.action === 'schedule') {
+            const item = core.scheduleDebrief({
+              ownerId: 'default',
+              id: String(body.id ?? ''),
+              scheduledFor: typeof body.scheduledFor === 'string' ? body.scheduledFor : undefined,
+              deferMinutes: typeof body.deferMinutes === 'number' ? body.deferMinutes : undefined,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ item }));
+            return;
+          }
+          if (body?.action === 'enqueue') {
+            const scope = typeof body.scope === 'string' && body.scope.trim() ? body.scope.trim().toLowerCase() : 'personal';
+            const enqueued = core.enqueueDebrief({
+              ownerId: 'default',
+              scope,
+              kind: ['ambiguity', 'contradiction', 'low-confidence', 'unexplained'].includes(body.kind)
+                ? body.kind
+                : 'unexplained',
+              question: String(body.question ?? ''),
+              proposedGuess: typeof body.proposedGuess === 'string' ? body.proposedGuess : undefined,
+              evidenceIds: Array.isArray(body.evidenceIds) ? body.evidenceIds : undefined,
+              scheduledFor: typeof body.scheduledFor === 'string' ? body.scheduledFor : undefined,
+            });
+            res.writeHead(201, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(enqueued));
+            return;
+          }
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: "action must be 'schedule' or 'enqueue'.", code: 'invalid_input' } }));
+        } catch (err) {
+          if (err instanceof MemoryCoreError) {
+            res.writeHead(err.code === 'not_found' ? 404 : 400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/secretary/debrief/resolve' || pathname === '/api/v1/secretary/debrief/resolve') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        try {
+          const result = core.resolveDebrief({
+            ownerId: 'default',
+            id: String(body?.id ?? ''),
+            channel: 'tap',
+            resolution: String(body?.resolution ?? ''),
+            approveGuess: body?.approveGuess === true,
+            dismiss: body?.dismiss === true,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          if (err instanceof MemoryCoreError) {
+            res.writeHead(err.code === 'not_found' ? 404 : 400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: err.message, code: err.code } }));
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      if ((pathname === '/v1/secretary/tick' || pathname === '/api/v1/secretary/tick') && req.method === 'POST') {
+        let body: any = {};
+        try {
+          const text = await this.readBody(req);
+          if (text.trim()) body = this.parseJsonBody(text);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Invalid JSON.', code: 'invalid_json' } }));
+          return;
+        }
+        const cfg = this.router.getConfig() as any;
+        const db = getDb();
+        const calSvc = createCalendarService({ store: createDbCalendarStore(db) });
+        const delSvc = createDelegationService({ config: cfg?.delegation, store: createDbDelegationStore(db) });
+        const aprSvc = createApprovalService({
+          store: createDbApprovalStore(db),
+          config: cfg?.approvals,
+          delegationService: cfg?.delegation?.multica ? delSvc : undefined,
+          calendarService: calSvc,
+        });
+        const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
+        const result = await runSecretaryMaintenanceTick({
+          db,
+          briefingsConfig: cfg?.briefings,
+          memoryConfig: cfg?.secretary?.memory,
+          memoryCore: core,
+          ownerId: 'default',
+          idleMinutes: typeof body?.idleMinutes === 'number' ? body.idleMinutes : undefined,
+          composeBriefingForUser: async (userId) =>
+            composeBriefing({
+              config: cfg?.briefings,
+              userId,
+              progressReport: () =>
+                this.router.progressReport({
+                  userId,
+                  scopes: ['*'],
+                  commitSince: true,
+                  timeZone: cfg?.briefings?.timezone || cfg?.calendar?.timezone,
+                }),
+              calendar: async () =>
+                calendarBriefingSection(calSvc, userId, new Date(), {
+                  timeZone: cfg?.briefings?.timezone || cfg?.calendar?.timezone,
+                }),
+              delegatedWork: async () => {
+                const section = delegatedWorkReportSection(await delSvc.listDelegations(userId, 20));
+                return {
+                  id: 'delegated-work' as const,
+                  status: section.status === 'ok' ? ('ok' as const) : ('unavailable' as const),
+                  headline: section.headline,
+                  items: section.blockers,
+                  needsUser: section.nextActions,
+                };
+              },
+              approvals: async () => approvalsBriefingSection(aprSvc.listApprovals(userId, 'pending', 20)),
+            }),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify(result));
         return;
       }
       if ((pathname === '/v1/calendar/sync' || pathname === '/api/v1/calendar/sync') && req.method === 'POST') {

@@ -313,6 +313,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'report_get',
   'briefing_get',
   'calendar_list',
+  'calendar_find_free_slots',
   'reminders_list',
   'delegate_list',
   'approvals_list',

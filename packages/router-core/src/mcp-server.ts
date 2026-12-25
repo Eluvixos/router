@@ -16,6 +16,8 @@ import {
   delegatedWorkReportSection,
   createCalendarService,
   createDbCalendarStore,
+  detectCalendarConflicts,
+  findFreeCalendarSlots,
   createApprovalService,
   createDbApprovalStore,
   createDelegationService,
@@ -656,18 +658,20 @@ export const ELUVIX_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'eluvix_secretary_calendar',
     description:
-      'List local events, create a calendar event, or trigger CalDAV / .ics synchronization for the Secretary persona.',
+      'List local events, create a calendar event, detect scheduling conflicts, find free workday slots, or trigger CalDAV / .ics synchronization for the Secretary persona.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'create', 'sync'], description: 'Operation to perform.' },
-        from: { type: 'string', description: 'ISO-8601 start bound (for list).' },
-        to: { type: 'string', description: 'ISO-8601 end bound (for list).' },
+        action: { type: 'string', enum: ['list', 'create', 'sync', 'conflicts', 'free_slots'], description: 'Operation to perform.' },
+        from: { type: 'string', description: 'ISO-8601 start bound (for list/conflicts/free_slots).' },
+        to: { type: 'string', description: 'ISO-8601 end bound (for list/conflicts/free_slots).' },
         title: { type: 'string', description: 'Event title (for create).' },
         startsAt: { type: 'string', description: 'ISO-8601 start timestamp (for create).' },
         endsAt: { type: 'string', description: 'Optional ISO-8601 end timestamp (for create).' },
         location: { type: 'string', description: 'Optional location (for create).' },
         direction: { type: 'string', enum: ['pull', 'bidirectional'], description: 'Sync direction (for sync).' },
+        durationMinutes: { type: 'number', description: 'Minimum slot duration in minutes (for free_slots, default 30).' },
+        timezone: { type: 'string', description: 'IANA timezone (for free_slots, e.g. America/Chicago).' },
       },
       required: ['action'],
     },
@@ -1216,7 +1220,9 @@ async function executeMcpToolCall(
           ? 'calendar_create_event'
           : args.action === 'sync'
             ? 'calendar_sync'
-            : 'calendar_list';
+            : args.action === 'free_slots'
+              ? 'calendar_find_free_slots'
+              : 'calendar_list';
       const gate = secretaryManifestGate('personal', calTool);
       if ('refusal' in gate) return mcpTextResult({ error: gate.refusal }, true);
       try {
@@ -1234,6 +1240,28 @@ async function executeMcpToolCall(
             ),
           });
         }
+        if (args.action === 'conflicts') {
+          const events = svc.listEvents(userId, {
+            from: typeof args.from === 'string' ? args.from : undefined,
+            to: typeof args.to === 'string' ? args.to : undefined,
+            limit: 200,
+          });
+          const conflicts = detectCalendarConflicts(events).map((c) => ({
+            ...c,
+            eventA: projectSourceFields(gate.manifest, 'calendar', [c.eventA as unknown as Record<string, unknown>])[0],
+            eventB: projectSourceFields(gate.manifest, 'calendar', [c.eventB as unknown as Record<string, unknown>])[0],
+          }));
+          return mcpTextResult({ conflicts });
+        }
+        if (args.action === 'free_slots') {
+          const slots = findFreeCalendarSlots(svc, userId, {
+            from: typeof args.from === 'string' ? args.from : undefined,
+            to: typeof args.to === 'string' ? args.to : undefined,
+            durationMinutes: typeof args.durationMinutes === 'number' ? args.durationMinutes : undefined,
+            timeZone: typeof args.timezone === 'string' ? args.timezone : ctx.config?.calendar?.timezone,
+          });
+          return mcpTextResult({ slots });
+        }
         if (args.action === 'create') {
           return mcpTextResult(svc.createEvent(userId, args));
         }
@@ -1249,7 +1277,7 @@ async function executeMcpToolCall(
             : null;
           return mcpTextResult({ ics, caldav });
         }
-        return mcpTextResult({ error: 'action must be list, create, or sync' }, true);
+        return mcpTextResult({ error: 'action must be list, create, sync, conflicts, or free_slots' }, true);
       } catch (err) {
         return mcpTextResult({ error: err instanceof Error ? err.message : 'calendar failed' }, true);
       }

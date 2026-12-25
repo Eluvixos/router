@@ -191,8 +191,12 @@ export function decompileConfigToGraph(config: RouterConfig): {
   if (
     config.briefings?.enabled ||
     config.calendar?.caldav?.enabled ||
-    (Array.isArray(config.calendar?.icsFeeds) && config.calendar.icsFeeds.length > 0)
+    (Array.isArray(config.calendar?.icsFeeds) && config.calendar.icsFeeds.length > 0) ||
+    Boolean((config as any).secretary?.defaultScope) ||
+    Boolean((config as any).secretary?.autonomyPerTask) ||
+    Boolean((config as any).secretary?.memory?.autoRetentionEnabled)
   ) {
+    const secCfg = (config as any).secretary;
     const secId = 'secretary-1';
     nodes.push({
       id: secId,
@@ -212,6 +216,12 @@ export function decompileConfigToGraph(config: RouterConfig): {
           : {}),
         ...(config.calendar?.caldav
           ? { caldav: { ...config.calendar.caldav } }
+          : {}),
+        ...(secCfg?.defaultScope ? { defaultScope: secCfg.defaultScope } : {}),
+        ...(secCfg?.autonomyPerTask ? { autonomyPerTask: { ...secCfg.autonomyPerTask } } : {}),
+        ...(secCfg?.memory?.autoRetentionEnabled ? { autoRetentionEnabled: true } : {}),
+        ...(typeof secCfg?.memory?.debriefIdleThresholdMinutes === 'number'
+          ? { debriefIdleThresholdMinutes: secCfg.memory.debriefIdleThresholdMinutes }
           : {}),
       },
     });

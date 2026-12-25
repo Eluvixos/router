@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Handle, Position, useReactFlow } from '@xyflow/react';
-import { DEFAULT_SECRETARY_NODE_CONFIG } from '@eluvix/router-core/secretary-types';
+import {
+  DEFAULT_SECRETARY_NODE_CONFIG,
+  SECRETARY_SCOPE_IDS,
+  type SecretaryAutonomyMode,
+} from '@eluvix/router-core/secretary-types';
 
 export default function SecretaryPersonaNode({ id, data }: { id: string; data: any }) {
   const { updateNodeData } = useReactFlow();
@@ -18,6 +22,11 @@ export default function SecretaryPersonaNode({ id, data }: { id: string; data: a
   const [caldavEnabled, setCaldavEnabled] = useState<boolean>(Boolean(data?.caldav?.enabled));
   const [caldavWriteEnabled, setCaldavWriteEnabled] = useState<boolean>(Boolean(data?.caldav?.writeEnabled));
   const [caldavUrl, setCaldavUrl] = useState<string>(String(data?.caldav?.collectionUrl || ''));
+  const [defaultScope, setDefaultScope] = useState<string>(String(data?.defaultScope || 'personal'));
+  const [delegateAutonomy, setDelegateAutonomy] = useState<SecretaryAutonomyMode>(
+    (data?.autonomyPerTask?.delegate_create as SecretaryAutonomyMode) || 'prepare-and-tap'
+  );
+  const [autoRetentionEnabled, setAutoRetentionEnabled] = useState<boolean>(Boolean(data?.autoRetentionEnabled));
 
   const [prevData, setPrevData] = useState(data);
   if (data !== prevData) {
@@ -33,6 +42,11 @@ export default function SecretaryPersonaNode({ id, data }: { id: string; data: a
       if (data.caldav?.enabled !== undefined) setCaldavEnabled(Boolean(data.caldav.enabled));
       if (data.caldav?.writeEnabled !== undefined) setCaldavWriteEnabled(Boolean(data.caldav.writeEnabled));
       if (data.caldav?.collectionUrl !== undefined) setCaldavUrl(String(data.caldav.collectionUrl));
+      if (data.defaultScope !== undefined) setDefaultScope(String(data.defaultScope || 'personal'));
+      if (data.autonomyPerTask?.delegate_create !== undefined) {
+        setDelegateAutonomy(data.autonomyPerTask.delegate_create as SecretaryAutonomyMode);
+      }
+      if (data.autoRetentionEnabled !== undefined) setAutoRetentionEnabled(Boolean(data.autoRetentionEnabled));
     }
   }
 
@@ -138,6 +152,45 @@ export default function SecretaryPersonaNode({ id, data }: { id: string; data: a
           </label>
         </div>
 
+        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-gray-800/80">
+          <div>
+            <div className="text-[10px] text-gray-400 mb-0.5">Default Scope</div>
+            <select
+              className="nodrag w-full bg-gray-950 border border-gray-700 rounded-sm px-2 py-1 text-[10px] font-mono text-white"
+              value={defaultScope}
+              onChange={(e) => {
+                setDefaultScope(e.target.value);
+                syncData({ defaultScope: e.target.value });
+              }}
+            >
+              {SECRETARY_SCOPE_IDS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <div className="text-[10px] text-gray-400 mb-0.5">Delegate Autonomy</div>
+            <select
+              className="nodrag w-full bg-gray-950 border border-gray-700 rounded-sm px-2 py-1 text-[10px] font-mono text-white"
+              value={delegateAutonomy}
+              onChange={(e) => {
+                const mode = e.target.value as SecretaryAutonomyMode;
+                setDelegateAutonomy(mode);
+                syncData({
+                  autonomyPerTask: {
+                    ...(dataRef.current?.autonomyPerTask || {}),
+                    delegate_create: mode,
+                  },
+                });
+              }}
+            >
+              <option value="prepare-and-tap">prepare-and-tap</option>
+              <option value="autonomous">autonomous</option>
+              <option value="read-only">read-only</option>
+            </select>
+          </div>
+        </div>
+
         <div className="flex items-center justify-between pt-1 border-t border-gray-800/80 text-[10px]">
           <label className="flex items-center gap-1 cursor-pointer">
             <input
@@ -160,6 +213,17 @@ export default function SecretaryPersonaNode({ id, data }: { id: string; data: a
               }}
             />
             Dry-run
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer" title="Daily per-scope memory retention">
+            <input
+              type="checkbox"
+              checked={autoRetentionEnabled}
+              onChange={(e) => {
+                setAutoRetentionEnabled(e.target.checked);
+                syncData({ autoRetentionEnabled: e.target.checked });
+              }}
+            />
+            Auto-retain
           </label>
         </div>
 

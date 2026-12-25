@@ -110,9 +110,9 @@ No Apple Developer ID is provisioned yet, so `identity: null` in `electron-build
 
 ---
 
-## Secretary Mode 2.0 Daemon Parity
+## Secretary Mode 2.0 & Phase 1c Daemon Parity
 
-`DesktopRouterServer` mirrors the Next.js Secretary Mode 2.0 API surface:
+`DesktopRouterServer` mirrors the Next.js Secretary Mode API surface under `/v1/*`: `/v1/briefing`, `/v1/briefing/speak`, `/v1/calendar/sync`, `/v1/keys`, `/v1/reminders/:id`, `/v1/secretary/manifests` (`GET`/`POST` & `/:id/close`), `/v1/secretary/memory` (`GET`, `/promotions/decide`, `/forget`, `/extract`), `/v1/secretary/debrief` (`GET`, `/resolve`), and `/v1/secretary/tick`.
 - `GET /v1/briefing` supports `?peek=1`, `?tz=` (IANA timezone), `?format=audio` (TTS synthesis with `x-eluvix-persona-voice`), and composes all 4 sections (`progress`, `delegated-work`, `calendar`, `approvals`).
 - `POST /v1/calendar/sync` runs configured `.ics` feeds and bidirectional CalDAV sync.
 - `PATCH /v1/reminders/:id` handles `{ "action": "complete" }` and `{ "action": "snooze" }`.
