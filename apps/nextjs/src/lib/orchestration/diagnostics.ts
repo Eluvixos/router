@@ -16,7 +16,8 @@ export type DiagnosticFixKind =
   | 'fix-vllm-offload-prefetch'
   | 'fix-vllm-offload-block-size'
   | 'fix-secretary-times'
-  | 'disable-insecure-caldav-write';
+  | 'disable-insecure-caldav-write'
+  | 'reset-secretary-default-scope';
 
 export interface DiagnosticFixAction {
   kind: DiagnosticFixKind;
@@ -41,6 +42,7 @@ export interface GraphDiagnostic {
     | 'SECRETARY_INVALID_TIME'
     | 'SECRETARY_WEBHOOK_MISSING_URL'
     | 'SECRETARY_INSECURE_CALDAV_WRITE'
+    | 'SECRETARY_PRIVATE_DEFAULT_SCOPE_CLOUD'
     | 'ANTIGRAVITY_SDK_MISCONFIGURED'
     | 'HARNESS2_UNRESTRICTED_EXECUTOR';
   message: string;
@@ -556,6 +558,30 @@ export function analyzeGraphDiagnostics(
         // Ignore unparseable URL when still typing
       }
     }
+    const defaultScope = String(d.defaultScope || 'personal').trim().toLowerCase();
+    if (defaultScope === 'health' || defaultScope === 'family') {
+      const hasLocalInference = nodes.some((n) => {
+        if (!n.type) return false;
+        if (n.type === 'comfyuiNode' || n.type === 'audioVoiceNode') return false;
+        if (LOCAL_ENGINE_NODE_TYPES.has(n.type)) return true;
+        if (n.type === 'eluvixPeerNode' && (n.data as any)?.trustAsLocalSovereign !== false) return true;
+        return false;
+      });
+      if (!hasLocalInference) {
+        diagnostics.push({
+          id: `secretary-private-scope-cloud-${secNode.id}`,
+          severity: 'warning',
+          code: 'SECRETARY_PRIVATE_DEFAULT_SCOPE_CLOUD',
+          message: `Secretary node "${secNode.id}" defaults to private scope "${defaultScope}" (modelCeiling=local-only), but no local inference engine is on the canvas. Requests will return local_model_required.`,
+          nodeIds: [secNode.id],
+          fixAction: {
+            kind: 'reset-secretary-default-scope',
+            label: 'Reset to personal',
+            description: 'Reset defaultScope to "personal" or add a local sovereign engine node.',
+          },
+        });
+      }
+    }
   }
 
   for (const harnessNode of nodes.filter((n) => n.type === 'harnessNode')) {
@@ -991,6 +1017,21 @@ export function applyDiagnosticFix(
       nodes: nextNodes,
       edges,
       summary: 'Disabled bidirectional CalDAV writes over insecure non-loopback HTTP.',
+    };
+  }
+
+  if (kind === 'reset-secretary-default-scope') {
+    const affectedSet = new Set(diagnostic.nodeIds);
+    const nextNodes = nodes.map((n) => {
+      if (!affectedSet.has(n.id) || n.type !== 'secretaryPersonaNode') return n;
+      const data = { ...(n.data || {}) } as Record<string, any>;
+      data.defaultScope = 'personal';
+      return { ...n, data };
+    });
+    return {
+      nodes: nextNodes,
+      edges,
+      summary: 'Reset Secretary defaultScope to "personal".',
     };
   }
 

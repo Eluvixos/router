@@ -10,7 +10,12 @@
  * - Tool outputs are scanned with `scanToolOutputSecrets` and truncated to
  *   8,000 characters before being fed back to the model.
  */
-import { hasSecretaryFeatureScopes, type CalendarService } from './calendar.js';
+import {
+  detectCalendarConflicts,
+  findFreeCalendarSlots,
+  hasSecretaryFeatureScopes,
+  type CalendarService,
+} from './calendar.js';
 import { hasDelegationScopes, type DelegationService } from './delegation.js';
 import { hasDomainWriteScopes, type ApprovalService } from './approvals.js';
 import { scanToolOutputSecrets } from './ztagent-types.js';
@@ -89,6 +94,30 @@ export const SECRETARY_TOOL_MANIFEST: SecretaryToolManifestEntry[] = [
             from: { type: 'string', description: 'ISO-8601 start bound.' },
             to: { type: 'string', description: 'ISO-8601 end bound.' },
             limit: { type: 'number', description: 'Max events to return (default 20).' },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+  },
+  {
+    name: 'calendar_find_free_slots',
+    requiredScope: 'calendar',
+    definition: {
+      type: 'function',
+      function: {
+        name: 'calendar_find_free_slots',
+        description: 'Find free contiguous calendar slots within workday hours and report any scheduling conflicts.',
+        parameters: {
+          type: 'object',
+          properties: {
+            from: { type: 'string', description: 'ISO-8601 range start.' },
+            to: { type: 'string', description: 'ISO-8601 range end.' },
+            durationMinutes: { type: 'number', description: 'Minimum slot length in minutes (default 30).' },
+            workDayStartHour: { type: 'number', description: 'Local workday start hour 0-23 (default 9).' },
+            workDayEndHour: { type: 'number', description: 'Local workday end hour 1-24 (default 17).' },
+            timezone: { type: 'string', description: 'IANA timezone (e.g. America/Chicago).' },
+            limit: { type: 'number', description: 'Max slots to return (default 10).' },
           },
           additionalProperties: false,
         },
@@ -526,6 +555,29 @@ export async function executeSecretaryToolCall(
           ),
         };
         break;
+      case 'calendar_find_free_slots': {
+        const events = ctx.calendarService.listEvents(ctx.userId, {
+          from: typeof args.from === 'string' ? args.from : undefined,
+          to: typeof args.to === 'string' ? args.to : undefined,
+          limit: 200,
+        });
+        const slots = findFreeCalendarSlots(ctx.calendarService, ctx.userId, {
+          from: typeof args.from === 'string' ? args.from : undefined,
+          to: typeof args.to === 'string' ? args.to : undefined,
+          durationMinutes: typeof args.durationMinutes === 'number' ? args.durationMinutes : undefined,
+          workDayStartHour: typeof args.workDayStartHour === 'number' ? args.workDayStartHour : undefined,
+          workDayEndHour: typeof args.workDayEndHour === 'number' ? args.workDayEndHour : undefined,
+          timeZone: typeof args.timezone === 'string' ? args.timezone : undefined,
+          limit: typeof args.limit === 'number' ? args.limit : undefined,
+        });
+        const conflicts = detectCalendarConflicts(events).map((c) => ({
+          ...c,
+          eventA: projectSourceFields(ctx.manifest, 'calendar', [c.eventA as unknown as Record<string, unknown>])[0],
+          eventB: projectSourceFields(ctx.manifest, 'calendar', [c.eventB as unknown as Record<string, unknown>])[0],
+        }));
+        result = { slots, conflicts };
+        break;
+      }
       case 'calendar_create_event':
         result = ctx.calendarService.createEvent(ctx.userId, args);
         break;

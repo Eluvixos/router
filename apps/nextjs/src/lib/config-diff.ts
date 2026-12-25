@@ -205,7 +205,8 @@ export function diffRouterConfigs(current: RouterConfig | null, next: RouterConf
   const secretaryChanged =
     (fieldDiffers((current as any)?.briefings, (next as any).briefings) ||
       fieldDiffers((current as any)?.calendar, (next as any).calendar) ||
-      fieldDiffers((current as any)?.approvals, (next as any).approvals)) ||
+      fieldDiffers((current as any)?.approvals, (next as any).approvals) ||
+      fieldDiffers((current as any)?.secretary, (next as any).secretary)) ||
     undefined;
   const switchyardChanged = fieldDiffers((current as any)?.switchyard, (next as any).switchyard) || undefined;
   const modelGatewayChanged = fieldDiffers((current as any)?.modelGateway, (next as any).modelGateway) || undefined;

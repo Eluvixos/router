@@ -1946,6 +1946,30 @@ function generateEluvixConfig(
                 : {}),
             };
           }
+          const defaultScope = typeof sd.defaultScope === 'string' ? sd.defaultScope.trim().toLowerCase() : '';
+          const rawAutonomy =
+            sd.autonomyPerTask && typeof sd.autonomyPerTask === 'object' ? (sd.autonomyPerTask as Record<string, string>) : {};
+          const nonDefaultAutonomy = Object.fromEntries(
+            Object.entries(rawAutonomy).filter(
+              ([, v]) => v === 'autonomous' || v === 'read-only'
+            )
+          );
+          const hasNonDefaultScope = Boolean(defaultScope && defaultScope !== 'personal');
+          const hasNonDefaultAutonomy = Object.keys(nonDefaultAutonomy).length > 0;
+          const hasAutoRetention = sd.autoRetentionEnabled === true;
+          const hasIdleThreshold = typeof sd.debriefIdleThresholdMinutes === 'number' && Number.isFinite(sd.debriefIdleThresholdMinutes);
+          if (hasNonDefaultScope || hasNonDefaultAutonomy || hasAutoRetention || hasIdleThreshold) {
+            const secCfg: Record<string, unknown> = {};
+            if (hasNonDefaultScope) secCfg.defaultScope = defaultScope;
+            if (hasNonDefaultAutonomy) secCfg.autonomyPerTask = nonDefaultAutonomy;
+            if (hasAutoRetention || hasIdleThreshold) {
+              secCfg.memory = {
+                ...(hasAutoRetention ? { autoRetentionEnabled: true } : {}),
+                ...(hasIdleThreshold ? { debriefIdleThresholdMinutes: sd.debriefIdleThresholdMinutes } : {}),
+              };
+            }
+            out.secretary = secCfg;
+          }
           return out;
         })()
       : {})

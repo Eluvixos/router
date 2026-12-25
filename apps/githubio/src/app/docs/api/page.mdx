@@ -563,7 +563,13 @@ SSRF-guarded live health probe validating `paperclipBaseUrl` against cloud IMDS 
 Persona-scoped surfaces backed by SQLite and scoped to the resolved caller identity, with desktop daemon parity under `/v1/calendar`, `/v1/reminders`, `/v1/mockups`, and `/v1/approvals` (admin-token routes). Named keys need the feature scope plus the matching persona scope (`persona:secretary` or `persona:designer`); admin and dashboard-session callers pass. Responses carry the `x-eluvix-persona` header naming the owning persona.
 
 ### `GET /api/v1/calendar`, `POST /api/v1/calendar`, `GET / PATCH / DELETE /api/v1/calendar/:id`
-Secretary calendar events. List accepts `from`, `to`, and `limit` query parameters. Requires the `calendar` + `persona:secretary` scopes.
+Secretary calendar events. List accepts `from`, `to`, `limit`, `includeConflicts` (`1`/`true`), `freeSlotMinutes` (`15`–`480`), and `tz` (IANA timezone) query parameters. Requires the `calendar` + `persona:secretary` scopes.
+
+### `GET / POST /api/v1/secretary/manifests`, `POST /api/v1/secretary/manifests/:id/close`
+Mint, switch, close, and inspect HMAC-signed Secretary scope manifests (`?limit=`, `?activeOnly=1`). `GET` returns owner manifests, persisted per-tool call counts, configured `autonomyPerTask`, and scope templates. `POST` merges `config.secretary.autonomyPerTask` defaults beneath request overrides.
+
+### `POST /api/v1/secretary/tick`
+Run a single idempotent Secretary Phase 1c maintenance tick (scheduled `briefing.ready` webhook, scheduled/idle `debrief.due` webhook, and daily per-scope episodic memory retention cleanup). Requires `report` + `persona:secretary` (read-only blocked).
 
 ### `GET /api/v1/reminders`, `POST /api/v1/reminders`, `GET / PATCH / DELETE /api/v1/reminders/:id`
 Secretary reminders, including due-reminder surfacing in briefings. Requires the `reminders` + `persona:secretary` scopes.
