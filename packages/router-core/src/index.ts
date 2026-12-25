@@ -1111,6 +1111,8 @@ export interface RouteChatCompletionOptions {
   manifestId?: string;
   /** Server-internal manifest object (never accepted from HTTP bodies). */
   manifest?: ScopeManifest;
+  /** Hard locality ceiling from standalone Eluvix (`x-eluvix-model-ceiling`). */
+  modelCeiling?: ModelCeiling;
   /** Per-task autonomy overrides applied at mint (P1c GUI). */
   autonomyPerTask?: Record<string, AutonomyMode>;
 }
@@ -2520,7 +2522,20 @@ export class Eluvix {
     let knowledgeTokens = 0;
     let memoryDigest = '';
     let knowledgeDigest = '';
+    const CEILING_RANK_MAP: Record<ModelCeiling, number> = {
+      'local-only': 0,
+      lan: 1,
+      'cloud-allowed': 2,
+    };
     let effectiveModelCeiling: ModelCeiling | undefined = manifest?.modelCeiling;
+    if (options?.modelCeiling && CEILING_RANK_MAP[options.modelCeiling] !== undefined) {
+      if (
+        !effectiveModelCeiling ||
+        CEILING_RANK_MAP[options.modelCeiling] < CEILING_RANK_MAP[effectiveModelCeiling]
+      ) {
+        effectiveModelCeiling = options.modelCeiling;
+      }
+    }
     let lastUserQuery = '';
 
     // Neutralize any client-supplied delimiter tags so user input cannot forge memory or knowledge blocks
@@ -3095,7 +3110,11 @@ export class Eluvix {
           }
         );
       }
-      if (manifest && typeof err?.message === 'string' && err.message.includes('modelCeiling=')) {
+      if (
+        (manifest || effectiveModelCeiling === 'local-only') &&
+        typeof err?.message === 'string' &&
+        err.message.includes('modelCeiling=')
+      ) {
         return new Response(
           JSON.stringify({
             error: {
@@ -3106,15 +3125,20 @@ export class Eluvix {
             secretary: {
               action: 'stop-and-ask',
               code: 'local_model_required',
-              suggestedScope: manifest.scope,
+              ...(manifest ? { suggestedScope: manifest.scope } : {}),
             },
           }),
           {
-            status: 409,
+            status: manifest ? 409 : 422,
             headers: {
               'Content-Type': 'application/json',
-              'x-eluvix-manifest': manifest.id,
-              'x-eluvix-scope': manifest.scope,
+              'x-eluvix-model-ceiling': effectiveModelCeiling || 'local-only',
+              ...(manifest
+                ? {
+                    'x-eluvix-manifest': manifest.id,
+                    'x-eluvix-scope': manifest.scope,
+                  }
+                : {}),
             },
           }
         );

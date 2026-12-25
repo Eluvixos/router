@@ -236,6 +236,13 @@ export async function POST(req: Request) {
 
     const peerChain = req.headers.get('x-eluvix-peer-chain');
     // Use the core routing logic
+    const rawModelCeiling = req.headers.get('x-eluvix-model-ceiling')?.trim().toLowerCase();
+    const modelCeiling =
+      rawModelCeiling === 'local-only' ||
+      rawModelCeiling === 'lan' ||
+      rawModelCeiling === 'cloud-allowed'
+        ? rawModelCeiling
+        : undefined;
     const response = await router.routeChatCompletion(body, {
       signal: req.signal,
       persona: req.headers.get('x-eluvix-persona') || undefined,
@@ -246,6 +253,7 @@ export async function POST(req: Request) {
           : 'auto',
       secretaryScope: req.headers.get('x-eluvix-scope') || undefined,
       manifestId: req.headers.get('x-eluvix-manifest') || undefined,
+      modelCeiling,
       scope,
       hops: effectiveHops,
       peerChain,
