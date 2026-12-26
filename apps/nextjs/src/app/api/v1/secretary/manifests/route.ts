@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   canUsePersona,
   createDbManifestStore,
+  getAutonomyDefaults,
   isManifestActive,
   loadManifestToolCallCounts,
   mintScopeManifest,
@@ -133,17 +134,22 @@ export async function POST(req: Request) {
     body.autonomyPerTask && typeof body.autonomyPerTask === 'object'
       ? body.autonomyPerTask
       : undefined;
-  const mergedAutonomy =
-    configuredAutonomy || bodyAutonomy
-      ? { ...(configuredAutonomy ?? {}), ...(bodyAutonomy ?? {}) }
-      : undefined;
+  // Autonomy precedence at mint: explicit body > owner-persisted
+  // console overrides > config.secretary.autonomyPerTask defaults.
+  // Config + persisted ride in autonomyDefaults (persisted wins);
+  // the explicit body value rides in autonomyPerTask (wins overall).
+  const autonomyDefaults = {
+    ...(configuredAutonomy ?? {}),
+    ...getAutonomyDefaults(identity.userId).overrides,
+  };
   try {
     const mintInput = {
       identity: { userId: identity.userId, scopes: identity.scopes, via: identity.via },
       scope,
       purpose: typeof body.purpose === 'string' ? body.purpose : undefined,
       ttlHours: typeof body.ttlHours === 'number' ? body.ttlHours : undefined,
-      autonomyPerTask: mergedAutonomy,
+      autonomyPerTask: bodyAutonomy,
+      autonomyDefaults,
       signingKey,
     };
     const result =

@@ -135,6 +135,12 @@ import {
   deleteAlertWebhook,
   dispatchAlertWebhooks,
   inspectSafetensorsCheckpoint,
+  AUTONOMY_TASKS,
+  SecretaryConsoleError,
+  buildCommitmentsBoard,
+  getAutonomyDefaults,
+  listSecretaryAuditForOwner,
+  setAutonomyDefaults,
 } from '@eluvix/router-core';
 import EventEmitter from 'node:events';
 
@@ -2605,6 +2611,102 @@ export class DesktopRouterServer extends EventEmitter {
         }
         return;
       }
+      // Secretary console parity (Phase 1c): audit / autonomy /
+      // commitments for the desktop owner (memory / debrief GET+POST
+      // parity handlers live with the other /v1/secretary/* routes
+      // below and serve both /v1 and /api/v1 paths). Admin-token routes
+      // by default (isDesktopAdminRoute fail-closed); the per-install
+      // admin token is the desktop tap channel, and every read/write is
+      // scoped to the single desktop owner identity ('default'), the
+      // same owner the briefing/delegation routes above use. Shapes
+      // mirror the Next.js /api/v1/secretary/* handlers.
+      if (pathname === '/api/v1/secretary/audit' && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const limitRaw = Number(url.searchParams.get('limit'));
+        const events = listSecretaryAuditForOwner({
+          ownerId: 'default',
+          limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined,
+          action: url.searchParams.get('action')?.trim() || undefined,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify({ ownerId: 'default', count: events.length, events }));
+        return;
+      }
+
+      if (pathname === '/api/v1/secretary/autonomy' && (req.method === 'GET' || req.method === 'PUT')) {
+        try {
+          let defaults = getAutonomyDefaults('default');
+          if (req.method === 'PUT') {
+            const text = await this.readBody(req);
+            const body = text.trim() ? this.parseJsonBody(text) : {};
+            defaults = setAutonomyDefaults({
+              ownerId: 'default',
+              autonomyPerTask: body?.autonomyPerTask,
+              replace: body?.replace === true,
+            });
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+          res.end(JSON.stringify({
+            ownerId: defaults.ownerId,
+            defaultMode: defaults.defaultMode,
+            overrides: defaults.overrides,
+            autonomyPerTask: defaults.effective,
+            tasks: AUTONOMY_TASKS.map((t) => ({
+              task: t.task,
+              approval: t.approval,
+              scopes: t.scopes,
+              mode: defaults.effective[t.task],
+              source: defaults.overrides[t.task] ? 'owner' : 'default',
+            })),
+            updatedAt: defaults.updatedAt,
+          }));
+        } catch (err) {
+          if (err instanceof SecretaryConsoleError) {
+            this.rejectJson(res, 400, err.message, err.code);
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      if (pathname === '/api/v1/secretary/commitments' && req.method === 'GET') {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const windowParam = url.searchParams.get('windowDays');
+        const windowRaw = windowParam === null ? NaN : Number(windowParam);
+        const cfg = this.router.getConfig() as any;
+        const calSvc = createCalendarService({ store: createDbCalendarStore(getDb()) });
+        const delSvc = createDelegationService({
+          config: cfg?.delegation,
+          store: createDbDelegationStore(getDb()),
+        });
+        const aprSvc = createApprovalService({
+          store: createDbApprovalStore(getDb()),
+          config: cfg?.approvals,
+          calendarService: calSvc,
+        });
+        const excludedSections: Array<{ section: string; reason: string }> = [];
+        let delegations: Awaited<ReturnType<typeof delSvc.listDelegations>> = [];
+        try {
+          delegations = await delSvc.listDelegations('default', 50, {
+            statuses: ['queued', 'running', 'in_review', 'blocked'],
+          });
+        } catch {
+          excludedSections.push({ section: 'delegations', reason: 'unavailable' });
+        }
+        const board = buildCommitmentsBoard({
+          ownerId: 'default',
+          reminders: calSvc.listReminders('default', { status: 'pending', limit: 100 }),
+          delegations,
+          approvals: aprSvc.listApprovals('default', 'pending', 50),
+          excludedSections,
+          windowDays: Number.isFinite(windowRaw) && windowRaw >= 0 ? windowRaw : undefined,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
+        res.end(JSON.stringify(board));
+        return;
+      }
+
       if ((pathname === '/v1/briefing' || pathname === '/api/v1/briefing') && req.method === 'GET') {
         const url = new URL(req.url || '/', 'http://127.0.0.1');
         const peekParam = url.searchParams.get('peek')?.trim().toLowerCase();
@@ -2865,7 +2967,7 @@ export class DesktopRouterServer extends EventEmitter {
         const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
         const cfg = this.router.getConfig() as any;
         const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
         res.end(JSON.stringify({
           ownerId: 'default',
           scope: scope ?? null,
@@ -3035,7 +3137,7 @@ export class DesktopRouterServer extends EventEmitter {
         const cfg = this.router.getConfig() as any;
         const core = getSecretaryMemoryCore({ guardConfig: { promptGuard: cfg?.promptGuard, privacyGuard: cfg?.privacyGuard } });
         const items = core.listDebrief({ ownerId: 'default', scope, limit: 200 });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'x-eluvix-persona': 'secretary' });
         res.end(JSON.stringify({ ownerId: 'default', items }));
         return;
       }

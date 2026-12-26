@@ -198,6 +198,16 @@
       "types": "./dist/secretary/memory-core.d.ts",
       "import": "./dist/secretary/memory-core.js",
       "default": "./dist/secretary/memory-core.js"
+    },
+    "./secretary/projects": {
+      "types": "./dist/secretary/projects.d.ts",
+      "import": "./dist/secretary/projects.js",
+      "default": "./dist/secretary/projects.js"
+    },
+    "./secretary/console": {
+      "types": "./dist/secretary/console.d.ts",
+      "import": "./dist/secretary/console.js",
+      "default": "./dist/secretary/console.js"
     }
   },
   "files": [
