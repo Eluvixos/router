@@ -110,6 +110,17 @@ export const HARNESS_CATALOG: HarnessCatalogItem[] = [
     defaultTools: ['core_memory_append', 'archival_memory_search'],
     description: 'Stateful Letta/MemGPT agent with persistent self-editing core and archival memory tiers.',
   },
+  {
+    kind: 'cai',
+    name: 'CrewsAIdarr (cai) Driven Runs',
+    badge: 'CLI · GIT DIFF · REVIEW-GATED',
+    defaultEndpoint: 'cai://local',
+    personas: [
+      { id: 'cai', label: 'cai (One-Shot Batch)', description: 'One task per spawn in a target git repo; real diff returned for review' },
+    ],
+    defaultTools: ['edit_file', 'search_facts'],
+    description: 'Drives the operator-installed cai CLI (CrewsAIdarr) in a real repo: file tools auto-approved, shell denied by default, auto-commit off, measured cost via the scoped gateway key. Requires a configured repo + chat-scoped elx_ key on the upstream.',
+  },
 ];
 
 export interface HarnessWorkbenchProps {

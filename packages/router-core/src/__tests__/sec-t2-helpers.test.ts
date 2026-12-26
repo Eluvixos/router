@@ -22,6 +22,8 @@ const PC_TEST_HMAC = 'ELUVIX_PC_TEST_HMAC' + '_SECRET';
 const TEST_UPSTREAM = 'ELUVIX_TEST_UPSTREAM' + '_SECRET';
 const CLAUDEMEM = 'CLAUDE_MEM_LOCAL_API' + '_TOKEN';
 const ELUVIX_KEY = 'ELUVIX' + '_API_KEY';
+const OAI_KEY = 'OPENAI' + '_API_KEY';
+const OAI_BASE = 'OPENAI' + '_API_BASE';
 // Non-ELUVIX_* name: buildChildEnv strips every ELUVIX_* var except
 // ELUVIX_ORIGIN/ELUVIX_HOPS (router config/secrets must not reach agents).
 const KEEP = 'OPERATOR_KEEP_ME';
@@ -41,6 +43,8 @@ describe('H-1: buildChildEnv denylist scrub (D3)', () => {
     delete process.env[TEST_UPSTREAM];
     delete process.env[CLAUDEMEM];
     delete process.env[ELUVIX_KEY];
+    delete process.env[OAI_KEY];
+    delete process.env[OAI_BASE];
     delete process.env[KEEP];
   });
 
@@ -58,6 +62,8 @@ describe('H-1: buildChildEnv denylist scrub (D3)', () => {
     process.env[TEST_UPSTREAM] = 'dummy-upstream';
     process.env[CLAUDEMEM] = 'dummy-claudemem';
     process.env[ELUVIX_KEY] = 'elx_dummy';
+    process.env[OAI_KEY] = 'sk-dummy-ambient';
+    process.env[OAI_BASE] = 'https://ambient.example/v1';
     process.env[KEEP] = 'keep-me';
 
     const env = buildChildEnv({ ELUVIX_ORIGIN: 'harness' });
@@ -87,12 +93,18 @@ describe('H-1: buildChildEnv denylist scrub (D3)', () => {
     // adapter is the single spawn site that may carry the chat-scoped
     // gateway key, via direct assignment after buildChildEnv returns.
     expect(env[ELUVIX_KEY]).toBeUndefined();
+    // cai harness: ambient provider key/base are denylisted by name so
+    // the cai adapter is the single spawn site that may set them, via
+    // direct assignment after buildChildEnv returns (scoped elx_ key +
+    // gateway base only) — never inherited from the router environment.
+    expect(env[OAI_KEY]).toBeUndefined();
+    expect(env[OAI_BASE]).toBeUndefined();
     expect(env[KEEP]).toBe('keep-me');
     expect(env.ELUVIX_ORIGIN).toBe('harness');
     expect(typeof env.PATH).toBe('string');
     // The denylist constant itself names exactly the scrubbed keys.
     expect([...CHILD_ENV_DENYLIST].sort()).toEqual(
-      [ADMIN_PW, MEM0, MULTICA, NEXTAUTH, OVK, BAO, VAULT, PC_HMAC_A, PC_HMAC_B, PC_TEST_HMAC, TEST_UPSTREAM, CLAUDEMEM, ELUVIX_KEY].sort()
+      [ADMIN_PW, MEM0, MULTICA, NEXTAUTH, OVK, BAO, VAULT, PC_HMAC_A, PC_HMAC_B, PC_TEST_HMAC, TEST_UPSTREAM, CLAUDEMEM, ELUVIX_KEY, OAI_KEY, OAI_BASE].sort()
     );
   });
 

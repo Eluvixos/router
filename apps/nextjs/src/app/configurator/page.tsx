@@ -1023,6 +1023,16 @@ print(response.choices[0].message.content)
                 <pre className="bg-slate-950 border border-slate-800 rounded-lg p-4 font-mono text-xs text-slate-300 overflow-x-auto">
                   {caiSnippet}
                 </pre>
+                <p className="text-xs text-slate-400 mt-3">
+                  Eluvix can also drive cai for you: add a harness upstream with kind{' '}
+                  <code className="text-sky-400">cai</code> (model{' '}
+                  <code className="text-sky-400">harness/cai</code>), a target repo
+                  (<code className="text-sky-400">harness.cai.repoPath</code>), and a
+                  chat-scoped, spend-capped <code className="text-sky-400">elx_</code> key
+                  as the upstream API key. Driven runs edit the working tree and return the
+                  real git diff for review — nothing is committed automatically, and shell
+                  commands are denied unless explicitly allowed.
+                </p>
               </div>
             )}
 

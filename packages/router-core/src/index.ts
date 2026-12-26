@@ -684,7 +684,12 @@ import {
   teeSseStreamForMemory,
   transformSseStreamWithUsageCost
 } from './context/index.js';
-import { type HarnessConfig, buildChildEnv, forwardHarnessRequest } from './harness/index.js';
+import {
+  type HarnessConfig,
+  buildChildEnv,
+  forwardHarnessRequest,
+  isHarnessUpstream
+} from './harness/index.js';
 import { type SandboxConfig } from './sandbox/index.js';
 import { type FallbackChainConfig, globalCircuitBreaker } from './circuit-breaker.js';
 import { type ConsensusGroupConfig, executeConsensusGroup } from './consensus.js';
@@ -3343,9 +3348,20 @@ export class Eluvix {
       // tool-bearing requests (or harness-origin traffic) from the cache.
       // Default is false: the variant key already captures the tools, so
       // tool variants are cached under their own keys.
+      //
+      // Harness targets always bypass, opt-in or not: a harness run is
+      // a driven agent execution with side effects (a cai run edits a
+      // working tree; the other kinds drive tools/sessions the same
+      // way), and the cache key carries no working-tree or session
+      // state. Replaying a stored run report would claim the earlier
+      // edits happened again without executing anything. Clearing
+      // cacheKey below skips both the read here and every store gated
+      // on it. Any harness candidate in the target set bypasses —
+      // fallback could still land the request on the harness.
       const hasActiveTools = Array.isArray(effectiveRequest.tools) && effectiveRequest.tools.length > 0;
       const bypassCache =
         explicitCacheBypass ||
+        targetUpstreams.some(u => isHarnessUpstream(u)) ||
         ((cacheConfig as CacheConfig).bypassOnTools === true && (hasActiveTools || scope.origin === 'harness'));
       if (bypassCache) {
         cacheKey = '';

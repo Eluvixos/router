@@ -12,7 +12,8 @@ export type HarnessKind =
   | 'a2a'
   | 'multica'
   | 'antigravity-sdk'
-  | 'harness2';
+  | 'harness2'
+  | 'cai';
 
 export type HarnessApprovalPolicy = 'auto-deny' | 'auto-approve-readonly' | 'read-only' | 'surface' | 'never';
 
@@ -265,6 +266,93 @@ export interface Harness2HarnessConfig {
   timeoutMs?: number;
 }
 
+/**
+ * CrewsAIdarr (`cai`) harness options (kind 'cai').
+ *
+ * Eluvix drives the operator-installed `cai` CLI (CrewsAIdarr, the
+ * aider fork) as a one-shot batch agent in a real git repo: one task
+ * per spawn (`cai --message … --yes --no-check-update
+ * --no-auto-commits`), argv arrays only, cwd validated to the target
+ * repo, and the real git diff captured afterwards as the result —
+ * nothing is applied or committed by Eluvix, so a human reviews the
+ * working tree before anything lands. The model calls flow back
+ * through this gateway: the child env is `buildChildEnv` plus exactly
+ * `OPENAI_API_BASE` (the gateway) and one scoped, chat-scoped,
+ * spend-capped `elx_` key from `UpstreamConfig.apiKey` (literal or
+ * SecretRef), injected into the direct child's environment only —
+ * see harness/cai.ts and the OPENAI_API_KEY denylist entry in env.ts.
+ * Eluvix never bundles `cai`; the operator installs it
+ * (`pip install crewsaidarr`).
+ *
+ * Approvals: `--yes` pre-approves file tools only (cai's `--yes`
+ * explicitly excludes CLI commands). Shell commands are denied unless
+ * `allowShell` is set, which maps to `--yes-always-commands` — never
+ * `--yolo`. `orchestrate`/`delegate` are stripped from
+ * `autoApproveTools` unless `allowOrchestrate` is set; cai exposes no
+ * argv switch to disable those tools, so the strip is policy-layer
+ * enforcement and the live runbook verifies denial behaviour.
+ */
+export interface CaiHarnessConfig {
+  /**
+   * Target git repository the driven run edits. Falls back to
+   * `HarnessConfig.cwd`. One of the two is REQUIRED — dispatch refuses
+   * without a repo rather than inheriting the router's cwd. The path
+   * is canonicalised (realpath) and must be a git work tree; the run's
+   * cwd is the canonical repo root (or a validated subdirectory of
+   * it), so a symlinked alias cannot scatter edits or memory into a
+   * second store.
+   */
+  repoPath?: string;
+  /**
+   * Model passed to `cai --model`. Default `openai/auto` (the Phase 1
+   * gateway recipe: the gateway picks the concrete model). When
+   * `HarnessConfig.architectModel` is set it becomes `--model` with
+   * the `--architect` edit format and `editorModel` becomes
+   * `--editor-model`.
+   */
+  model?: string;
+  /**
+   * Eluvix gateway base URL handed to the child as `OPENAI_API_BASE`.
+   * Default `http://127.0.0.1:3588/api/v1` (the dual-protocol
+   * demuxer; `:3580` is a redirect listener and must not be used).
+   * Validated with the SSRF guard (loopback/LAN carve-out) before use.
+   */
+  gatewayUrl?: string;
+  /**
+   * Batch-tier dispatch timeout in milliseconds. Default 900000
+   * (15m), bounded 60000–3600000 (1m–1h). This replaces the router's
+   * interactive timeout for this upstream (a dead gateway alone burns
+   * ~72s of cai retries); raise the Switchyard failover budget if
+   * failover after a cai attempt matters. On timeout the child gets
+   * SIGTERM, then SIGKILL after a grace period, and the partial diff
+   * is reported — never silently discarded.
+   */
+  timeoutMs?: number;
+  /**
+   * Explicitly allow shell/CLI commands in driven runs
+   * (`--yes-always-commands`). Default false: `--yes` covers file
+   * tools only and shell attempts are denied headlessly.
+   */
+  allowShell?: boolean;
+  /**
+   * Explicitly allow `orchestrate`/`delegate` to stay in
+   * `autoApproveTools`. Default false: both are stripped from the
+   * effective allowlist before dispatch.
+   */
+  allowOrchestrate?: boolean;
+  /**
+   * Wire the Eluvix MCP stdio server (`eluvix-mcp --user <id>`, the
+   * Phase 3 seam) into driven runs when no `mcpServers[]` are
+   * configured, so the run can recall/store memory through the T5
+   * gate. Opt-in, default false. When `HarnessConfig.mcpServers` is
+   * non-empty it takes precedence and is passed through a 0600 temp
+   * file (`--mcp-servers-files`), never argv.
+   */
+  mcpEnabled?: boolean;
+  /** mcp-stdio.js override (default: resolved from the router-core package). */
+  mcpStdioPath?: string;
+}
+
 export interface HarnessConfig {
   kind: HarnessKind;
   agentId?: string;
@@ -330,19 +418,26 @@ export interface HarnessConfig {
    */
   kvPrefixPinning?: boolean;
   /**
-   * Dual-model Architect/Plan model override (used by Cline Plan/Act).
+   * Dual-model Architect/Plan model override (used by Cline Plan/Act;
+   * for kind 'cai' it becomes `--model` with the `--architect` edit
+   * format — cai's `--architect` is a boolean format switch, not a
+   * model).
    */
   architectModel?: string;
   /**
-   * Dual-model Editor/Act model override (used by Cline Plan/Act).
+   * Dual-model Editor/Act model override (used by Cline Plan/Act;
+   * for kind 'cai' it becomes `--editor-model`).
    */
   editorModel?: string;
   /**
-   * Repository map token budget (`default: 1024`).
+   * Repository map token budget (`default: 1024`; for kind 'cai' it
+   * becomes `--map-tokens`).
    */
   repoMapTokens?: number;
   /**
-   * Code edit format for Cline (`diff` | `udiff` | `whole` | `architect`).
+   * Code edit format for Cline (`diff` | `udiff` | `whole` | `architect`;
+   * for kind 'cai' it becomes `--edit-format`, with `architect`
+   * mapping to the `--architect` switch).
    */
   editFormat?: 'diff' | 'udiff' | 'whole' | 'architect';
   /**
@@ -362,4 +457,8 @@ export interface HarnessConfig {
    * Harness²-specific options (kind 'harness2' only). See Harness2HarnessConfig.
    */
   harness2?: Harness2HarnessConfig;
+  /**
+   * CrewsAIdarr (`cai`) options (kind 'cai' only). See CaiHarnessConfig.
+   */
+  cai?: CaiHarnessConfig;
 }

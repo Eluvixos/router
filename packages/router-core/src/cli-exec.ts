@@ -64,6 +64,15 @@ export const MULTICA_CLI_BINARIES: readonly string[] = ['multica'];
  */
 export const PYTHON_CLI_BINARIES: readonly string[] = ['python3', 'python'];
 
+/**
+ * The CrewsAIdarr CLI binaries (kind 'cai'). The operator installs
+ * `cai` themselves (`pip install crewsaidarr` ships both the `cai`
+ * and `crewsaidarr` console scripts); Eluvix never bundles it. The
+ * harness spawns it via resolveCliExecutable with this allowlist
+ * only — a bare config value cannot name an arbitrary binary.
+ */
+export const CAI_CLI_BINARIES: readonly string[] = ['cai', 'crewsaidarr'];
+
 export interface ResolveCliExecutableOptions {
   /** Basenames that may execute (e.g. ANTIGRAVITY_CLI_BINARIES). */
   allowedBasenames: readonly string[];
@@ -282,6 +291,50 @@ export function tryResolveCliExecutable(
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolve the system `git` binary for adapter-internal use (the cai
+ * harness's diff capture). Unlike config-supplied CLIs, git is chosen
+ * by the adapter itself — no config value names it — so the M23
+ * realpath basename re-check does not apply: distro alternatives,
+ * Nix, and wrapper installs legitimately resolve `git` to a
+ * differently-named target. The location discipline still applies:
+ * PATH lookup skips group/world-writable dirs, the resolved file must
+ * exist, be executable, not be writable by others, and not live in a
+ * denied directory. Returns null when git is unavailable (callers
+ * degrade honestly instead of failing the dispatch).
+ */
+export function resolveGitExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
+  const candidate = findOnPath('git', env);
+  if (!candidate) return null;
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync(candidate);
+  } catch {
+    return null;
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile()) return null;
+  try {
+    fs.accessSync(resolved, fs.constants.X_OK);
+  } catch {
+    return null;
+  }
+  if (writableByOthers(stat)) return null;
+  for (const dir of getDeniedCliDirs(env)) {
+    if (isInsideDir(resolved, dir)) return null;
+  }
+  // Return the PATH candidate, not the realpath: wrapper installs
+  // dispatch on argv[0] basename, so spawning the resolved target
+  // under its own name breaks them. Location/writability were
+  // validated on the resolved path above.
+  return candidate;
 }
 
 export interface RamalamaCliModel {

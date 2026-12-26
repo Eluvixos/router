@@ -18,7 +18,7 @@ Eluvix acts as both an **intelligent LLM upstream provider** to external harness
 
 ## Supported Harness Backends
 
-Eluvix natively integrates 10 self-hosted and federated agent harness paradigms:
+Eluvix natively integrates 12 self-hosted and federated agent harness paradigms:
 
 | Harness | Protocol | Default Port / Transport | Best Suited For |
 | :--- | :--- | :--- | :--- |
@@ -33,6 +33,7 @@ Eluvix natively integrates 10 self-hosted and federated agent harness paradigms:
 | **Multica** | Operator CLI dispatch | `http://localhost:8080` (server) | Dispatch coding work to Multica agents, review-gated |
 | **Antigravity SDK** | Python runner (stdio JSON-lines) | `antigravity-sdk://local` | Google Antigravity SDK agent on LiteRT / local OpenAI / Gemini models |
 | **Harness²** | Shipped Python runner (stdio JSON) | `harness2://deep` | Deep/batch tier: recursive harness refinement of one ad-hoc task |
+| **CrewsAIdarr (cai)** | Operator CLI one-shot batch | `cai://local` | Driven coding runs in a real git repo; real diff returned for review |
 
 ---
 
@@ -465,3 +466,48 @@ Recursion budget `k` (default 1, bounded 1–5) and `mode` (`parallel` default, 
 ```
 
 Install Harness² first (pinned commit, Python 3.12, uv — see the configurator recipe §1), including the benchmark dependencies that fetch the pinned OpenCode checkout and bun under `dependencies/`; `home` points at that checkout and the interpreter defaults to its `.venv/bin/python` (`pythonPath` overrides). The node is opt-in: it is not in the shipped default configs. Live dispatch proven on both executors against a local Ollama model (`qwen3:4b-instruct-2507-q4_K_M` on CPU): OpenCode on 2026-12-22, and Codex on 2026-12-23 (`codex-cli 0.144.6` musl build on a Xeon X5550, shipped runner, model traffic through the gateway Responses API; HTTP 200 in 112 minutes, run `h2-65394d3e`, stages inv1/dom1/c1, selection c1). Caveats from both runs: at 4B the improver kept the base harness (`kept_base`), and the executor answered in prose instead of writing `output/answer.md`, so the deliverable came from the labelled final-message fallback — Codex tool calls, `output/answer.md` extraction, improver-actually-improving, `k` > 1, and parallel mode remain unproven and want a larger/faster model. Operational notes: dispatch with a client-origin key (harness-origin keys trip the loop guard), raise the switchyard time-to-first-token timeout for CPU inference, and give Ollama a context length that fits OpenCode's prompt (`OLLAMA_CONTEXT_LENGTH=16384` worked; the 4096 default does not). Keep the key cap low — recursion multiplies calls.
+
+## 9. CrewsAIdarr (cai) Harness — Driven Coding Runs in a Git Repo
+
+The `cai` kind (model `harness/cai`) drives the operator-installed `cai` CLI — CrewsAIdarr, the aider fork (`pip install crewsaidarr`; Eluvix never bundles it) — as a one-shot batch agent in a real git repo. This is the reverse of the Configurator client recipe: instead of you running `cai` in your terminal against the gateway, Eluvix spawns it, routes its model calls back through the gateway under a scoped key, and returns the real git diff for review.
+
+### How a dispatch works
+
+1. Eluvix validates the target repo (`harness.cai.repoPath`, required): the path is canonicalised through symlinks, must be inside a git work tree, and must not be Eluvix's own state directory. A symlinked alias and the real path are the same repo — edits and per-project memory cannot scatter into a second store.
+2. It snapshots `git status`, then spawns `cai --message <task> --yes --no-check-update --no-auto-commits` with an argv array (never a shell) in the canonical repo directory. One task per spawn; conversation history is folded into the prompt, and the working tree is the continuity state across turns.
+3. The child's environment is the scrubbed child env plus exactly `OPENAI_API_BASE` (the gateway, default `http://127.0.0.1:3588/api/v1` — never the `:3580` redirect listener) and one scoped `elx_...` key. Ambient provider keys and `CREWSAIDARR_*` overrides are stripped, so neither the router environment nor a repo `.env` can redirect the run.
+4. After the run, Eluvix captures the real diff and returns the transcript plus a run report: per-file results, pre-existing dirty files separated out, measured usage, and the unified diff. Nothing is applied or committed — `--no-auto-commits` leaves the working tree for human review.
+
+The git diff is the source of truth, because cai's exit code is not a pass/fail signal: a dead gateway retries for roughly a minute and then exits `0` with no edits. Exit `0` with an empty diff is reported as no-edits, never as success. Response headers include `X-Eluvix-Cai-Files-Changed`, `X-Eluvix-Cai-Exit-Code`, and `X-Eluvix-Cai-Repo`. Usage is measured from `request_logs` for the key owner over the run window and disclosed as such; when nothing matches, usage is reported as unmeasured (zeros), never estimated from character counts.
+
+### Approvals, auth, and guardrails
+
+- `--yes` pre-approves file tools only — cai's `--yes` explicitly excludes CLI commands. Shell commands are denied unless `harness.cai.allowShell` is set, which maps to `--yes-always-commands`. `--yolo` is never emitted and is rejected in operator-supplied args, along with credential/config smuggling flags. `orchestrate`/`delegate` are stripped from `autoApproveTools` unless `allowOrchestrate` is set. `read-only` policy maps to `--dry-run`; `auto-deny` withholds `--yes`; `never` refuses dispatch.
+- Auth is a chat-scoped, spend-capped, revocable `elx_...` key on the upstream `apiKey` (literal or SecretRef) with its **own owner userId** — caps and memory are enforced per key owner. The adapter refuses the admin password, unknown keys, and keys without chat scope.
+- Batch timeout `timeoutMs` defaults to 15m (bounded 1m–1h) and replaces the interactive router timeout; timeout/abort sends SIGTERM, then SIGKILL after a grace period, and the partial diff is still reported. Stdout is capped at 8 MiB.
+- The MCP seam is available to driven runs: `harness.mcpServers` passes through a `0600` temp file (`--mcp-servers-files`, key header attached only for loopback/LAN endpoints), or `harness.cai.mcpEnabled` wires the local `eluvix-mcp` stdio server for the key owner, so runs recall/store memory through the T5 gate. The hop budget is never forwarded into the child's gateway calls.
+- **Locality is cloud by default, fail closed.** Setting `providerIsLocal: true` is the operator's assertion that every reachable model is local; only then does the node satisfy `egressPolicy: local-only`. The editor diagnostics error on a cai node without a repo (`CAI_MISSING_REPO`) and warn when shell is allowed (`CAI_SHELL_ALLOWED`).
+
+### Upstream config
+
+```json
+{
+  "id": "cai-1",
+  "name": "CrewsAIdarr",
+  "type": "harness",
+  "endpoint": "cai://local",
+  "models": ["harness/cai"],
+  "apiKey": "env:CAI_HARNESS_ELX_KEY",
+  "harness": {
+    "kind": "cai",
+    "approvals": "auto-approve-readonly",
+    "cai": {
+      "repoPath": "/home/operator/src/my-repo",
+      "model": "openai/auto",
+      "mcpEnabled": true
+    }
+  }
+}
+```
+
+`architectModel`/`editorModel` map to `--model` + `--architect` / `--editor-model` (cai's `--architect` is a boolean edit-format switch, not a model); `editFormat` maps to `--edit-format` and `repoMapTokens` to `--map-tokens`. Live verification is operator-run against a real gateway and repo — see `docs/cai-harness-runbook.md` in the repository (not yet run live).

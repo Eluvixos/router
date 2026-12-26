@@ -366,6 +366,7 @@ export function decompileConfigToGraph(config: RouterConfig): {
           ? { antigravitySdk: h.antigravitySdk }
           : {}),
         ...(h.harness2 && typeof h.harness2 === 'object' ? { harness2: h.harness2 } : {}),
+        ...(h.cai && typeof h.cai === 'object' ? { cai: h.cai } : {}),
         ...(typeof h.providerIsLocal === 'boolean'
           ? { providerIsLocal: h.providerIsLocal }
           : {}),

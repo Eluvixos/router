@@ -55,6 +55,12 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
   );
   const [harness2Mode, setHarness2Mode] = useState(data?.harness2?.mode || 'parallel');
 
+  // CrewsAIdarr (cai) options, stored under data.cai (see compiler.ts).
+  const [caiRepoPath, setCaiRepoPath] = useState(data?.cai?.repoPath || '');
+  const [caiModel, setCaiModel] = useState(data?.cai?.model || '');
+  const [caiAllowShell, setCaiAllowShell] = useState(data?.cai?.allowShell === true);
+  const [caiMcpEnabled, setCaiMcpEnabled] = useState(data?.cai?.mcpEnabled === true);
+
 
   // Keep local editable state in sync when the node data reference changes
   // (layout load, undo/redo, decompile). Adjusting state during render is the
@@ -115,6 +121,10 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
       }
       if (data?.harness2?.k !== undefined) setHarness2K(String(data.harness2.k));
       if (data?.harness2?.mode !== undefined) setHarness2Mode(data.harness2.mode);
+      if (data?.cai?.repoPath !== undefined) setCaiRepoPath(data.cai.repoPath);
+      if (data?.cai?.model !== undefined) setCaiModel(data.cai.model);
+      if (data?.cai?.allowShell !== undefined) setCaiAllowShell(data.cai.allowShell === true);
+      if (data?.cai?.mcpEnabled !== undefined) setCaiMcpEnabled(data.cai.mcpEnabled === true);
     }
   }
 
@@ -190,6 +200,8 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
                     ? 'antigravity-sdk://local'
                     : next === 'harness2'
                     ? 'harness2://deep'
+                    : next === 'cai'
+                    ? 'cai://local'
                     : 'http://localhost:8642/v1';
                 setKind(next);
                 setEndpoint(defaultEndpoint);
@@ -212,6 +224,7 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
               <option value="multica">Multica — dispatch to Multica agents (:8080)</option>
               <option value="antigravity-sdk">Antigravity SDK — Python agent (LiteRT / local OpenAI / Gemini)</option>
               <option value="harness2">Harness² — deep/batch recursive refinement</option>
+              <option value="cai">CrewsAIdarr (cai) — driven coding runs in a git repo</option>
               <option value="swe-agent">SWE-agent ACI (embedded / :8792)</option>
               <option value="cline">Cline / Roo Headless (embedded / :8793)</option>
               <option value="plandex">Plandex DAG Sandbox (embedded / :8099)</option>
@@ -726,6 +739,100 @@ export default function HarnessNode({ id, data }: { id: string; data: any }) {
               Auth is a chat-scoped, spend-capped `elx_…` key on the upstream
               apiKey. It reaches the agent shell upstream — never an admin
               password or vendor key. Batch timeout defaults to 30m.
+            </p>
+          </div>
+        )}
+
+        {kind === 'cai' && (
+          <div className="rounded-sm border border-teal-500/40 bg-teal-500/5 p-2 space-y-2">
+            <div className="text-[10px] font-semibold text-teal-300">
+              CrewsAIdarr (cai) driven run — one task per spawn in a real git
+              repo, model calls through this gateway, diff returned for
+              review. Nothing is committed automatically. Cloud-classified
+              unless locality is asserted below.
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                Target Repo (required)
+              </label>
+              <input
+                type="text"
+                placeholder="~/src/my-repo"
+                className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-teal-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                value={caiRepoPath}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCaiRepoPath(next);
+                  syncData({
+                    cai: {
+                      ...(dataRef.current?.cai || {}),
+                      repoPath: next.trim() ? next.trim() : undefined
+                    }
+                  });
+                }}
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-gray-400 mb-1">
+                Model
+              </label>
+              <input
+                type="text"
+                placeholder="openai/auto (gateway picks)"
+                className="nodrag w-full bg-gray-950 border border-gray-700 focus:border-teal-500 rounded-sm p-1.5 text-white text-[11px] font-mono outline-hidden"
+                value={caiModel}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCaiModel(next);
+                  syncData({
+                    cai: {
+                      ...(dataRef.current?.cai || {}),
+                      model: next.trim() ? next.trim() : undefined
+                    }
+                  });
+                }}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-[11px] text-gray-300">
+              <input
+                type="checkbox"
+                className="nodrag"
+                checked={caiAllowShell}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setCaiAllowShell(next);
+                  syncData({
+                    cai: {
+                      ...(dataRef.current?.cai || {}),
+                      allowShell: next ? true : undefined
+                    }
+                  });
+                }}
+              />
+              Allow shell commands (default: file tools only, shell denied)
+            </label>
+            <label className="flex items-center gap-2 text-[11px] text-gray-300">
+              <input
+                type="checkbox"
+                className="nodrag"
+                checked={caiMcpEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setCaiMcpEnabled(next);
+                  syncData({
+                    cai: {
+                      ...(dataRef.current?.cai || {}),
+                      mcpEnabled: next ? true : undefined
+                    }
+                  });
+                }}
+              />
+              Wire Eluvix MCP memory tools into driven runs
+            </label>
+            <p className="text-[10px] text-gray-500">
+              Auth is a chat-scoped, spend-capped `elx_…` key on the upstream
+              apiKey with its own owner — never an admin password or vendor
+              key. Batch timeout defaults to 15m.
             </p>
           </div>
         )}

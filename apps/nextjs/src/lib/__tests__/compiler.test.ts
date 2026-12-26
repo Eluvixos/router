@@ -3,7 +3,7 @@ import { compileGraph } from '../orchestration/compiler';
 import { analyzeGraphDiagnostics } from '../orchestration/diagnostics';
 import { decompileConfigToGraph } from '../orchestration/decompiler';
 import { EXAMPLE_LAYOUTS } from '../layouts/examples';
-import { Node } from '@xyflow/react';
+import { Node, Edge } from '@xyflow/react';
 
 describe('Eluvix Canvas Compiler', () => {
   it('should compile privacy guard node with custom regex, whitelist, and hash redaction', () => {
@@ -530,6 +530,126 @@ describe('Eluvix Canvas Compiler — tiers, capability, egress', () => {
       expect(
         other.diagnostics.some((d: any) => d.code === 'HARNESS2_UNRESTRICTED_EXECUTOR')
       ).toBe(false);
+    });
+
+    it('compiles a cai node to a harness/cai upstream with non-default options only', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            endpoint: undefined,
+            cai: {
+              repoPath: '/home/operator/src/my-repo',
+              model: 'openai/qwen2.5-coder',
+              timeoutMs: 1800000,
+              allowShell: true,
+              mcpEnabled: true,
+            },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.type).toBe('harness');
+      expect(upstream.endpoint).toBe('cai://local');
+      expect(upstream.models).toContain('harness/cai');
+      expect(upstream.harness.kind).toBe('cai');
+      expect(upstream.harness.cai).toEqual({
+        repoPath: '/home/operator/src/my-repo',
+        model: 'openai/qwen2.5-coder',
+        timeoutMs: 1800000,
+        allowShell: true,
+        mcpEnabled: true,
+      });
+      // Locality is never defaulted for cai either (fail closed).
+      expect(upstream.harness).not.toHaveProperty('providerIsLocal');
+    });
+
+    it('cai node with only default options emits no cai block (snapshot stability)', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            endpoint: undefined,
+            cai: { model: 'openai/auto', timeoutMs: 900000, allowShell: false },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.harness).not.toHaveProperty('cai');
+      expect(upstream.endpoint).toBe('cai://local');
+    });
+
+    it('cai node round-trips through decompileConfigToGraph', () => {
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            cai: { repoPath: '/home/operator/src/my-repo', allowShell: true },
+          }),
+        ],
+        []
+      );
+      const decompiled = decompileConfigToGraph(result.rawRouterConfig);
+      const node = decompiled.nodes.find((n: any) => n.id === 'harness-1');
+      expect(node?.type).toBe('harnessNode');
+      expect(node?.data.kind).toBe('cai');
+      expect(node?.data.cai).toEqual({
+        repoPath: '/home/operator/src/my-repo',
+        allowShell: true,
+      });
+    });
+
+    it('cai node apiKey survives compile and decompile round-trip', () => {
+      const gatewayKey = 'elx-cai-gateway-key';
+      const result = compileGraph(
+        [
+          harnessNode({
+            kind: 'cai',
+            apiKey: gatewayKey,
+            cai: { repoPath: '/home/operator/src/my-repo' },
+          }),
+        ],
+        []
+      );
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream.apiKey).toBe(gatewayKey);
+
+      const decompiled = decompileConfigToGraph(result.rawRouterConfig);
+      const node = decompiled.nodes.find((n: any) => n.id === 'harness-1');
+      expect(node?.data.apiKey).toBe(gatewayKey);
+
+      // Recompiling the decompiled graph must not drop the key either.
+      const recompiled = compileGraph(decompiled.nodes as Node[], decompiled.edges as Edge[]);
+      const roundTripped = recompiled.rawRouterConfig.upstreams.find(
+        (u: any) => u.id === 'harness-1'
+      );
+      expect(roundTripped.apiKey).toBe(gatewayKey);
+    });
+
+    it('harness node without apiKey emits no apiKey key (snapshot stability)', () => {
+      const result = compileGraph([harnessNode({ kind: 'cai' })], []);
+      const upstream = result.rawRouterConfig.upstreams.find((u: any) => u.id === 'harness-1');
+      expect(upstream).not.toHaveProperty('apiKey');
+    });
+
+    it('diagnostics flag a cai node without a repo and warn on allowShell', () => {
+      const missing = analyzeGraphDiagnostics([harnessNode({ kind: 'cai' })], []);
+      const error = missing.diagnostics.find((d: any) => d.code === 'CAI_MISSING_REPO');
+      expect(error).toBeDefined();
+      expect(error?.severity).toBe('error');
+
+      const shell = analyzeGraphDiagnostics(
+        [harnessNode({ kind: 'cai', cai: { repoPath: '/repo', allowShell: true } })],
+        []
+      );
+      expect(
+        shell.diagnostics.some((d: any) => d.code === 'CAI_MISSING_REPO')
+      ).toBe(false);
+      const warning = shell.diagnostics.find((d: any) => d.code === 'CAI_SHELL_ALLOWED');
+      expect(warning).toBeDefined();
+      expect(warning?.severity).toBe('warning');
     });
 
     it('emits memory apiKey, recallTimeoutMs, autoCommitTurns, and openviking scopePrefixes from node data', () => {

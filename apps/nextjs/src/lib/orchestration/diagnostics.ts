@@ -44,7 +44,9 @@ export interface GraphDiagnostic {
     | 'SECRETARY_INSECURE_CALDAV_WRITE'
     | 'SECRETARY_PRIVATE_DEFAULT_SCOPE_CLOUD'
     | 'ANTIGRAVITY_SDK_MISCONFIGURED'
-    | 'HARNESS2_UNRESTRICTED_EXECUTOR';
+    | 'HARNESS2_UNRESTRICTED_EXECUTOR'
+    | 'CAI_MISSING_REPO'
+    | 'CAI_SHELL_ALLOWED';
   message: string;
   nodeIds: string[];
   details?: Record<string, any>;
@@ -604,6 +606,34 @@ export function analyzeGraphDiagnostics(
         nodeIds: [harnessNode.id],
         details: { executor },
       });
+    }
+    if (d.kind === 'cai') {
+      const repoPath = String(d.cai?.repoPath || d.cwd || '').trim();
+      if (!repoPath) {
+        diagnostics.push({
+          id: `cai-missing-repo-${harnessNode.id}`,
+          severity: 'error',
+          code: 'CAI_MISSING_REPO',
+          message:
+            `CrewsAIdarr (cai) node "${String(d.label || harnessNode.id)}" has no target ` +
+            `repo configured (harness.cai.repoPath or cwd) — dispatch will refuse. ` +
+            `Set the git repo the driven run should edit.`,
+          nodeIds: [harnessNode.id],
+        });
+      }
+      if (d.cai?.allowShell === true) {
+        diagnostics.push({
+          id: `cai-shell-allowed-${harnessNode.id}`,
+          severity: 'warning',
+          code: 'CAI_SHELL_ALLOWED',
+          message:
+            `CrewsAIdarr (cai) node "${String(d.label || harnessNode.id)}" allows shell ` +
+            `commands in driven runs (--yes-always-commands). The agent is steered by ` +
+            `prompt text and holds a scoped gateway key — keep the key chat-scoped and ` +
+            `spend-capped, and review the working-tree diff before committing.`,
+          nodeIds: [harnessNode.id],
+        });
+      }
     }
   }
 
