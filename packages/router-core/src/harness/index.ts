@@ -37,48 +37,9 @@ import { forwardSweAgentHarness } from './swe-agent.js';
 import { forwardTrueForgeHarness } from './trueforge.js';
 import { fetchWithPinnedDnsAndRedirects } from '../pinned-fetch.js';
 import { resolveUpstreamSecret } from '../secrets.js';
-import type { HarnessKind } from './types.js';
+import { resolveHarnessKind } from './kind.js';
 
-/**
- * Resolve the harness kind for an upstream. An explicit `harness.kind`
- * always wins. When the harness block (or its kind) is absent — e.g. a
- * hand-edited or API-written config — the kind is inferred from the
- * endpoint scheme instead of blindly defaulting to TrueForge: `acp://`
- * (and `cli://` agent wrappers) route to the ACP stdio forwarder, HTTP(S)
- * endpoints route to the TrueForge REST forwarder. This matches the
- * inference the router's model detection already applies.
- */
-export function resolveHarnessKind(upstream: UpstreamConfig): HarnessKind {
-  if (upstream.harness?.kind) {
-    return upstream.harness.kind;
-  }
-  const endpoint = (upstream.endpoint || '').trim().toLowerCase();
-  if (endpoint.startsWith('acp://') || endpoint.startsWith('cli://')) {
-    return 'acp';
-  }
-  if (endpoint.startsWith('opencode-eluvix://') || endpoint.startsWith('opencode://')) {
-    return 'opencode';
-  }
-  if (endpoint.startsWith('swe-agent://')) {
-    return 'swe-agent';
-  }
-  if (endpoint.startsWith('cline://')) {
-    return 'cline';
-  }
-  if (endpoint.startsWith('plandex://')) {
-    return 'plandex';
-  }
-  if (endpoint.startsWith('antigravity-sdk://')) {
-    return 'antigravity-sdk';
-  }
-  if (endpoint.startsWith('harness2://')) {
-    return 'harness2';
-  }
-  if (endpoint.startsWith('cai://')) {
-    return 'cai';
-  }
-  return 'trueforge';
-}
+export { isHarnessUpstream, resolveHarnessKind } from './kind.js';
 
 export async function forwardHarnessRequest(
   upstream: UpstreamConfig,

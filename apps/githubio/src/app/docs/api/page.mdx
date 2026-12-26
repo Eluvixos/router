@@ -97,7 +97,7 @@ Authorization: Bearer <ADMIN_PASSWORD_OR_NAMED_KEY>
 #### Response Headers
 - `X-Eluvix-Upstream`: The upstream ID that executed the request (e.g. `ollama-local`, `vllm-dlb-oooddp-moe`, `openai-cloud`).
 - `X-Eluvix-Complexity`: Numeric complexity score assigned by Switchyard (`1`–`4`).
-- `X-Eluvix-Cache`: Returns `HIT` if served from the semantic response cache, `BYPASS` if explicitly bypassed (`X-Eluvix-Cache-Bypass` / `Cache-Control: no-store`), or `MISS` / omitted if executed upstream.
+- `X-Eluvix-Cache`: Returns `HIT` if served from the semantic response cache, `BYPASS` if explicitly bypassed (`X-Eluvix-Cache-Bypass` / `Cache-Control: no-store`), or `MISS` / omitted if executed upstream. Harness runs (`harness/*` models, e.g. `harness/cai`) always bypass the response cache — a driven agent run is never replayed from cache, so a repeated task always re-executes.
 - `X-Eluvix-Memory`: Active context memory provider (e.g. `openviking`, `graphiti`, `lightrag`, `mem0`, `sqlite`, or `none`).
 - `X-Eluvix-Memory-Tokens`: Number of memory context tokens prepended to the prompt.
 - `X-Eluvix-Knowledge`: Active static knowledge base RAG status (`injected`, `empty`, `disabled`).

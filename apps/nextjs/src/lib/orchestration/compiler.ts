@@ -1448,6 +1448,12 @@ function generateEluvixConfig(
       name: String(node.data?.label || `Agent Harness (${kind})`),
       type: 'harness',
       endpoint: String(node.data?.endpoint || defaultEndpoint),
+      // Preserve the node's gateway key like every other upstream
+      // node type does — the decompiler restores apiKey into node
+      // data, and cai refuses to run without it (resolveCaiGatewayKey
+      // requires the scoped elx_ key). Conditional emission keeps
+      // keyless graphs compiling identically (snapshot stability).
+      ...(node.data?.apiKey ? { apiKey: String(node.data.apiKey) } : {}),
       priority: Number(node.data?.priority ?? 30),
       models: harnessModels,
       tier: tierInfo.tierId,

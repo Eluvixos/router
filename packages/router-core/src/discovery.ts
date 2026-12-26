@@ -12,6 +12,7 @@ import { assertEndpointNotMetadata, readCappedJson } from './fetch-policy.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 import { resolveUpstreamSecret } from './secrets.js';
 import { stripFakeSystemRoleMarkers } from './harness/prompt.js';
+import { isHarnessUpstream, resolveHarnessKind } from './harness/kind.js';
 import {
   buildEluvixPeerAuthHeaders,
   eluvixPeerEndpointProblem,
@@ -90,9 +91,13 @@ export async function detectUpstreamModelDetails(
     await assertEndpointNotMetadata(upstream.endpoint);
   }
 
-  if (upstream.type === 'harness' || upstream.endpoint.startsWith('acp://')) {
-    const kind =
-      upstream.harness?.kind || (upstream.endpoint.startsWith('acp://') ? 'acp' : 'trueforge');
+  if (isHarnessUpstream(upstream)) {
+    // Same resolver forwarding uses: an explicit harness.kind wins,
+    // otherwise the endpoint scheme decides (cai:// → cai, acp:// →
+    // acp, …). Defaulting every non-ACP harness to trueforge here
+    // advertised harness/trueforge for upstreams that actually run a
+    // different adapter.
+    const kind = resolveHarnessKind(upstream);
     if (kind === 'trueforge' && /^https?:\/\//i.test(upstream.endpoint)) {
       const base = upstream.endpoint.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
       try {

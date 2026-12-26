@@ -773,7 +773,7 @@ curl -k -X POST https://127.0.0.1:3588/api/v1/memory \\
               ['X-Eluvix-Cost-USD', 'Estimated USD cost recorded in SQLite telemetry for this request'],
               ['X-Eluvix-Rolling-24h-Spend-USD', 'Current rolling 24-hour cumulative cloud spend in USD when maxDailySpendUsd is active'],
               ['X-Eluvix-Budget-Fallback', 'Emits local-sovereign when Switchyard soft-fails over to $0 local hardware due to 24h spend cap'],
-              ['X-Eluvix-Cache', 'HIT if returned from semantic cache; BYPASS when bypassed via X-Eluvix-Cache-Bypass or Cache-Control: no-store; omitted/MISS otherwise'],
+              ['X-Eluvix-Cache', 'HIT if returned from semantic cache; BYPASS when bypassed via X-Eluvix-Cache-Bypass or Cache-Control: no-store; omitted/MISS otherwise. Harness runs (harness/* models, e.g. harness/cai) always bypass the response cache — a driven agent run is never replayed from cache'],
               ['X-Eluvix-Memory', 'Active context memory provider (openviking, mem0, claudemem, sqlite, none)'],
               ['X-Eluvix-Harness', 'Agent harness identifier if routed to agent loop (trueforge, opencode, acp)'],
               ['/api/v1/calendar', 'GET / POST', 'Secretary calendar events (SQLite, user-scoped); named key needs calendar + persona:secretary scopes (admin/session pass)'],

@@ -34,7 +34,8 @@ import { resolveHarnessKind } from '../harness/index.js';
 import { isLocalUpstream, isLoopbackUpstream } from '../cost.js';
 import { createNamedApiKey, clearApiKeysCache } from '../auth.js';
 import { getDb } from '../db.js';
-import type { UpstreamConfig } from '../index.js';
+import { detectUpstreamModels } from '../discovery.js';
+import { Eluvix, type UpstreamConfig } from '../index.js';
 
 const tmpDirs: string[] = [];
 const originalEnv = { ...process.env };
@@ -267,6 +268,82 @@ describe('cai kind registration', () => {
     } as unknown as UpstreamConfig;
     expect(isLocalUpstream(upstream)).toBe(true);
   });
+
+  it('discovery advertises harness/cai for a cai:// upstream without explicit kind', async () => {
+    const upstream = {
+      id: 'cai-disc',
+      name: 'CrewsAIdarr',
+      type: 'harness',
+      endpoint: 'cai://local',
+      priority: 30,
+      models: []
+    } as unknown as UpstreamConfig;
+    await expect(detectUpstreamModels(upstream, 1000)).resolves.toEqual([
+      'harness/cai',
+      'cai/default'
+    ]);
+  });
+
+  it('discovery keeps configured models and explicit kind (negative controls)', async () => {
+    const configured = {
+      id: 'cai-disc-2',
+      name: 'CrewsAIdarr',
+      type: 'harness',
+      endpoint: 'cai://local',
+      priority: 30,
+      models: ['harness/cai']
+    } as unknown as UpstreamConfig;
+    await expect(detectUpstreamModels(configured, 1000)).resolves.toEqual(['harness/cai']);
+
+    const explicit = {
+      id: 'tf-disc',
+      name: 'TrueForge',
+      type: 'harness',
+      endpoint: 'cai://local',
+      priority: 30,
+      models: [],
+      harness: { kind: 'trueforge' }
+    } as unknown as UpstreamConfig;
+    await expect(detectUpstreamModels(explicit, 1000)).resolves.toEqual([
+      'harness/trueforge',
+      'trueforge/default'
+    ]);
+  });
+
+  it(
+    'response cache never replays a cai run: a repeated task re-executes after the tree is reset',
+    { timeout: 30000 },
+    async () => {
+      const fixture = makeFixture({
+        stdout: 'done',
+        edits: [{ path: 'made.txt', content: 'run output\n' }]
+      });
+      const router = new Eluvix({
+        cache: { enabled: true, ttlSeconds: 3600 },
+        upstreams: [fixture.upstream]
+      });
+      const request = {
+        model: 'harness/cai',
+        messages: [{ role: 'user' as const, content: 'make the file' }]
+      };
+      const options = { scope: { userId: fixture.owner, origin: 'client' as const } };
+
+      const first = await router.routeChatCompletion(request, options);
+      expect(first.status).toBe(200);
+      await first.json();
+      expect(fs.existsSync(path.join(fixture.repo, 'made.txt'))).toBe(true);
+
+      // Reset the working tree, then repeat the identical request. A
+      // cache replay would claim the earlier edits happened again
+      // without running cai; the file must be recreated by a real run.
+      fs.rmSync(path.join(fixture.repo, 'made.txt'));
+      const second = await router.routeChatCompletion(request, options);
+      expect(second.status).toBe(200);
+      expect(second.headers.get('X-Eluvix-Cache')).not.toBe('HIT');
+      await second.json();
+      expect(fs.existsSync(path.join(fixture.repo, 'made.txt'))).toBe(true);
+    }
+  );
 });
 
 describe('cai argv construction (no shell)', () => {
