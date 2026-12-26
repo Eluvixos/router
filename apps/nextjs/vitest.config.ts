@@ -48,6 +48,8 @@ export default defineConfig({
       '@eluvix/router-core/secretary/manifest': path.resolve(__dirname, '../../packages/router-core/src/secretary/manifest.ts'),
       '@eluvix/router-core/secretary/assembler': path.resolve(__dirname, '../../packages/router-core/src/secretary/assembler.ts'),
       '@eluvix/router-core/secretary/memory-core': path.resolve(__dirname, '../../packages/router-core/src/secretary/memory-core.ts'),
+      '@eluvix/router-core/secretary/projects': path.resolve(__dirname, '../../packages/router-core/src/secretary/projects.ts'),
+      '@eluvix/router-core/secretary/console': path.resolve(__dirname, '../../packages/router-core/src/secretary/console.ts'),
       '@eluvix/router-core': path.resolve(__dirname, '../../packages/router-core/src/index.ts'),
     },
   },

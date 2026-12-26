@@ -558,6 +558,13 @@ export interface MintManifestInput {
   purpose?: string;
   ttlHours?: number;
   autonomyPerTask?: Record<string, AutonomyMode>;
+  /**
+   * Owner-persisted autonomy defaults (Phase 1c console), applied at
+   * mint under any explicit `autonomyPerTask` (explicit wins per
+   * task). Absent task = locked default `prepare-and-tap`, enforced
+   * by `checkToolGrant`. Callers load via `getAutonomyDefaults`.
+   */
+  autonomyDefaults?: Record<string, AutonomyMode>;
   /** Narrowing only: requested sources/tools intersect the template. */
   requestedSources?: string[];
   requestedTools?: string[];
@@ -674,6 +681,14 @@ export function mintScopeManifest(input: MintManifestInput): MintManifestResult 
   }
 
   const autonomyPerTask: Record<string, AutonomyMode> = {};
+  // Owner defaults first, explicit mint-time autonomy wins per task.
+  for (const [task, mode] of Object.entries(input.autonomyDefaults ?? {})) {
+    if (mode === 'prepare-and-tap' || mode === 'autonomous' || mode === 'read-only') {
+      autonomyPerTask[task] = mode;
+    } else {
+      notices.push(`autonomy default for ${task} ignored: unknown mode ${String(mode)}`);
+    }
+  }
   for (const [task, mode] of Object.entries(input.autonomyPerTask ?? {})) {
     if (mode === 'prepare-and-tap' || mode === 'autonomous' || mode === 'read-only') {
       autonomyPerTask[task] = mode;
@@ -720,6 +735,7 @@ export function mintScopeManifest(input: MintManifestInput): MintManifestResult 
       sources: readableSources.map((s) => s.source),
       tools: callableTools.map((t) => t.tool),
       partitions: readPartitions,
+      autonomyPerTask,
       expiresAt: manifest.expiresAt,
       notices,
     },
@@ -761,6 +777,7 @@ export function switchScopeManifest(input: {
   purpose?: string;
   ttlHours?: number;
   autonomyPerTask?: Record<string, AutonomyMode>;
+  autonomyDefaults?: Record<string, AutonomyMode>;
   now?: Date;
   signingKey?: string;
   store?: ManifestStore;

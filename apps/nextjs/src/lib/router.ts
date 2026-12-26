@@ -311,7 +311,15 @@ function ensureSecretaryBackgroundScheduler(): void {
       const ownerId = currentCfg?.briefings?.userId || 'default';
       await runSecretaryMaintenanceTick({
         db,
-        briefingsConfig: currentCfg?.briefings,
+        // Briefing delivery is owned by the instrumentation-started
+        // scheduler (src/lib/briefing-scheduler.ts), which composes
+        // through the manifest-gated secretary path. This background
+        // tick runs only the debrief + retention phases; leaving the
+        // briefing phase enabled here would race the other scheduler
+        // for the same slot claim with a different composer.
+        // (POST /api/v1/secretary/tick still runs all three phases
+        // on explicit authenticated request.)
+        briefingsConfig: { ...currentCfg?.briefings, schedulerEnabled: false },
         memoryConfig: currentCfg?.secretary?.memory,
         memoryCore,
         ownerId,

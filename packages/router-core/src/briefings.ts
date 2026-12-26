@@ -18,7 +18,11 @@
 
 import { personaMemoryPartition, type Persona } from './personas.js';
 import { gateTextForMemory } from './guard.js';
-import { assembleContext, type ContextPacket } from './secretary/assembler.js';
+import {
+  assembleContext,
+  type AssemblerSource,
+  type ContextPacket,
+} from './secretary/assembler.js';
 import type { ScopeManifest } from './secretary/manifest.js';
 import { captureEpisodicBestEffort, getSecretaryMemoryCore } from './secretary/memory-core.js';
 import type { ConnectorFetch, ProgressReport } from './connectors.js';
@@ -547,6 +551,13 @@ export interface BriefingDeps {
    * false for peek/preview compositions that are not delivered). */
   captureEpisodic?: boolean;
   debriefSurfaceThreshold?: number;
+  /**
+   * Extra assembler sources (Phase 1c projects provider) assembled
+   * alongside the section packets under the manifest: ungranted
+   * sources are denied before fetch and audit-logged. Ignored
+   * without a manifest.
+   */
+  extraSources?: AssemblerSource[];
 }
 
 const DELEGATED_STUB: BriefingSection = {
@@ -685,7 +696,7 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
                 citation: `briefing:${section.id}@${now.toISOString()}`,
               }]
             : [],
-      })),
+      })).concat(deps.extraSources ?? []),
     });
     packetIds = assembled.includedIds;
     // Returned briefing is built from accepted content only: excluded
@@ -726,6 +737,9 @@ export async function composeBriefing(deps: BriefingDeps = {}): Promise<Briefing
       // Footer questions stay inside the briefing's partitions:
       // manifest scope + read partitions, else non-private scopes —
       // a projects briefing never surfaces a health question.
+      // Partitions like `domain:code` / `persona:secretary` are not
+      // debrief scopes; passing them through throws in the memory
+      // core and silently killed the footer (Phase 1c fix).
       scopes: manifest
         ? [manifest.scope, ...manifest.memory.readPartitions].filter((s) =>
             /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)

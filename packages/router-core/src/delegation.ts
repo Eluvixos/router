@@ -357,7 +357,7 @@ export interface DelegationRecord {
 export interface DelegationStore {
   put(record: DelegationRecord): void;
   get(id: string): DelegationRecord | null;
-  list(userId: string, limit: number): DelegationRecord[];
+  list(userId: string, limit: number, opts?: { statuses?: DelegationStatus[] }): DelegationRecord[];
 }
 
 /** In-memory store: tests and degraded no-db operation (records lost on restart). */
@@ -371,9 +371,10 @@ export function createInMemoryDelegationStore(): DelegationStore {
       const found = records.get(id);
       return found ? { ...found } : null;
     },
-    list(userId, limit) {
+    list(userId, limit, opts) {
       return [...records.values()]
         .filter((r) => r.userId === userId)
+        .filter((r) => !opts?.statuses || opts.statuses.includes(r.status))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, limit)
         .map((r) => ({ ...r }));
@@ -434,13 +435,21 @@ export function createDbDelegationStore(db: DelegationDb): DelegationStore {
         .get(id);
       return row ? rowToRecord(row) : null;
     },
-    list(userId, limit) {
+    list(userId, limit, opts) {
       ensure();
+      const statuses = opts?.statuses ?? [];
+      const statusClause = statuses.length
+        ? ` AND status IN (${statuses.map(() => '?').join(', ')})`
+        : '';
       const rows = db
         .prepare(
-          'SELECT * FROM delegation_records WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?'
+          `SELECT * FROM delegation_records WHERE user_id = ?${statusClause} ORDER BY updated_at DESC LIMIT ?`
         )
-        .all(userId, Math.max(1, Math.min(100, Math.floor(limit) || 20)));
+        .all(
+          userId,
+          ...statuses,
+          Math.max(1, Math.min(100, Math.floor(limit) || 20))
+        );
       return rows.map(rowToRecord);
     },
   };
@@ -578,7 +587,7 @@ export interface DelegationService {
     id: string,
     opts?: { userId?: string; allowUnrecorded?: boolean }
   ): Promise<Delegation>;
-  listDelegations(userId: string, limit?: number): Promise<Delegation[]>;
+  listDelegations(userId: string, limit?: number, opts?: { statuses?: DelegationStatus[] }): Promise<Delegation[]>;
   // NOTE: no merge/deploy/close method — approval gate, see module header.
 }
 
@@ -732,8 +741,8 @@ export function createDelegationService(deps: {
       return refresh(key, record);
     },
 
-    async listDelegations(userId, limit = 20) {
-      const records = store.list(userId, Math.max(1, Math.min(50, limit)));
+    async listDelegations(userId, limit = 20, opts) {
+      const records = store.list(userId, Math.max(1, Math.min(50, limit)), opts);
       const out: Delegation[] = [];
       for (const record of records) {
         try {

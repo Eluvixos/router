@@ -175,6 +175,18 @@ export OPENAI_API_KEY="sk-eluvix-local"</pre>
         </div>
       </section>
 
+      <!-- Secretary Console (Phase 1c parity) -->
+      <section class="card" id="secretaryCard">
+        <div class="card-header-flex">
+          <h2>Secretary Console</h2>
+          <button id="secretaryRefreshBtn" class="btn-sm">Refresh</button>
+        </div>
+        <p class="card-desc">Visible brain: memory counts, debrief backlog, commitments, autonomy defaults (prepare-and-tap unless you change them) and the latest audit events. Full console: <span class="mono">/secretary</span> in the web gateway.</p>
+        <div id="secretarySummary" class="muted-note">Not loaded yet.</div>
+        <div id="secretaryAutonomy"></div>
+        <div id="secretaryAudit"></div>
+      </section>
+
       <!-- Right Column: Live Request Inspector -->
       <section class="logs-section">
         <div class="card logs-card">

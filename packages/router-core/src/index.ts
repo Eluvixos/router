@@ -71,6 +71,11 @@ import {
   getSecretaryMemoryCore,
   memoryCoreAssemblerSources,
 } from './secretary/memory-core.js';
+import {
+  manifestGrantsProjectsSource,
+  projectsAssemblerSources,
+} from './secretary/projects.js';
+import { getAutonomyDefaults } from './secretary/console.js';
 import { recordAuditEvent } from './audit.js';
 import {
   buildConnectorsFromConfig,
@@ -444,6 +449,8 @@ export * from './approvals.js';
 export * from './secretary/manifest.js';
 export * from './secretary/assembler.js';
 export * from './secretary/memory-core.js';
+export * from './secretary/projects.js';
+export * from './secretary/console.js';
 export * from './ztagent.js';
 import {
   evaluateZtAgentGate,
@@ -1116,6 +1123,8 @@ export interface RouteChatCompletionOptions {
   manifestId?: string;
   /** Server-internal manifest object (never accepted from HTTP bodies). */
   manifest?: ScopeManifest;
+  /** Hard locality ceiling from standalone Eluvix (`x-eluvix-model-ceiling`). */
+  modelCeiling?: ModelCeiling;
   /** Per-task autonomy overrides applied at mint (P1c GUI). */
   autonomyPerTask?: Record<string, AutonomyMode>;
 }
@@ -1684,6 +1693,16 @@ export class Eluvix {
       const userId = options?.scope?.userId || 'default';
       const requestedScope =
         options?.secretaryScope || request.secretaryScope || undefined;
+      // Owner-persisted autonomy defaults (Phase 1c console) apply at
+      // mint; explicit per-request autonomy wins per task. A defaults
+      // read failure must not break chat: fall back to the locked
+      // prepare-and-tap default, loudly.
+      let autonomyDefaults: Record<string, AutonomyMode> | undefined;
+      try {
+        autonomyDefaults = getAutonomyDefaults(userId).overrides;
+      } catch (err) {
+        console.error('[Secretary] autonomy defaults read failed; using prepare-and-tap:', err);
+      }
       try {
         if (options?.manifest) {
           const candidate = options.manifest;
@@ -1708,19 +1727,19 @@ export class Eluvix {
             ownerId: userId,
             signingKey: this.config.secretary?.manifestSigningKey,
           });
-          const mergedAutonomy =
-            this.config.secretary?.autonomyPerTask || options?.autonomyPerTask
-              ? {
-                  ...(this.config.secretary?.autonomyPerTask ?? {}),
-                  ...(options?.autonomyPerTask ?? {}),
-                }
-              : undefined;
+          // Autonomy precedence: explicit options > owner-persisted
+          // console overrides > config defaults (see manifests route).
+          const mergedAutonomyDefaults = {
+            ...(this.config.secretary?.autonomyPerTask ?? {}),
+            ...(autonomyDefaults ?? {}),
+          };
           if (requestedScope && requestedScope.trim().toLowerCase() !== existing.scope) {
             manifest = switchScopeManifest({
               current: existing,
               identity: { userId, scopes: options?.scope?.scopes },
               scope: requestedScope,
-              autonomyPerTask: mergedAutonomy,
+              autonomyPerTask: options?.autonomyPerTask,
+              autonomyDefaults: mergedAutonomyDefaults,
               signingKey: this.config.secretary?.manifestSigningKey,
             }).manifest;
           } else {
@@ -1731,17 +1750,17 @@ export class Eluvix {
             }).manifest;
           }
         } else {
-          const mergedAutonomy =
-            this.config.secretary?.autonomyPerTask || options?.autonomyPerTask
-              ? {
-                  ...(this.config.secretary?.autonomyPerTask ?? {}),
-                  ...(options?.autonomyPerTask ?? {}),
-                }
-              : undefined;
+          // Autonomy precedence: explicit options > owner-persisted
+          // console overrides > config defaults (see manifests route).
+          const mergedAutonomyDefaults = {
+            ...(this.config.secretary?.autonomyPerTask ?? {}),
+            ...(autonomyDefaults ?? {}),
+          };
           manifest = mintScopeManifest({
             identity: { userId, scopes: options?.scope?.scopes },
             scope: requestedScope || this.config.secretary?.defaultScope || 'personal',
-            autonomyPerTask: mergedAutonomy,
+            autonomyPerTask: options?.autonomyPerTask,
+            autonomyDefaults: mergedAutonomyDefaults,
             signingKey: this.config.secretary?.manifestSigningKey,
           }).manifest;
         }
@@ -1913,6 +1932,9 @@ export class Eluvix {
             captureEpisodic: opts.peek === false,
             debriefSurfaceThreshold: this.config.secretary?.memory?.debriefSurfaceThreshold,
             assemblerAudit: (event) => this.auditAssemblerEvent(event),
+            // No extra project sources: progressReport already runs
+            // the Paperclip/GitHub connectors once; their sections
+            // are the provenance packets (no double fetch).
             progressReport: () =>
               this.progressReport({
                 userId,
@@ -2525,7 +2547,20 @@ export class Eluvix {
     let knowledgeTokens = 0;
     let memoryDigest = '';
     let knowledgeDigest = '';
+    const CEILING_RANK_MAP: Record<ModelCeiling, number> = {
+      'local-only': 0,
+      lan: 1,
+      'cloud-allowed': 2,
+    };
     let effectiveModelCeiling: ModelCeiling | undefined = manifest?.modelCeiling;
+    if (options?.modelCeiling && CEILING_RANK_MAP[options.modelCeiling] !== undefined) {
+      if (
+        !effectiveModelCeiling ||
+        CEILING_RANK_MAP[options.modelCeiling] < CEILING_RANK_MAP[effectiveModelCeiling]
+      ) {
+        effectiveModelCeiling = options.modelCeiling;
+      }
+    }
     let lastUserQuery = '';
 
     // Neutralize any client-supplied delimiter tags so user input cannot forge memory or knowledge blocks
@@ -2587,16 +2622,28 @@ export class Eluvix {
       }
     }
 
+    // Assembler path runs for memory recall (provider + enabled) and,
+    // since Phase 1c, for a manifest granting projects sources even
+    // without a memory provider — Paperclip/GitHub/Multica context is
+    // manifest-gated either way, denied sources never fetch.
+    const memoryRecallEnabled = Boolean(
+      this.contextProvider && this.config.memory?.enabled
+    );
+    const projectsAssembly = Boolean(
+      manifest && manifestGrantsProjectsSource(manifest)
+    );
     if (
       !options?.skipMemory &&
       !isFederatedInbound &&
-      this.contextProvider &&
-      this.config.memory?.enabled &&
+      (memoryRecallEnabled || projectsAssembly) &&
       lastUserQuery.trim().length > 0 &&
       effectiveRequest.messages
     ) {
       try {
-        const budgetTokens = this.config.memory.recallBudgetTokens ?? 600;
+        const budgetTokens = Math.max(
+          this.config.memory?.recallBudgetTokens ?? 600,
+          projectsAssembly ? 2400 : 0
+        );
         // Partition -> storage userId mapping. Logical partitions are
         // what manifests grant; storage partitions are per-user.
         const partitionStorageId = (partition: string): string => {
@@ -2635,6 +2682,17 @@ export class Eluvix {
             hasLocalModel: this.config.upstreams.some((u) => isLoopbackUpstream(u)),
             audit: (event) => this.auditAssemblerEvent(event),
             sources: [
+              ...projectsAssemblerSources({
+                ownerId: scope.userId,
+                manifest,
+                deps: {
+                  connectors: this.config.connectors,
+                  delegation: this.config.delegation,
+                  delegationStore: this.config.delegation?.multica
+                    ? createDbDelegationStore(dbModule.getDb())
+                    : undefined,
+                },
+              }),
               ...memoryCoreAssemblerSources({
                 core: getSecretaryMemoryCore(),
                 ownerId: scope.userId,
@@ -2646,6 +2704,7 @@ export class Eluvix {
               source: 'memory',
               partition,
               fetch: async (): Promise<ContextPacket[]> => {
+                if (!memoryRecallEnabled) return [];
                 const result = await this.contextProvider!.recall(
                   lastUserQuery,
                   { ...pcMemoryScope, userId: partitionStorageId(partition) },
@@ -2744,7 +2803,7 @@ export class Eluvix {
         const recallResult = {
           blocks: mergedBlocks,
           tokenEstimate: Math.ceil(mergedBlocks.reduce((acc, b) => acc + b.text.length, 0) / 4),
-          provider: this.contextProvider.id,
+          provider: this.contextProvider?.id ?? 'secretary-assembler',
           latencyMs: 0,
         };
 
@@ -2834,7 +2893,7 @@ export class Eluvix {
         }
       } catch (err) {
         console.warn('[ContextProvider] Memory recall error (failing open):', err);
-        memoryStatus = `${this.contextProvider.id}:error`;
+        memoryStatus = `${this.contextProvider?.id ?? 'secretary-assembler'}:error`;
       }
     }
 
@@ -3100,7 +3159,11 @@ export class Eluvix {
           }
         );
       }
-      if (manifest && typeof err?.message === 'string' && err.message.includes('modelCeiling=')) {
+      if (
+        (manifest || effectiveModelCeiling === 'local-only') &&
+        typeof err?.message === 'string' &&
+        err.message.includes('modelCeiling=')
+      ) {
         return new Response(
           JSON.stringify({
             error: {
@@ -3111,15 +3174,20 @@ export class Eluvix {
             secretary: {
               action: 'stop-and-ask',
               code: 'local_model_required',
-              suggestedScope: manifest.scope,
+              ...(manifest ? { suggestedScope: manifest.scope } : {}),
             },
           }),
           {
-            status: 409,
+            status: manifest ? 409 : 422,
             headers: {
               'Content-Type': 'application/json',
-              'x-eluvix-manifest': manifest.id,
-              'x-eluvix-scope': manifest.scope,
+              'x-eluvix-model-ceiling': effectiveModelCeiling || 'local-only',
+              ...(manifest
+                ? {
+                    'x-eluvix-manifest': manifest.id,
+                    'x-eluvix-scope': manifest.scope,
+                  }
+                : {}),
             },
           }
         );
