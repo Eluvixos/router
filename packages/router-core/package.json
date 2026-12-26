@@ -211,15 +211,15 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
-    "ldapts": "^9.3.3"
+    "ldapts": "^9.3.11"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.21.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@types/autocannon": "^7.12.7",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.6",
     "autocannon": "^9.0.0",
-    "openai": "^7.75.0",
+    "openai": "^7.82.1",
     "@typescript/native": "npm:typescript@^7.0.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.1.2"
