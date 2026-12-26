@@ -171,6 +171,7 @@ export interface ScopeTemplate {
 
 const READ_TOOLS: TemplateTool[] = [
   { tool: 'calendar_list', maxCalls: 20, approval: 'none', requiredScope: 'calendar' },
+  { tool: 'calendar_find_free_slots', maxCalls: 20, approval: 'none', requiredScope: 'calendar' },
   { tool: 'reminders_list', maxCalls: 20, approval: 'none', requiredScope: 'reminders' },
   { tool: 'approvals_list', maxCalls: 20, approval: 'none', requiredScope: 'domain-write' },
   { tool: 'secretary_remember_preference', maxCalls: 10, approval: 'none', requiredScope: 'memory' },

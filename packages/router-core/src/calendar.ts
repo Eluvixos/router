@@ -687,13 +687,184 @@ function formatDateTimeInZone(iso: string, tz: string): string {
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')} ${tz}`;
 }
 
-/** Briefing calendar section: today's events + due/overdue reminders (snooze & TZ aware). */
+export interface CalendarConflict {
+  eventA: CalendarEvent;
+  eventB: CalendarEvent;
+  overlapStart: string;
+  overlapEnd: string;
+  overlapMinutes: number;
+}
+
+export interface FreeCalendarSlot {
+  startsAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  label: string;
+}
+
+/**
+ * Detect overlapping calendar events. Events without `endsAt` are treated as
+ * lasting `defaultDurationMinutes` (default 30m). Adjacent back-to-back events
+ * (`end_a === start_b`) are NOT conflicts.
+ */
+export function detectCalendarConflicts(
+  events: CalendarEvent[],
+  defaultDurationMinutes = 30
+): CalendarConflict[] {
+  const defaultMs = Math.max(1, defaultDurationMinutes) * 60_000;
+  const normalized = events
+    .map((e) => {
+      const startMs = Date.parse(e.startsAt);
+      const parsedEnd = e.endsAt ? Date.parse(e.endsAt) : NaN;
+      const endMs = Number.isFinite(parsedEnd) && parsedEnd > startMs ? parsedEnd : startMs + defaultMs;
+      return { event: e, startMs, endMs };
+    })
+    .filter((item) => Number.isFinite(item.startMs))
+    .sort((a, b) => a.startMs - b.startMs);
+
+  const conflicts: CalendarConflict[] = [];
+  for (let i = 0; i < normalized.length; i++) {
+    const a = normalized[i];
+    for (let j = i + 1; j < normalized.length; j++) {
+      const b = normalized[j];
+      if (b.startMs >= a.endMs) break;
+      const overlapStartMs = Math.max(a.startMs, b.startMs);
+      const overlapEndMs = Math.min(a.endMs, b.endMs);
+      if (overlapEndMs > overlapStartMs) {
+        conflicts.push({
+          eventA: a.event,
+          eventB: b.event,
+          overlapStart: new Date(overlapStartMs).toISOString(),
+          overlapEnd: new Date(overlapEndMs).toISOString(),
+          overlapMinutes: Math.max(1, Math.round((overlapEndMs - overlapStartMs) / 60_000)),
+        });
+      }
+    }
+  }
+  return conflicts;
+}
+
+/**
+ * Find free contiguous calendar slots within configured workday hours in the
+ * caller's IANA timezone, subtracting busy events.
+ */
+export function findFreeCalendarSlots(
+  service: CalendarService,
+  userId: string,
+  opts?: {
+    from?: string;
+    to?: string;
+    durationMinutes?: number;
+    workDayStartHour?: number;
+    workDayEndHour?: number;
+    timeZone?: string;
+    limit?: number;
+    now?: Date;
+  }
+): FreeCalendarSlot[] {
+  const now = opts?.now instanceof Date && Number.isFinite(opts.now.getTime()) ? opts.now : new Date();
+  const tz = resolveTimeZone(opts?.timeZone);
+  const durationMinutes = Math.max(15, Math.min(480, Math.floor(opts?.durationMinutes ?? 30) || 30));
+  const durationMs = durationMinutes * 60_000;
+  const workStart = Math.max(0, Math.min(23, Math.floor(opts?.workDayStartHour ?? 9)));
+  const workEnd = Math.max(workStart + 1, Math.min(24, Math.floor(opts?.workDayEndHour ?? 17)));
+  const limit = Math.max(1, Math.min(50, Math.floor(opts?.limit ?? 10) || 10));
+
+  const parsedFrom = opts?.from ? Date.parse(opts.from) : NaN;
+  const rangeStartMs = Number.isFinite(parsedFrom) ? Math.max(now.getTime(), parsedFrom) : now.getTime();
+  const parsedTo = opts?.to ? Date.parse(opts.to) : NaN;
+  const rangeEndMs =
+    Number.isFinite(parsedTo) && parsedTo > rangeStartMs
+      ? parsedTo
+      : rangeStartMs + 3 * 86_400_000;
+
+  const events = service.listEvents(userId, {
+    from: new Date(rangeStartMs - 86_400_000).toISOString(),
+    to: new Date(rangeEndMs + 86_400_000).toISOString(),
+    limit: 200,
+  });
+  const busy = events
+    .map((e) => {
+      const start = Date.parse(e.startsAt);
+      const parsedEnd = e.endsAt ? Date.parse(e.endsAt) : NaN;
+      const end = Number.isFinite(parsedEnd) && parsedEnd > start ? parsedEnd : start + 30 * 60_000;
+      return { start, end };
+    })
+    .filter((b) => Number.isFinite(b.start) && b.end > rangeStartMs && b.start < rangeEndMs)
+    .sort((a, b) => a.start - b.start);
+
+  // Merge overlapping busy intervals
+  const mergedBusy: Array<{ start: number; end: number }> = [];
+  for (const interval of busy) {
+    const prev = mergedBusy[mergedBusy.length - 1];
+    if (prev && interval.start <= prev.end) {
+      prev.end = Math.max(prev.end, interval.end);
+    } else {
+      mergedBusy.push({ ...interval });
+    }
+  }
+
+  const slots: FreeCalendarSlot[] = [];
+  const totalDays = Math.min(31, Math.ceil((rangeEndMs - rangeStartMs) / 86_400_000) + 1);
+  for (let dayOffset = 0; dayOffset <= totalDays && slots.length < limit; dayOffset++) {
+    const probe = new Date(rangeStartMs + dayOffset * 86_400_000);
+    const { dayStart } = getDayBoundsForTimeZone(probe, tz);
+    const localStartOffset = tz === 'UTC' ? 0 : timeZoneOffsetMs(tz, dayStart);
+    const local = new Date(dayStart.getTime() + localStartOffset);
+    const y = local.getUTCFullYear();
+    const mo = local.getUTCMonth();
+    const d = local.getUTCDate();
+
+    const wsLocal = Date.UTC(y, mo, d, workStart, 0, 0, 0);
+    const wsApprox = wsLocal - localStartOffset;
+    const wsOffset = tz === 'UTC' ? 0 : timeZoneOffsetMs(tz, new Date(wsApprox));
+    const winStart = Math.max(rangeStartMs, wsLocal - wsOffset);
+
+    const weLocal = Date.UTC(y, mo, d, workEnd, 0, 0, 0);
+    const weApprox = weLocal - localStartOffset;
+    const weOffset = tz === 'UTC' ? 0 : timeZoneOffsetMs(tz, new Date(weApprox));
+    const winEnd = Math.min(rangeEndMs, weLocal - weOffset);
+
+    if (winEnd - winStart < durationMs) continue;
+
+    let cursor = winStart;
+    for (const block of mergedBusy) {
+      if (block.end <= cursor) continue;
+      if (block.start >= winEnd) break;
+      if (block.start - cursor >= durationMs) {
+        const startsAt = new Date(cursor).toISOString();
+        const endsAt = new Date(block.start).toISOString();
+        slots.push({
+          startsAt,
+          endsAt,
+          durationMinutes: Math.floor((block.start - cursor) / 60_000),
+          label: `${formatDateTimeInZone(startsAt, tz)} – ${formatTimeInZone(endsAt, tz)}`,
+        });
+        if (slots.length >= limit) break;
+      }
+      cursor = Math.max(cursor, block.end);
+    }
+    if (slots.length < limit && winEnd - cursor >= durationMs) {
+      const startsAt = new Date(cursor).toISOString();
+      const endsAt = new Date(winEnd).toISOString();
+      slots.push({
+        startsAt,
+        endsAt,
+        durationMinutes: Math.floor((winEnd - cursor) / 60_000),
+        label: `${formatDateTimeInZone(startsAt, tz)} – ${formatTimeInZone(endsAt, tz)}`,
+      });
+    }
+  }
+  return slots;
+}
+
+/** Briefing calendar section: today's events + due/overdue reminders + conflicts (snooze & TZ aware). */
 export function calendarBriefingSection(
   service: CalendarService,
   userId: string,
   now: Date = new Date(),
   opts?: { timeZone?: string }
-): BriefingSection & { needsUser: string[] } {
+): BriefingSection & { needsUser: string[]; conflicts?: CalendarConflict[] } {
   const tz = resolveTimeZone(opts?.timeZone);
   const { dayStart, dayEnd } = getDayBoundsForTimeZone(now, tz);
   const events = service.listEvents(userId, {
@@ -701,28 +872,42 @@ export function calendarBriefingSection(
     to: dayEnd.toISOString(),
     limit: 20,
   });
+  const conflicts = detectCalendarConflicts(events);
   const pending = service.listReminders(userId, { status: 'pending', limit: 50 });
   const nowMs = now.getTime();
   const due = pending.filter((r) => {
     if (r.snoozedUntil && Date.parse(r.snoozedUntil) > nowMs) return false;
     return Date.parse(r.dueAt) <= dayEnd.getTime();
   });
+  const conflictItems = conflicts.map(
+    (c) => `Conflict: ${c.eventA.title} overlaps ${c.eventB.title} (${c.overlapMinutes}m)`
+  );
   const items = [
+    ...conflictItems,
     ...events.map(
       (e) =>
         `Today: ${e.title} at ${formatTimeInZone(e.startsAt, tz)}${e.location ? ` (${e.location})` : ''}`
     ),
     ...due.map((r) => `Reminder due: ${r.title} (${formatDateTimeInZone(r.dueAt, tz)})`),
   ].slice(0, 10);
-  const headline =
+  const baseHeadline =
     events.length === 0 && due.length === 0
       ? 'Calendar: nothing scheduled today and no reminders due.'
       : `Calendar: ${events.length} event${events.length === 1 ? '' : 's'} today, ${due.length} reminder${due.length === 1 ? '' : 's'} due.`;
+  const headline =
+    conflicts.length > 0
+      ? `${baseHeadline.slice(0, -1)}, ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'}.`
+      : baseHeadline;
+  const needsUser = [
+    ...conflicts.map((c) => `Calendar conflict: ${c.eventA.title} overlaps ${c.eventB.title}.`),
+    ...due.map((r) => `Reminder due: ${r.title}.`),
+  ].slice(0, 10);
   return {
     id: 'calendar',
     status: 'ok',
     headline,
     items,
-    needsUser: due.map((r) => `Reminder due: ${r.title}.`).slice(0, 10),
+    needsUser,
+    ...(conflicts.length > 0 ? { conflicts } : {}),
   };
 }

@@ -126,8 +126,8 @@ Compose the executive briefing (`progress`, `delegated-work`, `calendar`, `appro
 - `peek` *(boolean, default `true`)*, `timezone` *(string, IANA)*, `since` *(string, ISO-8601)*.
 
 ### `eluvix_secretary_calendar`
-List events, create a local calendar event, or trigger CalDAV / `.ics` synchronization.
-- `action` *(`"list"` | `"create"` | `"sync"`, required)*, `from`, `to`, `title`, `startsAt`, `endsAt`, `location`, `direction` *(`"pull"` | `"bidirectional"`)*.
+List events, create a local calendar event, detect scheduling conflicts, find free workday slots, or trigger CalDAV / `.ics` synchronization.
+- `action` *(`"list"` | `"create"` | `"sync"` | `"conflicts"` | `"free_slots"`, required)*, `from`, `to`, `title`, `startsAt`, `endsAt`, `location`, `direction` *(`"pull"` | `"bidirectional"`)*, `durationMinutes`, `timezone`.
 
 ### `eluvix_secretary_reminders`
 List, create (with optional recurrence: `daily`, `weekdays`, `weekly`, `monthly`), complete, or snooze reminders.

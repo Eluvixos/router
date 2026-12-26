@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
   canUsePersona,
+  createDbManifestStore,
   getAutonomyDefaults,
+  isManifestActive,
+  loadManifestToolCallCounts,
   mintScopeManifest,
   switchScopeManifest,
   loadManifestForOwner,
@@ -15,19 +18,76 @@ import { getRouter } from '@/lib/router';
 export const dynamic = 'force-dynamic';
 
 /**
- * Secretary scope manifests (Phase 1a).
+ * Secretary scope manifests (Phase 1a / Phase 1c).
+ *
+ * GET /api/v1/secretary/manifests?limit=20&activeOnly=1
+ * Lists the caller's manifests with active status, persisted per-tool call
+ * counts, configured defaultScope / autonomyPerTask, and scope templates.
  *
  * POST /api/v1/secretary/manifests { scope, purpose?, ttlHours?,
  * autonomyPerTask?, switchFromManifestId? }
  * Mints a server-signed manifest intersecting the proved identity's
- * scopes with the requested scope template. Grants are never taken
- * from the body. Private scopes (health/family) fail closed without
- * their domain grant. With switchFromManifestId, the old manifest is
- * closed first (scope switch; packets never carry over).
- *
- * Two-layer auth: middleware format-checks elx_ tokens; this handler
- * resolves the caller identity on disk and scopes everything to it.
+ * scopes with the requested scope template. Configured
+ * `config.secretary.autonomyPerTask` defaults apply underneath request
+ * overrides. Grants are never taken from the body. Private scopes
+ * (health/family) fail closed without their domain grant.
  */
+export async function GET(req: Request) {
+  const identity = await resolveCallerIdentity(req, { requiredScope: 'chat' });
+  if (!identity.ok) {
+    const status = identity.reason === 'insufficient-scope' ? 403 : 401;
+    return NextResponse.json(
+      { error: { message: `Authentication failed (${identity.reason}).`, code: identity.reason } },
+      { status }
+    );
+  }
+  if (!canUsePersona('secretary', identity.scopes)) {
+    return NextResponse.json(
+      { error: { message: 'API key scopes do not allow persona: secretary', code: 'persona_forbidden' } },
+      { status: 403 }
+    );
+  }
+  const url = new URL(req.url);
+  const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit') || '20', 10) || 20));
+  const activeOnlyParam = url.searchParams.get('activeOnly')?.trim().toLowerCase();
+  const activeOnly = activeOnlyParam === '1' || activeOnlyParam === 'true';
+  const config = getRouter().getConfig() as any;
+
+  const signingKey = config?.secretary?.manifestSigningKey;
+  const records = createDbManifestStore().listByOwner(identity.userId, limit);
+  const manifests = records
+    .map((rec) => {
+      const active = !rec.closedAt && isManifestActive(rec.manifest, new Date(), signingKey);
+      return {
+        manifest: rec.manifest,
+        closedAt: rec.closedAt,
+        active,
+        toolCallCounts: loadManifestToolCallCounts(rec.manifest.id),
+      };
+    })
+    .filter((entry) => (!activeOnly ? true : entry.active));
+
+  const templates = Object.values(SCOPE_TEMPLATES).map((t) => ({
+    scope: t.scope,
+    purpose: t.purpose,
+    modelCeiling: t.modelCeiling,
+    ...(t.requiredDomain ? { requiredDomain: t.requiredDomain } : {}),
+    tools: t.tools.map((tool) => ({
+      tool: tool.tool,
+      maxCalls: tool.maxCalls,
+      approval: tool.approval,
+    })),
+  }));
+
+  return NextResponse.json({
+    ownerId: identity.userId,
+    defaultScope: config?.secretary?.defaultScope || 'personal',
+    configuredAutonomyPerTask: config?.secretary?.autonomyPerTask ?? {},
+    manifests,
+    templates,
+  });
+}
+
 export async function POST(req: Request) {
   const identity = await resolveCallerIdentity(req, { requiredScope: 'chat' });
   if (!identity.ok) {
@@ -64,20 +124,32 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
-  const signingKey = (getRouter().getConfig() as any)?.secretary?.manifestSigningKey;
+  const secretaryConfig = (getRouter().getConfig() as any)?.secretary;
+  const signingKey = secretaryConfig?.manifestSigningKey;
+  const configuredAutonomy =
+    secretaryConfig?.autonomyPerTask && typeof secretaryConfig.autonomyPerTask === 'object'
+      ? secretaryConfig.autonomyPerTask
+      : undefined;
+  const bodyAutonomy =
+    body.autonomyPerTask && typeof body.autonomyPerTask === 'object'
+      ? body.autonomyPerTask
+      : undefined;
+  // Autonomy precedence at mint: explicit body > owner-persisted
+  // console overrides > config.secretary.autonomyPerTask defaults.
+  // Config + persisted ride in autonomyDefaults (persisted wins);
+  // the explicit body value rides in autonomyPerTask (wins overall).
+  const autonomyDefaults = {
+    ...(configuredAutonomy ?? {}),
+    ...getAutonomyDefaults(identity.userId).overrides,
+  };
   try {
     const mintInput = {
       identity: { userId: identity.userId, scopes: identity.scopes, via: identity.via },
       scope,
       purpose: typeof body.purpose === 'string' ? body.purpose : undefined,
       ttlHours: typeof body.ttlHours === 'number' ? body.ttlHours : undefined,
-      autonomyPerTask:
-        body.autonomyPerTask && typeof body.autonomyPerTask === 'object'
-          ? body.autonomyPerTask
-          : undefined,
-      // Owner-persisted console defaults apply at mint (Phase 1c);
-      // explicit body autonomy wins per task.
-      autonomyDefaults: getAutonomyDefaults(identity.userId).overrides,
+      autonomyPerTask: bodyAutonomy,
+      autonomyDefaults,
       signingKey,
     };
     const result =

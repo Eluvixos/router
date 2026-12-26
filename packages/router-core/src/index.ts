@@ -366,17 +366,20 @@ export interface RouterConfig {
   calendar?: CalendarConfig;
   /** Approvals / domain write-back (file-issue, merge PR, OpenProject, delegate, reminder-complete). */
   approvals?: import('./approvals.js').ApprovalsConfig;
-  /** Secretary scope manifests (Phase 1a). */
+  /** Secretary scope manifests (Phase 1a / 1b / 1c). */
   secretary?: {
     /** HMAC key for manifest signing; default env/file under config dir. */
     manifestSigningKey?: string;
     /** Scope minted when a secretary chat requests none. Default 'personal'. */
     defaultScope?: string;
-    /** Memory core (Phase 1b): retention + debrief surfacing. */
+    /** Default per-task autonomy applied when minting manifests (Phase 1c). */
+    autonomyPerTask?: Record<string, AutonomyMode>;
+    /** Memory core (Phase 1b/1c): retention + debrief surfacing. */
     memory?: {
       retentionDaysByScope?: Record<string, number>;
       debriefIdleThresholdMinutes?: number;
       debriefSurfaceThreshold?: number;
+      autoRetentionEnabled?: boolean;
     };
   };
   /** Optional explicit federation instance identifier used in `x-eluvix-peer-chain` cycle checks. */
@@ -1115,6 +1118,8 @@ export interface RouteChatCompletionOptions {
   manifestId?: string;
   /** Server-internal manifest object (never accepted from HTTP bodies). */
   manifest?: ScopeManifest;
+  /** Hard locality ceiling from standalone Eluvix (`x-eluvix-model-ceiling`). */
+  modelCeiling?: ModelCeiling;
   /** Per-task autonomy overrides applied at mint (P1c GUI). */
   autonomyPerTask?: Record<string, AutonomyMode>;
 }
@@ -1717,13 +1722,19 @@ export class Eluvix {
             ownerId: userId,
             signingKey: this.config.secretary?.manifestSigningKey,
           });
+          // Autonomy precedence: explicit options > owner-persisted
+          // console overrides > config defaults (see manifests route).
+          const mergedAutonomyDefaults = {
+            ...(this.config.secretary?.autonomyPerTask ?? {}),
+            ...(autonomyDefaults ?? {}),
+          };
           if (requestedScope && requestedScope.trim().toLowerCase() !== existing.scope) {
             manifest = switchScopeManifest({
               current: existing,
               identity: { userId, scopes: options?.scope?.scopes },
               scope: requestedScope,
               autonomyPerTask: options?.autonomyPerTask,
-              autonomyDefaults,
+              autonomyDefaults: mergedAutonomyDefaults,
               signingKey: this.config.secretary?.manifestSigningKey,
             }).manifest;
           } else {
@@ -1734,11 +1745,17 @@ export class Eluvix {
             }).manifest;
           }
         } else {
+          // Autonomy precedence: explicit options > owner-persisted
+          // console overrides > config defaults (see manifests route).
+          const mergedAutonomyDefaults = {
+            ...(this.config.secretary?.autonomyPerTask ?? {}),
+            ...(autonomyDefaults ?? {}),
+          };
           manifest = mintScopeManifest({
             identity: { userId, scopes: options?.scope?.scopes },
             scope: requestedScope || this.config.secretary?.defaultScope || 'personal',
             autonomyPerTask: options?.autonomyPerTask,
-            autonomyDefaults,
+            autonomyDefaults: mergedAutonomyDefaults,
             signingKey: this.config.secretary?.manifestSigningKey,
           }).manifest;
         }
@@ -2525,7 +2542,20 @@ export class Eluvix {
     let knowledgeTokens = 0;
     let memoryDigest = '';
     let knowledgeDigest = '';
+    const CEILING_RANK_MAP: Record<ModelCeiling, number> = {
+      'local-only': 0,
+      lan: 1,
+      'cloud-allowed': 2,
+    };
     let effectiveModelCeiling: ModelCeiling | undefined = manifest?.modelCeiling;
+    if (options?.modelCeiling && CEILING_RANK_MAP[options.modelCeiling] !== undefined) {
+      if (
+        !effectiveModelCeiling ||
+        CEILING_RANK_MAP[options.modelCeiling] < CEILING_RANK_MAP[effectiveModelCeiling]
+      ) {
+        effectiveModelCeiling = options.modelCeiling;
+      }
+    }
     let lastUserQuery = '';
 
     // Neutralize any client-supplied delimiter tags so user input cannot forge memory or knowledge blocks
@@ -3124,7 +3154,11 @@ export class Eluvix {
           }
         );
       }
-      if (manifest && typeof err?.message === 'string' && err.message.includes('modelCeiling=')) {
+      if (
+        (manifest || effectiveModelCeiling === 'local-only') &&
+        typeof err?.message === 'string' &&
+        err.message.includes('modelCeiling=')
+      ) {
         return new Response(
           JSON.stringify({
             error: {
@@ -3135,15 +3169,20 @@ export class Eluvix {
             secretary: {
               action: 'stop-and-ask',
               code: 'local_model_required',
-              suggestedScope: manifest.scope,
+              ...(manifest ? { suggestedScope: manifest.scope } : {}),
             },
           }),
           {
-            status: 409,
+            status: manifest ? 409 : 422,
             headers: {
               'Content-Type': 'application/json',
-              'x-eluvix-manifest': manifest.id,
-              'x-eluvix-scope': manifest.scope,
+              'x-eluvix-model-ceiling': effectiveModelCeiling || 'local-only',
+              ...(manifest
+                ? {
+                    'x-eluvix-manifest': manifest.id,
+                    'x-eluvix-scope': manifest.scope,
+                  }
+                : {}),
             },
           }
         );

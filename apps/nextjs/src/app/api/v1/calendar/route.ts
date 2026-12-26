@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
+  detectCalendarConflicts,
+  findFreeCalendarSlots,
   hasDomainWriteScopes,
   hasSecretaryFeatureScopes,
   pushEventToCalDav,
@@ -12,9 +14,29 @@ export async function GET(req: Request) {
   const caller = await requirePersonaCaller(req, 'calendar', (s) => hasSecretaryFeatureScopes(s, 'calendar'), 'calendar');
   if (!caller.ok) return caller.response;
   const url = new URL(req.url);
+  const from = url.searchParams.get('from') ?? undefined;
+  const to = url.searchParams.get('to') ?? undefined;
+  const includeConflictsRaw = url.searchParams.get('includeConflicts')?.trim().toLowerCase();
+  const includeConflicts = includeConflictsRaw === '1' || includeConflictsRaw === 'true';
+  const freeSlotRaw = url.searchParams.get('freeSlotMinutes');
+  const freeSlotMinutes = freeSlotRaw !== null ? Number(freeSlotRaw) : NaN;
   try {
-    const items = calendarService().listEvents(caller.identity.userId, { from: url.searchParams.get('from') ?? undefined, to: url.searchParams.get('to') ?? undefined, limit: Number(url.searchParams.get('limit')) || undefined });
-    return NextResponse.json({ events: items }, { headers: { 'x-eluvix-persona': 'secretary' } });
+    const svc = calendarService();
+    const items = svc.listEvents(caller.identity.userId, { from, to, limit: Number(url.searchParams.get('limit')) || undefined });
+    const payload: Record<string, unknown> = { events: items };
+    if (includeConflicts) {
+      payload.conflicts = detectCalendarConflicts(items);
+    }
+    if (Number.isFinite(freeSlotMinutes) && freeSlotMinutes > 0) {
+      const cfg = getRouter().getConfig() as any;
+      payload.freeSlots = findFreeCalendarSlots(svc, caller.identity.userId, {
+        from,
+        to,
+        durationMinutes: freeSlotMinutes,
+        timeZone: url.searchParams.get('tz')?.trim() || cfg?.calendar?.timezone || cfg?.briefings?.timezone,
+      });
+    }
+    return NextResponse.json(payload, { headers: { 'x-eluvix-persona': 'secretary' } });
   } catch (err) { return personaErrorResponse(err); }
 }
 export async function POST(req: Request) {

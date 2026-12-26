@@ -47,6 +47,19 @@ export interface CalendarConfig {
   caldav?: CalDavSyncConfig;
 }
 
+export const SECRETARY_SCOPE_IDS = [
+  'personal',
+  'projects',
+  'health',
+  'family',
+  'side-conversation',
+  'briefing',
+] as const;
+
+export type SecretaryScopeId = (typeof SECRETARY_SCOPE_IDS)[number];
+
+export type SecretaryAutonomyMode = 'prepare-and-tap' | 'autonomous' | 'read-only';
+
 export interface SecretaryNodeConfig {
   enabled?: boolean;
   /** Local wall-clock briefing times ('HH:MM', 24h). */
@@ -69,6 +82,14 @@ export interface SecretaryNodeConfig {
   caldav?: CalDavSyncConfig;
   /** Optional single read-only .ics feed URL for quick editor setup. */
   icsFeedUrl?: string;
+  /** Default scope minted when a secretary chat requests none (Phase 1c). Default 'personal'. */
+  defaultScope?: string;
+  /** Default per-task autonomy applied when minting manifests (Phase 1c). */
+  autonomyPerTask?: Record<string, SecretaryAutonomyMode>;
+  /** Idle threshold in minutes before debrief backlog items surface (Phase 1c). */
+  debriefIdleThresholdMinutes?: number;
+  /** Enable automatic daily per-scope memory retention during maintenance ticks (Phase 1c). */
+  autoRetentionEnabled?: boolean;
 }
 
 export const WATCHTALK_SECRETARY_KEY_SCOPES = [
