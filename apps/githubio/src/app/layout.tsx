@@ -21,27 +21,15 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
-
   return (
     <html lang="en" className="dark scroll-smooth" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="antialiased min-h-screen flex flex-col bg-[#07070d] text-[#f2edd9]">
-        {/* Top Navigation Bar backed by the approved cyberpunk masthead plate */}
-        <header className="sticky top-0 z-50 w-full h-[64px] relative overflow-hidden bg-[#060812]">
-          <img
-            src={`${basePath}/plates/masthead.png`}
-            alt=""
-            aria-hidden="true"
-            className="masthead-plate-img absolute inset-0 w-full h-full object-cover object-bottom pointer-events-none select-none"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-0 top-0 h-[72%] bg-gradient-to-b from-[#050711]/95 via-[#060814]/82 to-transparent pointer-events-none"
-          />
-          <div className="relative z-10 mx-auto max-w-[1440px] flex h-[48px] items-center justify-between px-4 md:px-10">
+        {/* Top Navigation Bar */}
+        <header className="sticky top-0 z-50 w-full h-[54px] bg-[#07070d]/95 backdrop-blur-sm border-b border-[#e2b857]/35">
+          <div className="mx-auto max-w-[1440px] flex h-[54px] items-center justify-between px-4 md:px-10">
             <Link
               href="/"
               className="transition-opacity hover:opacity-90 shrink-0"
