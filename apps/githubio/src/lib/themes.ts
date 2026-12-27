@@ -31,22 +31,22 @@ export interface EluvixTheme {
 }
 
 export const ALL_THEMES: EluvixTheme[] = [
-  // 1. Original Sovereign Cyberpunk (Eluvix Original Default)
+  // 1. Techno-Grimoire Codex (Eluvix Default)
   {
     id: 'eluvix-cyberpunk',
-    name: 'Eluvix Cyberpunk (Original)',
-    description: 'The canonical Eluvix palette: deep obsidian slate with electric cyan routing nexus and ultraviolet accents.',
+    name: 'Techno-Grimoire Codex (Default)',
+    description: 'Obsidian-indigo etched PCB ground with burnished electrum rules, Cherenkov cyan traces, and crimson seal accents.',
     category: 'original',
     isDark: true,
     colors: {
-      bg: '#020617',
-      text: '#f8fafc',
-      textMuted: '#94a3b8',
-      cardBg: '#0f172a',
-      border: '#1e293b',
-      accent: '#38bdf8',
-      accentHover: '#0284c7',
-      ring: '#38bdf8',
+      bg: '#07070d',
+      text: '#f2edd9',
+      textMuted: '#9e9684',
+      cardBg: '#0b0d17',
+      border: '#2a2419',
+      accent: '#e2b857',
+      accentHover: '#f0cc74',
+      ring: '#28e5ff',
     },
   },
 

@@ -2,48 +2,207 @@
 
 @config '../../tailwind.config.ts';
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
+@font-face {
+  font-family: 'Libertinus Serif';
+  src: url('/fonts/LibertinusSerif-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
+@font-face {
+  font-family: 'Libertinus Serif';
+  src: url('/fonts/LibertinusSerif-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Libertinus Serif';
+  src: url('/fonts/LibertinusSerif-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/fonts/SourceSans3-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/fonts/SourceSans3-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/fonts/SourceSans3-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/fonts/SourceSans3-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/JetBrainsMono-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/JetBrainsMono-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   *,
   ::after,
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
+    border-color: var(--border);
   }
 }
 
 :root {
   color-scheme: dark;
-  --bg: #020617;
-  --text: #f8fafc;
-  --text-muted: #94a3b8;
-  --card-bg: #0f172a;
-  --border: #1e293b;
-  --accent: #38bdf8;
-  --accent-hover: #0284c7;
-  --ring: #38bdf8;
+  --bg: #07070d;
+  --bg-deep: #050509;
+  --card-bg: #0b0d17;
+  --panel-bg: #0f1220;
+  --border: #2a2419;
+  --border-cyan: #163a52;
+  --text: #f2edd9;
+  --text-muted: #9e9684;
+  --accent: #e2b857;
+  --accent-hover: #f0cc74;
+  --accent-cyan: #28e5ff;
+  --accent-blue: #3b82f6;
+  --accent-seal: #e13b5a;
+  --ring: #28e5ff;
+
+  --font-display: 'Libertinus Serif', Georgia, serif;
+  --font-sans: 'Source Sans 3', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
 
 html.light {
   color-scheme: light;
 }
 
+html {
+  background-color: var(--bg);
+  scrollbar-color: #2f3b52 #07070d;
+  scrollbar-width: thin;
+}
+
 body {
   background-color: var(--bg);
   color: var(--text);
+  font-family: var(--font-sans);
   min-height: 100vh;
+  caret-color: var(--accent-cyan);
   transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
-/* Dynamic header and footer theming */
+::selection {
+  background-color: rgba(226, 184, 87, 0.28);
+  color: #f8f5ea;
+}
+
+:focus-visible {
+  outline: 1px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+a {
+  text-underline-offset: 4px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #07070d;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #232c40;
+  border: 1px solid rgba(40, 229, 255, 0.16);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #33425f;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pcb-ground {
+  background-color: #06070f;
+  background-image:
+    radial-gradient(ellipse 75% 65% at 50% 42%, rgba(7, 9, 18, 0.38) 0%, rgba(6, 7, 15, 0.88) 78%, rgba(5, 5, 10, 0.96) 100%),
+    url('/plates/vellum-ground.png');
+  background-size: 100% 100%, 420px 420px;
+  background-repeat: no-repeat, repeat;
+}
+
+.astrolabe-spin {
+  animation: eluvix-orbit 120s linear infinite;
+}
+
+@keyframes eluvix-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astrolabe-spin {
+    animation: none;
+  }
+}
+
+/* Dynamic header and footer theming for alternate themes */
 html[data-theme]:not([data-theme="eluvix-cyberpunk"]) header,
 html.light header {
   background-color: var(--bg) !important;
@@ -54,6 +213,11 @@ html[data-theme]:not([data-theme="eluvix-cyberpunk"]) footer,
 html.light footer {
   background-color: var(--card-bg) !important;
   border-color: var(--border) !important;
+}
+
+html[data-theme]:not([data-theme="eluvix-cyberpunk"]) .masthead-plate-img,
+html.light .masthead-plate-img {
+  opacity: 0.14;
 }
 
 /* Light mode dynamic text & background overrides */
@@ -82,7 +246,8 @@ html.light .text-slate-400 {
   color: var(--text-muted) !important;
 }
 
-html.light .prose {
+html.light .prose,
+html[data-theme]:not([data-theme="eluvix-cyberpunk"]):not(.light) .prose {
   --tw-prose-body: var(--text);
   --tw-prose-headings: var(--text);
   --tw-prose-links: var(--accent);
@@ -99,7 +264,7 @@ html.light .prose {
   --tw-prose-td-borders: var(--border);
 }
 
-/* Custom dark themes (Gruvbox, Solarized, Catppuccin, OLED, Crimson, etc.) */
+/* Custom dark themes */
 html[data-theme]:not([data-theme="eluvix-cyberpunk"]):not(.light) .bg-slate-950 {
   background-color: var(--bg) !important;
 }
@@ -125,21 +290,4 @@ html[data-theme]:not([data-theme="eluvix-cyberpunk"]):not(.light) .text-slate-10
 html[data-theme]:not([data-theme="eluvix-cyberpunk"]):not(.light) .text-slate-300,
 html[data-theme]:not([data-theme="eluvix-cyberpunk"]):not(.light) .text-slate-400 {
   color: var(--text-muted) !important;
-}
-
-html[data-theme]:not([data-theme="eluvix-cyberpunk"]):not(.light) .prose {
-  --tw-prose-body: var(--text);
-  --tw-prose-headings: var(--text);
-  --tw-prose-links: var(--accent);
-  --tw-prose-bold: var(--text);
-  --tw-prose-counters: var(--text-muted);
-  --tw-prose-bullets: var(--text-muted);
-  --tw-prose-hr: var(--border);
-  --tw-prose-quotes: var(--text);
-  --tw-prose-quote-borders: var(--border);
-  --tw-prose-code: var(--text);
-  --tw-prose-pre-code: var(--text);
-  --tw-prose-pre-bg: var(--card-bg);
-  --tw-prose-th-borders: var(--border);
-  --tw-prose-td-borders: var(--border);
 }
