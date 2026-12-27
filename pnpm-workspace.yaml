@@ -21,3 +21,6 @@ overrides:
   # verified locally. The 5 high tar advisories are instead ignored
   # with justification in .github/workflows/security-scan.yml.
   cross-spawn: ^7.1.0
+  'semver@^6.0.0': '>=6.3.2'
+  'semver@^7.0.0': '>=7.8.6'
+  'postcss-selector-parser@^6.0.0': '>=6.1.6'
