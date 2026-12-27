@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import { closeScopeManifest, ManifestError } from '@eluvix/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
@@ -10,6 +11,8 @@ export const dynamic = 'force-dynamic';
  * user's manifest reads as not found. Audit-logged server-side.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const identity = await resolveCallerIdentity(req, { requiredScope: 'chat' });
   if (!identity.ok) {
     const status = identity.reason === 'insufficient-scope' ? 403 : 401;

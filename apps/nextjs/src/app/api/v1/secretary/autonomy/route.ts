@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   getAutonomyDefaults,
@@ -32,6 +33,8 @@ export const dynamic = 'force-dynamic';
  *   credential-derived (in-handler `elx_` verification, AGENTS 4.3).
  */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const auth = await requireSecretaryConsoleCaller(req);
   if (!auth.ok) return auth.response;
   try {
@@ -44,6 +47,8 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const auth = await requireSecretaryConsoleCaller(req, { write: true });
   if (!auth.ok) return auth.response;
   // Owner-wide autonomy defaults are a tap action: a limited key must

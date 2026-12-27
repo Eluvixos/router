@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   isDedicatedAudioUpstreamType,
@@ -32,6 +33,8 @@ function hasTtsUpstream(upstreams: any[]): boolean {
  * - `?audio_format=mp3|wav|opus|flac|pcm` & `?voice=<id>`
  */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const identity = await resolveCallerIdentity(req, { requiredScope: 'report' });
   if (!identity.ok) {
     const status =

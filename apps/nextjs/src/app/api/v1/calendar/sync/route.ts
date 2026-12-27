@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   CalendarSyncError,
@@ -17,6 +18,8 @@ export const dynamic = 'force-dynamic';
  * `domain-write` + `config.calendar.caldav.writeEnabled === true`.
  */
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(
     req,
     'calendar',

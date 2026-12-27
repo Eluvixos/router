@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import { buildCommitmentsBoard, type Delegation } from '@eluvix/router-core';
 import {
@@ -35,6 +36,8 @@ export const dynamic = 'force-dynamic';
  * named in `excludedSections` — never fetched.
  */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const auth = await requireSecretaryConsoleCaller(req);
   if (!auth.ok) return auth.response;
   const { caller, manifest } = auth;

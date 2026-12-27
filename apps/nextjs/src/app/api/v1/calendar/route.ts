@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   detectCalendarConflicts,
@@ -11,6 +12,8 @@ import { getRouter } from '@/lib/router';
 export const dynamic = 'force-dynamic';
 /** Secretary calendar: GET list / POST create. Key needs calendar + persona:secretary (admin/session pass). */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'calendar', (s) => hasSecretaryFeatureScopes(s, 'calendar'), 'calendar');
   if (!caller.ok) return caller.response;
   const url = new URL(req.url);
@@ -40,6 +43,8 @@ export async function GET(req: Request) {
   } catch (err) { return personaErrorResponse(err); }
 }
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'calendar', (s) => hasSecretaryFeatureScopes(s, 'calendar'), 'calendar');
   if (!caller.ok) return caller.response;
   const parsed = await parseJsonBody(req);

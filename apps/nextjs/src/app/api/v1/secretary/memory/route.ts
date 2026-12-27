@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import { parseJsonBody } from '@/lib/persona-routes';
 import {
@@ -19,6 +20,8 @@ export const dynamic = 'force-dynamic';
  * Promotion itself is tap-only via .../memory/promotions/decide.
  */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const auth = await requireSecretaryMemoryCaller(req);
   if (!auth.ok) return auth.response;
   const { caller } = auth;
@@ -63,6 +66,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const auth = await requireSecretaryMemoryCaller(req, { write: true });
   if (!auth.ok) return auth.response;
   const { caller } = auth;

@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   hasDelegationScopes,
@@ -118,6 +119,8 @@ function delegationErrorResponse(err: unknown) {
 }
 
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requireDelegateCaller(req);
   if (!caller.ok) return caller.response;
   const limit = Number(new URL(req.url).searchParams.get('limit')) || 20;
@@ -133,6 +136,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requireDelegateCaller(req);
   if (!caller.ok) return caller.response;
 

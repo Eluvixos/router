@@ -1,9 +1,12 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import { hasDomainWriteScopes, pendingApprovalsNeedsUser } from '@eluvix/router-core';
 import { approvalService, checkSecretaryZtAgentGate, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /** Approvals: POST create pending (payload-hashed), GET list. Key needs domain-write + persona:secretary. */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'domain-write', hasDomainWriteScopes, 'approvals');
   if (!caller.ok) return caller.response;
   const url = new URL(req.url);
@@ -13,6 +16,8 @@ export async function GET(req: Request) {
   return NextResponse.json({ approvals, needsUser: pendingApprovalsNeedsUser(approvals) });
 }
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'domain-write', hasDomainWriteScopes, 'approvals');
   if (!caller.ok) return caller.response;
   const parsed = await parseJsonBody(req);

@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   hasDomainWriteScopes,
@@ -14,6 +15,8 @@ export const dynamic = 'force-dynamic';
  * Voice never approves merge/payment/health/finance/publish.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'domain-write', hasDomainWriteScopes, 'approvals');
   if (!caller.ok) return caller.response;
   const parsed = await parseJsonBody(req);

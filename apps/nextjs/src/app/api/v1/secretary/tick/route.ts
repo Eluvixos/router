@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   approvalsBriefingSection,
@@ -25,6 +26,8 @@ export const dynamic = 'force-dynamic';
  * Requires `report` + `persona:secretary` (admin/session pass); readonly blocked.
  */
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const identity = await resolveCallerIdentity(req, { requiredScope: 'report' });
   if (!identity.ok) {
     const status = identity.reason === 'insufficient-scope' ? 403 : 401;

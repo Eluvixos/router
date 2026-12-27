@@ -1,9 +1,12 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import { hasSecretaryFeatureScopes } from '@eluvix/router-core';
 import { calendarService, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /** Secretary reminders: GET list / POST create. Key needs reminders + persona:secretary (admin/session pass). */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'reminders', (s) => hasSecretaryFeatureScopes(s, 'reminders'), 'reminders');
   if (!caller.ok) return caller.response;
   const url = new URL(req.url);
@@ -13,6 +16,8 @@ export async function GET(req: Request) {
   } catch (err) { return personaErrorResponse(err); }
 }
 export async function POST(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const caller = await requirePersonaCaller(req, 'reminders', (s) => hasSecretaryFeatureScopes(s, 'reminders'), 'reminders');
   if (!caller.ok) return caller.response;
   const parsed = await parseJsonBody(req);

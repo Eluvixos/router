@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   createDbManifestStore,
@@ -25,6 +26,8 @@ export const dynamic = 'force-dynamic';
  * `x-eluvix-manifest` header must be owner-valid.
  */
 export async function GET(req: Request) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const auth = await requireSecretaryConsoleCaller(req);
   if (!auth.ok) return auth.response;
   const { caller, manifest, effectiveScope } = auth;

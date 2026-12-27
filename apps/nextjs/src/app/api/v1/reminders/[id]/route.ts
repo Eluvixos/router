@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import { hasSecretaryFeatureScopes } from '@eluvix/router-core';
 import { calendarService, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
@@ -6,11 +7,15 @@ async function caller(req: Request) {
   return requirePersonaCaller(req, 'reminders', (s) => hasSecretaryFeatureScopes(s, 'reminders'), 'reminders');
 }
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const c = await caller(req); if (!c.ok) return c.response;
   try { return NextResponse.json(calendarService().getReminder(c.identity.userId, (await ctx.params).id)); }
   catch (err) { return personaErrorResponse(err); }
 }
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const c = await caller(req); if (!c.ok) return c.response;
   const parsed = await parseJsonBody(req); if (!parsed.ok) return parsed.response;
   const id = (await ctx.params).id;
@@ -33,6 +38,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 }
 export const PUT = PATCH;
 export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   const c = await caller(req); if (!c.ok) return c.response;
   try { calendarService().deleteReminder(c.identity.userId, (await ctx.params).id); return NextResponse.json({ deleted: true }); }
   catch (err) { return personaErrorResponse(err); }

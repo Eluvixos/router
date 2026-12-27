@@ -1,3 +1,4 @@
+import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
 import {
   createDelegationService,
@@ -42,6 +43,8 @@ export async function GET(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const __brainProxy = await maybeProxyToEluvixBrain(req);
+  if (__brainProxy) return __brainProxy;
   // 'delegate' joins ApiKeyScope with the integrator wiring (cast until then).
   const identity = await resolveCallerIdentity(req, {
     requiredScope: 'delegate',
