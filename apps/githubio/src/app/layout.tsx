@@ -90,6 +90,12 @@ export default function RootLayout({
               >
                 Releases
               </Link>
+              <a
+                href="https://eluvix.com"
+                className="text-[#e2b857] hover:text-[#28e5ff] transition-colors"
+              >
+                eluvix.com
+              </a>
             </nav>
 
             <div className="flex items-center gap-4 shrink-0">
@@ -259,6 +265,17 @@ export default function RootLayout({
                   className="hover:text-[#28e5ff] transition-colors"
                 >
                   Eluvixos/eluvix
+                </a>
+                <a
+                  href="https://github.com/Eluvixos/eluvixos"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-[#28e5ff] transition-colors"
+                >
+                  Eluvixos/eluvixos
+                </a>
+                <a href="https://router.eluvix.com" className="hover:text-[#e2b857] transition-colors">
+                  router.eluvix.com
                 </a>
                 <a href="https://eluvix.com" className="hover:text-[#e2b857] transition-colors">
                   eluvix.com

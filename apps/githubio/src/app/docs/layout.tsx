@@ -14,11 +14,17 @@ export default function DocsLayout({
           <div className="border border-[#e2b857]/30 bg-[#0b0d17] p-4 space-y-3">
             <div>
               <div className="font-display font-bold text-sm uppercase tracking-[0.12em] text-[#f2edd9]">
-                Sovereign Codex
+                Eluvix Router
               </div>
               <div className="text-[11px] text-[#28e5ff] font-mono tabular-nums mt-0.5">
-                Router v1.0.24 &middot; Eluvix v2.0
+                v1.0.24 &middot; router.eluvix.com
               </div>
+              <a
+                href="https://eluvix.com"
+                className="inline-block text-[11px] font-mono text-[#e2b857] hover:text-[#28e5ff] mt-1"
+              >
+                &larr; eluvix.com
+              </a>
             </div>
             <ThemeSwitcher />
           </div>
