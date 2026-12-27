@@ -1,5 +1,5 @@
 {
-  "name": "eluvix",
+  "name": "@eluvix/router",
   "version": "1.0.23",
   "private": true,
   "scripts": {
