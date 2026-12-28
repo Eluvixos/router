@@ -22,12 +22,20 @@ jobs:
           node-version: "22.24.0"
           cache: pnpm
           registry-url: https://npm.pkg.github.com
-          scope: "@eluvix"
+          scope: "@eluvixos"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @eluvix/router-core build
       - run: pnpm --filter @eluvix/router-core test
-      - name: Publish @eluvix/router-core to GitHub Packages
+      - name: Publish @eluvixos/router-core to GitHub Packages
         if: startsWith(github.ref, 'refs/tags/router-core-v')
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm --filter @eluvix/router-core publish --no-git-checks
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = 'packages/router-core/package.json';
+            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            pkg.name = '@eluvixos/router-core';
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          "
+          pnpm --filter @eluvixos/router-core publish --no-git-checks
