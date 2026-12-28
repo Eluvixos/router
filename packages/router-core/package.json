@@ -1,6 +1,14 @@
 {
   "name": "@eluvix/router-core",
-  "version": "1.0.23",
+  "version": "1.0.24",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Eluvixos/router.git",
+    "directory": "packages/router-core"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "description": "Core routing logic for Eluvix",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
