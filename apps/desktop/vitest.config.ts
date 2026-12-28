@@ -8,7 +8,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@eluvix/router-core': path.resolve(__dirname, '../../packages/router-core/src/index.ts'),
+      '@eluvixos/router-core': path.resolve(__dirname, '../../packages/router-core/src/index.ts'),
     },
   },
 });

@@ -22,7 +22,7 @@ import {
 let tmpDir: string;
 const savedEnv: Record<string, string | undefined> = {};
 
-let core: typeof import('@eluvix/router-core');
+let core: typeof import('@eluvixos/router-core');
 let libRouter: typeof import('../router');
 let configRoute: typeof import('../../app/api/v1/config/route');
 let providerStatusRoute: typeof import('../../app/api/v1/provider/status/route');
@@ -53,7 +53,7 @@ beforeAll(async () => {
   delete process.env.ADMIN_PASSWORD;
   delete process.env.LEGACY_ADMIN_PASSWORD;
 
-  core = await import('@eluvix/router-core');
+  core = await import('@eluvixos/router-core');
   libRouter = await import('../router');
   configRoute = await import('../../app/api/v1/config/route');
   providerStatusRoute = await import('../../app/api/v1/provider/status/route');

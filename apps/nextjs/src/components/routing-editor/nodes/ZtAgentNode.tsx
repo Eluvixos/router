@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Handle, Position, useReactFlow } from '@xyflow/react';
-import { DEFAULT_ZTAGENT_CONFIG, type ZtAgentMode } from '@eluvix/router-core/ztagent-types';
+import { DEFAULT_ZTAGENT_CONFIG, type ZtAgentMode } from '@eluvixos/router-core/ztagent-types';
 
 export default function ZtAgentNode({ id, data }: { id: string; data: any }) {
   const { updateNodeData } = useReactFlow();

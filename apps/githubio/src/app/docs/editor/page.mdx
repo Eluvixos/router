@@ -135,7 +135,7 @@ Clicking **"Compile & Save"** converts visual graph connections into synchronize
 
 | Configuration Artifact | Target System | Description |
 | :--- | :--- | :--- |
-| `eluvix.json` | `@eluvix/router-core` | Master runtime routing, modality policies, spend caps, guards, and caching |
+| `eluvix.json` | `@eluvixos/router-core` | Master runtime routing, modality policies, spend caps, guards, and caching |
 | `vllm-recipe.sh` / `docker-compose.vllm-recipe.yml` | Docker / CLI vLLM | Shell-escaped launch script and Docker Compose override when `vllmNode` configures a `recipes.vllm.ai` recipe or active `vllmOffload` |
 | `vllm-offload.sh` / `lmcache_config.yaml` | vLLM HBM + NVRAM | Shell-escaped HBM/NVRAM launch script and `LMCACHE_CONFIG_FILE` YAML when `vllmNode` enables KV tiering or weight offloading |
 | `bifrost.yaml` | Bifrost Proxy | Upstream model routing, caching, rate limits, and fallback policies |

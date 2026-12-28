@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { type RequestScope } from '@eluvix/router-core';
+import { type RequestScope } from '@eluvixos/router-core';
 import { getRouter, getProviderAgent } from '@/lib/router';
 import { resolveSessionUserId } from '@/lib/caller-identity';
 import { resolveNamedScopedApiKey } from '@/lib/paperclip-route-helpers';

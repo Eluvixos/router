@@ -10,7 +10,7 @@ import {
   getOrCreateLocalCert,
   getOrCreateAuthConfig,
   collectLocalPeerSanDomains,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveSafeRedirectHost } from './src/lib/redirect-host.mjs';
 
 // The startup banner must print the Next.js version actually installed,

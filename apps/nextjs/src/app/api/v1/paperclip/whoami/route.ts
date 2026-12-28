@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getRollingSpendUsd } from '@eluvix/router-core';
+import { getRollingSpendUsd } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { requirePaperclipCaller } from '@/lib/paperclip-route-helpers';
 

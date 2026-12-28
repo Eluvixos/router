@@ -24,7 +24,7 @@ const MARKER = `t3hist${Date.now()}`;
 const SHARED_SESSION = `shared-${MARKER}`;
 const ALICE_SESSION = `alice-only-${MARKER}`;
 
-let core: typeof import('@eluvix/router-core');
+let core: typeof import('@eluvixos/router-core');
 let historyRoute: typeof import('../../app/api/v1/chat/history/route');
 let exportRoute: typeof import('../../app/api/v1/export/route');
 let aliceKey = '';
@@ -50,7 +50,7 @@ beforeAll(async () => {
   delete process.env.ADMIN_PASSWORD;
   delete process.env.ELUVIX_ADMIN_PASSWORD;
 
-  core = await import('@eluvix/router-core');
+  core = await import('@eluvixos/router-core');
   historyRoute = await import('../../app/api/v1/chat/history/route');
   exportRoute = await import('../../app/api/v1/export/route');
 

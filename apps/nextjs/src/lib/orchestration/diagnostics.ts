@@ -1,10 +1,10 @@
 import { Node, Edge } from '@xyflow/react';
-import { estimateAudioNodeVramGb } from '@eluvix/router-core/audio';
+import { estimateAudioNodeVramGb } from '@eluvixos/router-core/audio';
 import {
   estimateVllmOffloadVramAdjustment,
   isVllmOffloadActive,
   type VllmOffloadConfig,
-} from '@eluvix/router-core/vllm-offload';
+} from '@eluvixos/router-core/vllm-offload';
 
 export type DiagnosticFixKind =
   | 'reassign-port'

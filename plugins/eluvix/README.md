@@ -9,10 +9,10 @@ This directory packages **Eluvix** as a native [Google Antigravity](https://anti
 
 ## Quick Install
 
-1. Build `@eluvix/router-core` from the monorepo root:
+1. Build `@eluvixos/router-core` from the monorepo root:
 
    ```bash
-   pnpm --filter @eluvix/router-core build
+   pnpm --filter @eluvixos/router-core build
    ```
 
 2. Symlink the plugin into your global Antigravity plugin directory (`~/.gemini/config/plugins/eluvix`):

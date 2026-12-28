@@ -6,7 +6,7 @@
  * chunks are caught before reaching the client).
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this module so client-side compiler,
- * diagnostics, and simulator bundles can import `@eluvix/router-core/output-guard`.
+ * diagnostics, and simulator bundles can import `@eluvixos/router-core/output-guard`.
  */
 
 import {

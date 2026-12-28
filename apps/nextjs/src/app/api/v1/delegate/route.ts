@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import {
   hasDelegationScopes,
   DelegationError,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { checkSecretaryZtAgentGate, delegationService } from '@/lib/persona-routes';
 

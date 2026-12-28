@@ -8,7 +8,7 @@ Read this reference when installing or debugging the Antigravity plugin, authent
 
 ```bash
 # Inside the Eluvix repository root:
-pnpm --filter @eluvix/router-core build
+pnpm --filter @eluvixos/router-core build
 node scripts/install-antigravity-plugin.mjs
 ```
 

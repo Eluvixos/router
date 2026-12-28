@@ -58,7 +58,7 @@ function makeTestConfig(overrides: Partial<RouterConfig> = {}): RouterConfig {
   };
 }
 
-describe('Paperclip Integration (@eluvix/router-core)', () => {
+describe('Paperclip Integration (@eluvixos/router-core)', () => {
   let tmpConfigDir: string;
   let tmpDataDir: string;
   let origXdgConfig: string | undefined;

@@ -7,9 +7,9 @@ import {
   type BriefingTickResult,
   type BriefingsConfig,
   type ConnectorFetch,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getConfig } from '@/lib/router';
-import { setLastReportAt } from '@eluvix/router-core';
+import { setLastReportAt } from '@eluvixos/router-core';
 import {
   composeSecretaryBriefing,
   SCHEDULED_BRIEFING_SCOPES,

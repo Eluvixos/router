@@ -36,7 +36,7 @@ function resolveMcpStdioEntry() {
   process.stderr.write(
     `[eluvix-mcp] Could not locate built MCP stdio entrypoint (packages/router-core/dist/mcp-stdio.js).\n` +
       `Checked:\n${candidates.map((c) => `  - ${c}`).join('\n')}\n` +
-      `Run "pnpm --filter @eluvix/router-core build" in your Eluvix checkout or set ELUVIX_REPO_DIR.\n`
+      `Run "pnpm --filter @eluvixos/router-core build" in your Eluvix checkout or set ELUVIX_REPO_DIR.\n`
   );
   process.exit(1);
 }

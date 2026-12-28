@@ -50,7 +50,7 @@ Eluvix provisions real HTTPS certificates locally to eliminate cleartext credent
 
 ## Privacy Guard (In-Flight PII Redaction)
 
-The **Privacy Guard** (`@eluvix/router-core`) inspects incoming prompts and scrubs sensitive personal identifiable information before prompts are transmitted to upstream models:
+The **Privacy Guard** (`@eluvixos/router-core`) inspects incoming prompts and scrubs sensitive personal identifiable information before prompts are transmitted to upstream models:
 
 ### Redaction Formatting Styles
 - **Named Token (`token`)**: Substitutes entities with descriptive tokens (e.g. `[REDACTED_API_KEY]`, `[REDACTED_SSN]`, `[REDACTED_EMAIL]`). Allows models to preserve semantic structure and entity references.

@@ -1,6 +1,6 @@
 # Sub-4-Bit Microscaling (`NVFP4`, `MXFP4`) & Walsh-Hadamard Outlier Rotation
 
-This document details the numerical representations, two-level microscaling hierarchy, orthogonal Walsh-Hadamard outlier transforms (`QuaRot` / `SpinQuant` / `SVDQuant`), and Quantization-Aware Switchyard routing in `@eluvix/router-core` (`packages/router-core/src/microscaling-quantization.ts`).
+This document details the numerical representations, two-level microscaling hierarchy, orthogonal Walsh-Hadamard outlier transforms (`QuaRot` / `SpinQuant` / `SVDQuant`), and Quantization-Aware Switchyard routing in `@eluvixos/router-core` (`packages/router-core/src/microscaling-quantization.ts`).
 
 ---
 

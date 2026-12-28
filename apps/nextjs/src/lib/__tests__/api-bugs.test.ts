@@ -5,7 +5,7 @@ import os from 'node:os';
 
 import { evaluateMathExpression, isBlockedHost, normalizeProbeUrl, isValidContainerName } from '../api-helpers';
 import { getConfigPath, saveConfig, validateConfig, ConfigValidationError } from '../router';
-import { Eluvix } from '@eluvix/router-core';
+import { Eluvix } from '@eluvixos/router-core';
 
 describe('API Bug Fixes Regression Suite', () => {
   let testDir: string;
@@ -296,7 +296,7 @@ describe('API Bug Fixes Regression Suite', () => {
 
   describe('Database Multimodal Chat Logging', () => {
     it('safely serializes object/array multimodal content in saveChatMessage without throwing', async () => {
-      const { saveChatMessage, getChatHistory } = await import('@eluvix/router-core');
+      const { saveChatMessage, getChatHistory } = await import('@eluvixos/router-core');
 
       const sessionId = `test-multimodal-${Date.now()}`;
       const multimodalContent = [

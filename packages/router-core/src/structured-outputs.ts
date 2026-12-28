@@ -3,7 +3,7 @@
  * per-engine translator and lightweight JSON Schema validator.
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this module so client-side compiler,
- * diagnostics, and simulator bundles can import `@eluvix/router-core/structured-outputs`.
+ * diagnostics, and simulator bundles can import `@eluvixos/router-core/structured-outputs`.
  */
 
 export interface JsonSchemaDefinition {

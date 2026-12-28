@@ -70,7 +70,7 @@ function makeTestConfig(overrides: Partial<RouterConfig> = {}): RouterConfig {
   };
 }
 
-describe('Paperclip v2 Security, Allocation & Learning (@eluvix/router-core)', () => {
+describe('Paperclip v2 Security, Allocation & Learning (@eluvixos/router-core)', () => {
   let tmpConfigDir: string;
   let tmpDataDir: string;
   let origXdgConfig: string | undefined;

@@ -8,7 +8,7 @@ import {
   createNamedApiKey,
   logRequest,
   signPaperclipContextHeaders,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { diffRouterConfigs } from '../config-diff';
 import { saveConfig } from '../router';
 import { compileGraph } from '../orchestration/compiler';

@@ -129,7 +129,7 @@ export function resolveEluvixHmacSecret(
 
 /**
  * Signs outbound `x-paperclip-*` context headers with HMAC-SHA256 matching
- * `@eluvix/router-core`'s `canonicalPaperclipSignaturePayload` (`v1.<ts_ms>.<mac>`).
+ * `@eluvixos/router-core`'s `canonicalPaperclipSignaturePayload` (`v1.<ts_ms>.<mac>`).
  */
 export function signOutboundPaperclipHeaders(
   headers: Record<string, string>,

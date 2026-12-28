@@ -42,7 +42,7 @@ jobs:
       run: node scripts/check-image-pins.mjs
 
     - name: Build Router Core
-      run: pnpm --filter @eluvix/router-core build
+      run: pnpm --filter @eluvixos/router-core build
 
     # Hunt-3 D-H3-03: the offline Paperclip E2E harness
     # (scripts/paperclip-e2e.mjs) was never executed by CI, so the
@@ -66,7 +66,7 @@ jobs:
       run: node scripts/paperclip-e2e.mjs
 
     - name: Run Unit Tests (Router Core)
-      run: pnpm --filter @eluvix/router-core test
+      run: pnpm --filter @eluvixos/router-core test
 
     # Hunt-2 M5: CI previously never built or tested
     # @eluvix/opencode-harness, so a breaking change confined to it merged

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   PAPERCLIP_VIRTUAL_MODELS,
   sanitizePaperclipIntegrationForDisplay,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import {
   buildPaperclipFleetSummary,

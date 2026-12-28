@@ -4,7 +4,7 @@ import {
   evaluatePaperclipCandidateAssignments,
   recordPaperclipIssueClassification,
   type PaperclipCandidateAgent,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import {
   assertPaperclipCompanyScope,
   buildPaperclipFleetSummary,

@@ -12,7 +12,7 @@ import {
   createDbDelegationStore,
   getDb,
   getSecretaryMemoryCore,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { POST as mintKeyPost } from '@/app/api/v1/keys/route';
 import { POST as mintManifestPost } from '@/app/api/v1/secretary/manifests/route';
 import { GET as auditGet } from '@/app/api/v1/secretary/audit/route';
@@ -366,7 +366,7 @@ describe('Secretary Phase 1c (console backend routes + scheduler)', () => {
       kind: 'delegate-create', title: 'Approve the delegation', payload: {},
     });
     // Health-scope audit event (sensitive) + personal event.
-    const { recordAuditEvent } = await import('@eluvix/router-core');
+    const { recordAuditEvent } = await import('@eluvixos/router-core');
     recordAuditEvent({
       actorId: 'default', actorRole: 'secretary',
       action: 'secretary.memory.forgotten', resourceType: 'memory',

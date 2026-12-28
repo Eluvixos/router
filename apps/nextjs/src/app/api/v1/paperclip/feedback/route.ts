@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { resolveAndRecordPaperclipFeedback } from '@eluvix/router-core';
+import { resolveAndRecordPaperclipFeedback } from '@eluvixos/router-core';
 import { assertPaperclipCompanyScope, requirePaperclipCaller } from '@/lib/paperclip-route-helpers';
 
 export const dynamic = 'force-dynamic';

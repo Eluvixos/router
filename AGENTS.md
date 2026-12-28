@@ -8,7 +8,7 @@ This file defines mandatory repository-wide instructions for AI coding agents (G
 
 | Workspace Package | Directory | Responsibility |
 | :--- | :--- | :--- |
-| `@eluvix/router-core` | `packages/router-core` | Headless TypeScript routing engine, Switchyard L7 balancer, modality classifier, SQLite persistence (`node:sqlite` with `better-sqlite3` fallback), security/privacy/SSRF guards, harness/memory adapters, and hardware co-design modules (TEE, RDMA/Clos, NVFP4, FA3, CRS, ComfyUI, RamaLama, ArtCraft). |
+| `@eluvixos/router-core` | `packages/router-core` | Headless TypeScript routing engine, Switchyard L7 balancer, modality classifier, SQLite persistence (`node:sqlite` with `better-sqlite3` fallback), security/privacy/SSRF guards, harness/memory adapters, and hardware co-design modules (TEE, RDMA/Clos, NVFP4, FA3, CRS, ComfyUI, RamaLama, ArtCraft). |
 | `nextjs` | `apps/nextjs` | Primary Next.js 16.4.2 web gateway (dual-protocol HTTP→HTTPS byte-sniffing demuxer on `:3588`), **Eluvix Visual Node Routing Editor** (`/editor`), Playground 2.0 (`/playground`), Observability (`/observability`), Provider Lab (`/provider`), `/api/v1/*` routes, and offline docs (`/docs`). |
 | `githubio` | `apps/githubio` | Static MDX documentation website (`output: 'export'`) and interactive live demo mockup (`MockupEditor`) deployed to GitHub Pages. |
 | `@eluvix/desktop` | `apps/desktop` | Cross-platform Electron desktop shell, system tray controller, and standalone `DesktopRouterServer` daemon with per-install `0o600` token authentication. |
@@ -54,11 +54,11 @@ This file defines mandatory repository-wide instructions for AI coding agents (G
   - Mock `globalThis.fetch` via `vi.spyOn(globalThis, 'fetch')` and restore mocks in `afterEach` (`vi.restoreAllMocks()`).
 
 ### Pre-Commit Verification Sequence
-Run these commands in order (always build `@eluvix/router-core` first so downstream packages consume fresh `dist/` declarations and JS):
+Run these commands in order (always build `@eluvixos/router-core` first so downstream packages consume fresh `dist/` declarations and JS):
 
 ```bash
-# 1. Build & test @eluvix/router-core
-pnpm --filter @eluvix/router-core build && pnpm --filter @eluvix/router-core test
+# 1. Build & test @eluvixos/router-core
+pnpm --filter @eluvixos/router-core build && pnpm --filter @eluvixos/router-core test
 
 # 2. Run Next.js unit & integration test suite
 pnpm --filter nextjs test
@@ -77,24 +77,24 @@ pnpm --filter githubio build
 
 ## 4. Critical Architectural & Security Invariants
 
-### 4.1 Browser-Safe Client Bundle Boundary (`@eluvix/router-core`)
-- Client-rendered modules in `apps/nextjs` (`RoutingEditor.tsx`, `nodes/*.tsx`, `compiler.ts`, `decompiler.ts`, `diagnostics.ts`) import shared helpers from `@eluvix/router-core/*` subpaths.
-- **Any `@eluvix/router-core` file imported by browser/client code MUST contain ZERO `node:*` imports** (`node:fs`, `node:child_process`, `node:os`, `node:sqlite`, `node:net`, etc.).
+### 4.1 Browser-Safe Client Bundle Boundary (`@eluvixos/router-core`)
+- Client-rendered modules in `apps/nextjs` (`RoutingEditor.tsx`, `nodes/*.tsx`, `compiler.ts`, `decompiler.ts`, `diagnostics.ts`) import shared helpers from `@eluvixos/router-core/*` subpaths.
+- **Any `@eluvixos/router-core` file imported by browser/client code MUST contain ZERO `node:*` imports** (`node:fs`, `node:child_process`, `node:os`, `node:sqlite`, `node:net`, etc.).
 - Place Node-only runtime helpers (CLI spawning, temp files, SQLite access) in dedicated server-only modules (such as `cli-exec.ts`, `db.ts`, or `comfyui-postprocess.ts`) and never re-export them from browser-imported subpath modules.
 
-### 4.2 Dual Registration for `@eluvix/router-core` Subpath Exports
+### 4.2 Dual Registration for `@eluvixos/router-core` Subpath Exports
 Whenever creating a new subpath module `packages/router-core/src/<module>.ts`:
 1. Add `"./<module>"` (`types` + `default`) to `exports` in `packages/router-core/package.json`.
-2. Add `'@eluvix/router-core/<module>'` to `resolve.alias` in `apps/nextjs/vitest.config.ts` **ABOVE** the catch-all `'@eluvix/router-core'` entry (Vite matches alias keys in insertion order; placing it below `'@eluvix/router-core'` breaks Vitest module resolution).
+2. Add `'@eluvixos/router-core/<module>'` to `resolve.alias` in `apps/nextjs/vitest.config.ts` **ABOVE** the catch-all `'@eluvixos/router-core'` entry (Vite matches alias keys in insertion order; placing it below `'@eluvixos/router-core'` breaks Vitest module resolution).
 
 ### 4.3 Security, Auth, SSRF & Subprocess Hardening
-- **Unified SSRF & Cloud Metadata Guard (`@eluvix/router-core/ssrf-guard`)**:
+- **Unified SSRF & Cloud Metadata Guard (`@eluvixos/router-core/ssrf-guard`)**:
   - Every server-side HTTP fetch to a user-provided or configurable endpoint **MUST** validate the URL first via `validateUpstreamHttpEndpoint` or `isBlockedSsrfHost`:
     - Public internet tools (e.g., web scraper): `{ allowLoopbackAndLan: false }` (default).
     - Local/LAN AI engine probes & media proxies (Ollama, vLLM, RamaLama, ComfyUI, Lemonade, Desktop `/api/detect-models`): `{ allowLoopbackAndLan: true }` — permits loopback and RFC1918/Tailscale LAN while still strictly blocking cloud IMDS (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`, `metadata.google.internal`), IPv4-mapped IPv6, octal/hex/decimal IP encodings, NAT64, `0.0.0.0`, embedded `user:pass@` credentials, and non-`http(s):` schemes.
 - **Subprocess & Generated Script Safety**:
   - Never pass unsanitized strings to `child_process.exec` or `shell: true`. Use `spawn` / `execFile` with explicit argument arrays.
-  - Sanitize all values interpolated into compiler-generated shell scripts, YAML, or systemd Quadlet files using `escapeShellArg`, `sanitizeSafeIdentifier`, `sanitizeIpv6SegmentList`, and `sanitizePositiveInt` from `@eluvix/router-core/shell-utils`.
+  - Sanitize all values interpolated into compiler-generated shell scripts, YAML, or systemd Quadlet files using `escapeShellArg`, `sanitizeSafeIdentifier`, `sanitizeIpv6SegmentList`, and `sanitizePositiveInt` from `@eluvixos/router-core/shell-utils`.
 - **Two-Layer API Authentication (`middleware.ts` + Route Handlers)**:
   - Next.js Edge `middleware.ts` validates session JWTs and `ADMIN_PASSWORD`, and only format-checks `Bearer elx_<letters>` tokens because Edge runtime cannot read `~/.config/eluvix/keys.json`.
   - Every `/api/v1/*` route added to the `elx_` allowlist in `apps/nextjs/src/middleware.ts` **MUST** also verify the key on disk inside the Node route handler using `resolveCallerIdentity(req)` or `resolveBearerToken(token)` and scope data access to the resolved `userId`.

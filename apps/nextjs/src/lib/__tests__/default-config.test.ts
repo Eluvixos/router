@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { Eluvix } from '@eluvix/router-core';
+import { Eluvix } from '@eluvixos/router-core';
 import { DEFAULT_CONFIG } from '../default-config';
 import { validateConfig } from '../router';
 

@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, clipboard 
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { DesktopRouterServer } from './server.js';
-import { getProviderSettings, redactProviderSettings, getProviderJobLogs } from '@eluvix/router-core';
+import { getProviderSettings, redactProviderSettings, getProviderJobLogs } from '@eluvixos/router-core';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

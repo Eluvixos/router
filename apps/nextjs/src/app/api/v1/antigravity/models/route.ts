@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { discoverAntigravityModels } from '@eluvix/router-core';
+import { discoverAntigravityModels } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { safeApiError } from '@/lib/api-error';
 

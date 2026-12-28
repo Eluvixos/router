@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { safeApiError } from '@/lib/api-error';
-import { getRequestLogs } from '@eluvix/router-core';
+import { getRequestLogs } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

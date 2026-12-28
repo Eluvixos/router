@@ -4,7 +4,7 @@ import {
   SecretaryConsoleError,
   type AutonomyDefaults,
   type ScopeManifest,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import {
   checkManifestScope,
   requireSecretaryMemoryCaller,

@@ -6,7 +6,7 @@ import {
   createDelegationService, createDbDelegationStore, createInMemoryDelegationStore,
   evaluateZtAgentGate,
   getDb, type ApiKeyScope, type CalendarStore, type MockupStore, type ApprovalStore, type DelegationStore,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

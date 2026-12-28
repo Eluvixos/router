@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 
-import type { RouterConfig, UpstreamConfig } from '@eluvix/router-core';
+import type { RouterConfig, UpstreamConfig } from '@eluvixos/router-core';
 import { DEFAULT_CONFIG } from '@/lib/default-config';
 
 interface DockerService {

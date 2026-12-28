@@ -7,7 +7,7 @@ import {
   saveStoredResponse,
   type ChatRequest,
   type RequestScope,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter, getProviderAgent } from '@/lib/router';
 import { resolveSessionIdentity } from '@/lib/caller-identity';
 import {

@@ -1,4 +1,4 @@
-import type { MemoryConfig, RouterConfig, UpstreamConfig } from '@eluvix/router-core';
+import type { MemoryConfig, RouterConfig, UpstreamConfig } from '@eluvixos/router-core';
 
 export interface UpstreamChange {
   id: string;

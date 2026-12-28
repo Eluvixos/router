@@ -8,7 +8,7 @@ import {
   DEFAULT_PAPERCLIP_PRIORITY_POLICY,
   type PaperclipIntegrationConfig,
   type PaperclipStepTier,
-} from '@eluvix/router-core/paperclip-context';
+} from '@eluvixos/router-core/paperclip-context';
 
 const TIER_OPTIONS: Array<{ value: PaperclipStepTier; label: string }> = [
   { value: 'fast-local', label: 'Fast Local (T1)' },

@@ -1,5 +1,5 @@
 /**
- * Live Local & LAN Engine Load Signals Scraper (`@eluvix/router-core/engine-signals`).
+ * Live Local & LAN Engine Load Signals Scraper (`@eluvixos/router-core/engine-signals`).
  *
  * Scrapes real-time queue depth, KV cache occupancy, and VRAM residency from:
  * - vLLM / SGLang Prometheus `/metrics` (`vllm:num_requests_waiting`, `vllm:gpu_cache_usage_perc`, `sglang:num_queue_reqs`)
@@ -7,7 +7,7 @@
  * - ComfyUI `/queue` (`queue_running`, `queue_pending`)
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this module so client-side diagnostics,
- * compiler, and simulator bundles can import `@eluvix/router-core/engine-signals`.
+ * compiler, and simulator bundles can import `@eluvixos/router-core/engine-signals`.
  */
 
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';

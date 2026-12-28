@@ -9,7 +9,7 @@ import {
   type PaperclipKeyPolicy,
   type RequestScope,
   type RouterConfig
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter, getConfig } from '@/lib/router';
 import { resolveCallerIdentity, extractApiTokenFromHeaders } from '@/lib/caller-identity';
 

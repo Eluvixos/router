@@ -141,7 +141,7 @@ import {
   getAutonomyDefaults,
   listSecretaryAuditForOwner,
   setAutonomyDefaults,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import EventEmitter from 'node:events';
 
 /** Request-body ceiling for the desktop API (audit L-12). */

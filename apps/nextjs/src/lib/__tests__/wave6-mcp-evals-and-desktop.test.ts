@@ -7,7 +7,7 @@ import {
   createNamedApiKey,
   DESKTOP_TOKEN_HEADER,
   resetVramArbiterStats,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { saveConfig } from '@/lib/router';
 import { GET as mcpGet, POST as mcpPost, DELETE as mcpDelete } from '@/app/api/v1/mcp/route';
 import { POST as evalsRunPost } from '@/app/api/v1/evals/run/route';

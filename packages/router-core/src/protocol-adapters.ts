@@ -3,7 +3,7 @@
  * for Anthropic `/v1/messages`, OpenAI `/v1/responses`, and `/v1/embeddings`.
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this module so client-side compiler /
- * simulator bundles can import from `@eluvix/router-core/protocol-adapters`.
+ * simulator bundles can import from `@eluvixos/router-core/protocol-adapters`.
  */
 
 export type CapabilityTierLabel = 'simple' | 'moderate' | 'heavy' | 'frontier';

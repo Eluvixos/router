@@ -66,7 +66,7 @@ if (!fs.existsSync(sourcePluginDir)) {
 if (!fs.existsSync(builtEntry)) {
   console.warn(
     `[warn] Built MCP stdio binary not found at ${builtEntry}.\n` +
-      `       Run "pnpm --filter @eluvix/router-core build" before enabling the plugin in Antigravity.`
+      `       Run "pnpm --filter @eluvixos/router-core build" before enabling the plugin in Antigravity.`
   );
 }
 

@@ -10,7 +10,7 @@ import {
   stripPromptThreats,
   EluvixProviderAgent,
   getAppPaths
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 
 describe('Bug Hunt Fixes Regression Suite', () => {
   afterEach(() => {

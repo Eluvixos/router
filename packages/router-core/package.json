@@ -1,6 +1,6 @@
 {
-  "name": "@eluvix/router-core",
-  "version": "1.0.24",
+  "name": "@eluvixos/router-core",
+  "version": "1.0.25",
   "repository": {
     "type": "git",
     "url": "https://github.com/Eluvixos/router.git",

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getAppPaths } from '@eluvix/router-core';
+import { getAppPaths } from '@eluvixos/router-core';
 import { Layout, LayoutMetadata, LayoutsState, KNOWN_NODE_TYPES, validateLayoutNodeData } from './types';
-import { redactZtAgentConfigForApi } from '@eluvix/router-core/ztagent-types';
+import { redactZtAgentConfigForApi } from '@eluvixos/router-core/ztagent-types';
 
 /**
  * Strips ZTAgent secrets from ztAgentNode data before a layout is

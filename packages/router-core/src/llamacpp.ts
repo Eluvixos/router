@@ -1,12 +1,12 @@
 /**
- * Browser-safe `llama.cpp` (`llama-server`) configuration & launch generator (`@eluvix/router-core/llamacpp`).
+ * Browser-safe `llama.cpp` (`llama-server`) configuration & launch generator (`@eluvixos/router-core/llamacpp`).
  *
  * Supports local GGUF inference servers with continuous batching, parallel slots (`-np`),
  * Flash Attention (`-fa`), quantized KV caches (`--cache-type-k`/`--cache-type-v`),
  * speculative draft decoding (`-md`), multi-GPU split modes, and NUMA pinning.
  *
  * IMPORTANT: Keep ZERO `node:*` imports so Next.js client compiler and editor nodes
- * can import `@eluvix/router-core/llamacpp` safely.
+ * can import `@eluvixos/router-core/llamacpp` safely.
  */
 
 import { escapeShellArg, sanitizePositiveInt } from './shell-utils.js';

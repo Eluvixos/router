@@ -6,7 +6,7 @@ import {
   type EvalRunMode,
   type EvalSuite,
   type EvalSuiteResult,
-} from '@eluvix/router-core/eval-types';
+} from '@eluvixos/router-core/eval-types';
 
 export interface EvalGateDrawerProps {
   isOpen: boolean;

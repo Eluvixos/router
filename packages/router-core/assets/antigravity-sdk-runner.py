@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Eluvix Antigravity SDK harness runner.
 
-Spawned by @eluvix/router-core (harness/antigravity-sdk.ts) under the
+Spawned by @eluvixos/router-core (harness/antigravity-sdk.ts) under the
 operator's own Python, where the operator installed the Google
 Antigravity SDK (`pip install google-antigravity==0.1.24`). Eluvix never
 bundles or vendors the SDK or any model.

@@ -5,7 +5,7 @@ import {
   listDistillationPairs,
   formatDistillationAsSftJsonl,
   formatDistillationAsDpoJsonl,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 /**

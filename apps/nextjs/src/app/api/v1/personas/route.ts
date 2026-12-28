@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { listPersonas, canUsePersona, getRollingPersonaSpendUsd } from '@eluvix/router-core';
+import { listPersonas, canUsePersona, getRollingPersonaSpendUsd } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

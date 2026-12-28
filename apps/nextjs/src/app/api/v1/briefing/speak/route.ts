@@ -9,7 +9,7 @@ import {
   mintScopeManifest,
   resolvePersonaTtsVoice,
   type AudioResponseFormat,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import {
   approvalService,
   calendarService,

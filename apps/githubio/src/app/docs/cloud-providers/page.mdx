@@ -9,7 +9,7 @@ Eluvix provides first-class support for both direct commercial cloud LLM provide
 Direct cloud provider nodes connect to commercial hosted APIs without external CLI dependencies:
 
 ### 1. Billama Cloud (`billamaNode`)
-A decentralized GPU mesh and cloud-hosted model inference gateway synchronized bidirectionally with `@eluvix/router-core`:
+A decentralized GPU mesh and cloud-hosted model inference gateway synchronized bidirectionally with `@eluvixos/router-core`:
 - **Default Endpoint**: `https://api.billama.dev` (or self-hosted Billama gateway)
 - **Authentication**: `blm_live_...` API key (and `blm_node_...` tokens when registering an Eluvix GPU host via `EluvixProviderAgent` at `POST /api/nodes/register`)
 - **Models & MoM Routing**: Supports MoM Semantic Router virtual models (`mom-v1-blend`, `mom-v1-vault`, `agent-auto`) alongside open-weight frontier models (`llama-3.3-70b`, `deepseek-r1`, `qwen-2.5-72b`).

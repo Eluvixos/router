@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { inspectSafetensorsCheckpoint } from '@eluvix/router-core';
+import { inspectSafetensorsCheckpoint } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

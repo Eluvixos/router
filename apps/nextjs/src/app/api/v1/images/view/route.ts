@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import dns from 'node:dns/promises';
-import { resolveBearerToken } from '@eluvix/router-core';
+import { resolveBearerToken } from '@eluvixos/router-core';
 import { getConfig } from '@/lib/router';
 
 export const dynamic = 'force-dynamic';

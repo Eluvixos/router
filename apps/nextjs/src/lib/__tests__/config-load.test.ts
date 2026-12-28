@@ -5,7 +5,7 @@ import os from 'node:os';
 
 import { sanitizeLoadedConfig } from '../router';
 import { DEFAULT_CONFIG } from '../default-config';
-import { getDeniedCliDirs } from '@eluvix/router-core/cli-exec';
+import { getDeniedCliDirs } from '@eluvixos/router-core/cli-exec';
 
 const GOOD_UPSTREAM = {
   id: 'local-lemonade',

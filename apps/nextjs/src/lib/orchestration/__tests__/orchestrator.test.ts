@@ -121,7 +121,7 @@ describe('Orchestration Subsystem', () => {
     const openCodePath = path.join(root, 'opencode', 'opencode.json');
     fs.mkdirSync(eluvixDir, { recursive: true });
     fs.mkdirSync(path.dirname(openCodePath), { recursive: true });
-    const { listNamedApiKeys } = await import('@eluvix/router-core');
+    const { listNamedApiKeys } = await import('@eluvixos/router-core');
     fs.writeFileSync(
       path.join(eluvixDir, 'auth.json'),
       JSON.stringify({ ['admin' + 'Password']: 'test-admin-pw' }),
@@ -654,7 +654,7 @@ describe('Orchestration Subsystem', () => {
 
       const configRoute = await import('@/app/api/v1/config/route');
       const deployRoute = await import('@/app/api/orchestrator/deploy/route');
-      const core = await import('@eluvix/router-core');
+      const core = await import('@eluvixos/router-core');
 
       // Seed config with egressPolicy + memory
       const seedRes = await configRoute.POST(

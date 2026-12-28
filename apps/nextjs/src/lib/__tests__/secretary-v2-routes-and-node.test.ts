@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WATCHTALK_SECRETARY_KEY_SCOPES } from '@eluvix/router-core/secretary-types';
+import { WATCHTALK_SECRETARY_KEY_SCOPES } from '@eluvixos/router-core/secretary-types';
 import { compileGraph } from '@/lib/orchestration/compiler';
 import { decompileConfigToGraph } from '@/lib/orchestration/decompiler';
 import {
@@ -17,7 +17,7 @@ import { PATCH as reminderPatch } from '@/app/api/v1/reminders/[id]/route';
 import { POST as delegatePost } from '@/app/api/v1/delegate/route';
 import { POST as approvalsPost } from '@/app/api/v1/approvals/route';
 import { saveConfig } from '@/lib/router';
-import { containIdentity } from '@eluvix/router-core';
+import { containIdentity } from '@eluvixos/router-core';
 
 describe('Secretary Mode 2.0 (Next.js routes & visual node)', () => {
   let tmpDir: string;

@@ -3,7 +3,7 @@ import {
   getCachedAntigravityModels,
   PAPERCLIP_VIRTUAL_MODELS,
   resolveBearerToken,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { namedKeyAuthorized } from '@/lib/caller-identity';
 

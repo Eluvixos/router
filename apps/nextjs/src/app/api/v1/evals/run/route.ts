@@ -6,7 +6,7 @@ import {
   type EvalRunMode,
   type EvalSuite,
   type RouterConfig,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getConfig, validateConfig } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

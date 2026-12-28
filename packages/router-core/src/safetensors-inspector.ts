@@ -1,5 +1,5 @@
 /**
- * Server-only Zero-VRAM `.safetensors` Header Inspector (`@eluvix/router-core/safetensors-inspector`).
+ * Server-only Zero-VRAM `.safetensors` Header Inspector (`@eluvixos/router-core/safetensors-inspector`).
  *
  * Reads ONLY the 8-byte length prefix + JSON metadata header of local `.safetensors`
  * shards (`fs.openSync` / `fs.readSync`, zero tensor payload bytes read) plus `config.json`

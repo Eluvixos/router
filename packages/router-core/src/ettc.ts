@@ -1,6 +1,6 @@
 /**
  * Browser-safe Switchyard ETTC (Estimated Time-to-Completion) & `<think>`
- * Reasoning-Amplification Telemetry Tracker (`@eluvix/router-core/ettc`).
+ * Reasoning-Amplification Telemetry Tracker (`@eluvixos/router-core/ettc`).
  *
  * Tracks per-upstream EWMA TTFT, visible/reasoning decode tok/s, and
  * `<think>` amplification ratio (`(completionTokens + reasoningTokens) / max(1, visibleTokens)`),

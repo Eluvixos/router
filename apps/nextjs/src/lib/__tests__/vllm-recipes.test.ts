@@ -6,7 +6,7 @@ import {
   clearApiKeysCache,
   clearVllmRecipesCache,
   createNamedApiKey,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { GET as getVllmRecipes } from '@/app/api/v1/vllm/recipes/route';
 import { POST as resolveVllmRecipeRoute } from '@/app/api/v1/vllm/recipes/resolve/route';
 import { compileGraph } from '@/lib/orchestration/compiler';

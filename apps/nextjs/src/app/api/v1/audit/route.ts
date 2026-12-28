@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { listAuditEvents, verifyAuditChain } from '@eluvix/router-core';
+import { listAuditEvents, verifyAuditChain } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

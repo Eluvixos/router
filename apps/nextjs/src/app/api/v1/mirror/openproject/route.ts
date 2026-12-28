@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { mirrorPaperclipGoalsToOpenProject } from '@eluvix/router-core';
+import { mirrorPaperclipGoalsToOpenProject } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

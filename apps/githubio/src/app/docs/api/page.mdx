@@ -297,7 +297,7 @@ Executes Golden Routing & Security Regression Eval Suites (including the built-i
 ## 6. Dynamic Router Configuration
 
 ### `GET /api/v1/config`
-Retrieves the active `@eluvix/router-core` configuration JSON (upstreams, routing strategies, latency thresholds, security guard settings). Admins see the raw config; everyone else gets upstream/memory API keys as `configured` flags and observability secrets (Langfuse secret key, `Authorization` headers) as `*Configured` flags.
+Retrieves the active `@eluvixos/router-core` configuration JSON (upstreams, routing strategies, latency thresholds, security guard settings). Admins see the raw config; everyone else gets upstream/memory API keys as `configured` flags and observability secrets (Langfuse secret key, `Authorization` headers) as `*Configured` flags.
 
 ### `POST /api/v1/config`
 Updates and immediately hot-reloads the active router configuration without service restart. Validates upstream definitions and threshold numbers before saving. Default requests merge partial JSON payloads over the live config (preserving omitted `egressPolicy` / `memory` sections); pass `?authoritative=1` (or `X-Eluvix-Authoritative-Apply: 1`, used by the **Eluvix Visual Node Routing Editor** after diff confirmation) for an authoritative full-graph replace that removes deleted optional modules while still preserving an omitted `egressPolicy`. Persistence failures throw instead of being swallowed, so memory and disk cannot silently diverge.

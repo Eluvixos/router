@@ -11,7 +11,7 @@ import {
   loadManifestForOwner,
   ManifestError,
   SCOPE_TEMPLATES,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { parseJsonBody } from '@/lib/persona-routes';
 import { getRouter } from '@/lib/router';

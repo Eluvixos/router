@@ -4,7 +4,7 @@ import {
   hasDomainWriteScopes,
   deriveApprovalChannel,
   assertBodyChannelMatchesDerived,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { approvalService, checkSecretaryZtAgentGate, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /**

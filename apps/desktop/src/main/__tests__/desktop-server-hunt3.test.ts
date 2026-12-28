@@ -83,7 +83,7 @@ beforeAll(async () => {
     DesktopRouterServer: DesktopRouterServerCtor;
     isDesktopAdminRoute: (pathname: string, method: string) => boolean;
   });
-  ({ saveChatMessage } = (await import('@eluvix/router-core')) as unknown as {
+  ({ saveChatMessage } = (await import('@eluvixos/router-core')) as unknown as {
     saveChatMessage: (sessionId: string, role: string, content: any, userId?: string) => void;
   });
   server = new DesktopRouterServer(18102);

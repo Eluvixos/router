@@ -10,7 +10,7 @@ import {
  * and `/v1/audio/speech`.
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this file so `compiler.ts`,
- * `decompiler.ts`, and `AudioVoiceNode.tsx` can import from `@eluvix/router-core/audio`.
+ * `decompiler.ts`, and `AudioVoiceNode.tsx` can import from `@eluvixos/router-core/audio`.
  */
 
 export type AudioNodeMode = 'both' | 'stt' | 'tts';

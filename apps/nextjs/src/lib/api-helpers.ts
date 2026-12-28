@@ -127,7 +127,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
-import { isBlockedSsrfHost } from '@eluvix/router-core/ssrf-guard';
+import { isBlockedSsrfHost } from '@eluvixos/router-core/ssrf-guard';
 
 export function isBlockedHost(hostname: string): boolean {
   return isBlockedSsrfHost(hostname, { allowLoopbackAndLan: false });

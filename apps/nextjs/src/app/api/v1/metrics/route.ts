@@ -5,7 +5,7 @@ import {
   getVramArbiterStats,
   globalCircuitBreaker,
   sampleHostGpuAndShmemTelemetry,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getConfig, getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

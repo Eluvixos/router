@@ -19,7 +19,7 @@ import {
   clearVllmRecipesCache,
 } from '../vllm-recipes.js';
 
-describe('@eluvix/router-core vLLM Recipes (recipes.vllm.ai)', () => {
+describe('@eluvixos/router-core vLLM Recipes (recipes.vllm.ai)', () => {
   beforeEach(() => {
     clearVllmRecipesCache();
   });

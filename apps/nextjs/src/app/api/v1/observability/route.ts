@@ -10,8 +10,8 @@ import {
   pruneExpiredTelemetry,
   getVramArbiterStats,
   listBanditArms,
-} from '@eluvix/router-core';
-import { ANTIGRAVITY_CLI_BINARIES, tryResolveCliExecutable } from '@eluvix/router-core/cli-exec';
+} from '@eluvixos/router-core';
+import { ANTIGRAVITY_CLI_BINARIES, tryResolveCliExecutable } from '@eluvixos/router-core/cli-exec';
 import { getConfig, getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { spawn } from 'node:child_process';

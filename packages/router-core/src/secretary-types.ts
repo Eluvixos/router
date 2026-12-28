@@ -3,7 +3,7 @@
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this file so `SecretaryPersonaNode.tsx`,
  * `compiler.ts`, `decompiler.ts`, `diagnostics.ts`, and `/secretary` UI can import
- * from `@eluvix/router-core/secretary-types`.
+ * from `@eluvixos/router-core/secretary-types`.
  */
 
 export interface IcsFeedConfig {

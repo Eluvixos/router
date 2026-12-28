@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Eluvix Harness² harness runner (deep/batch tier).
 
-Spawned by @eluvix/router-core (harness/harness2.ts) under the operator's
+Spawned by @eluvixos/router-core (harness/harness2.ts) under the operator's
 own Python, where the operator installed Harness²
 (google-research/harness2, Apache-2.0) at the pinned commit
 6868817518876de8fd170c6a8354daca273b6191. Eluvix never bundles or

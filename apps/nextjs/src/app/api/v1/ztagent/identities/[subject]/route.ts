@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   unblockContainedIdentity,
   unblockSidecarIdentity,
-} from '@eluvix/router-core/ztagent';
+} from '@eluvixos/router-core/ztagent';
 import { getConfig } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

@@ -67,7 +67,7 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-describe('v1.3 Platform Enhancements (@eluvix/router-core)', () => {
+describe('v1.3 Platform Enhancements (@eluvixos/router-core)', () => {
   it('#7 Pinned DNS fetch connects via single lookup and blocks DNS-rebind & redirect SSRF', async () => {
     let requestCount = 0;
     const srv = http.createServer((req, res) => {

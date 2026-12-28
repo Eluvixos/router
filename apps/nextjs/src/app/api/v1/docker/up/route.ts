@@ -19,7 +19,7 @@ import {
   generateVllmRecipeComposeOverrideYaml,
   isLmCacheActive,
   normalizeVllmOffloadConfig,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { generateSglangComposeOverrideYaml } from '@/lib/orchestration/sglang-compose';
 
 const execFileAsync = util.promisify(execFile);

@@ -27,7 +27,7 @@ Eluvix integrates directly with the **`recipes.vllm.ai`** catalog (567+ models, 
 
 ## vLLM HBM + NVRAM Offloading (Tiered KV Cache & Weight Offloading)
 
-Because vLLM does not treat NVMe/NVRAM block storage as byte-addressable GPU VRAM by default, Eluvix's `vllmNode` (and `@eluvix/router-core/vllm-offload`) configures **HBM** for active compute/weights and **Host RAM + NVRAM/Storage/CXL** as structured spill tiers:
+Because vLLM does not treat NVMe/NVRAM block storage as byte-addressable GPU VRAM by default, Eluvix's `vllmNode` (and `@eluvixos/router-core/vllm-offload`) configures **HBM** for active compute/weights and **Host RAM + NVRAM/Storage/CXL** as structured spill tiers:
 
 | Offload Mode | vLLM Mechanism | Generated Flags / Artifacts | Best For |
 | :--- | :--- | :--- | :--- |
@@ -125,7 +125,7 @@ ramalama serve --port 8080 --network=none --selinux=true ollama://qwen2.5-coder:
 
 ## ComfyUI Local Media Coexistence & Cooperative GPU VRAM Arbiter
 
-Single-workstation GPUs (`16 GB`–`24 GB` VRAM) frequently run both local LLMs (Ollama `:11434`) and diffusion/video DAGs (ComfyUI `:8188`). In addition to monitoring live GPU memory via `GET /api/v1/comfyui/status`, `@eluvix/router-core` includes a **Cooperative GPU VRAM Arbiter** (`vramArbiter.enabled: true`):
+Single-workstation GPUs (`16 GB`–`24 GB` VRAM) frequently run both local LLMs (Ollama `:11434`) and diffusion/video DAGs (ComfyUI `:8188`). In addition to monitoring live GPU memory via `GET /api/v1/comfyui/status`, `@eluvixos/router-core` includes a **Cooperative GPU VRAM Arbiter** (`vramArbiter.enabled: true`):
 
 - **Before ComfyUI Synthesis (`media` lease)**: If zero LLM streams are currently in-flight (`activeLlmStreams === 0`), the arbiter inspects SSRF-validated `GET /api/ps` on configured local Ollama endpoints and dispatches `{ model, keep_alive: 0 }` to cleanly unload idle GGUF weights from VRAM before FLUX.1 or Wan 2.1 allocates tensors.
 - **Before Local LLM Inference (`llm` lease)**: If zero ComfyUI jobs are active (`activeMediaJobs === 0`), the arbiter dispatches `POST /free` (`{ unload_models: true, free_memory: true }`) to idle ComfyUI endpoints so full VRAM returns to KV-cache and model weights.

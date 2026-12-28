@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { validateUpstreamHttpEndpoint } from '@eluvix/router-core/ssrf-guard';
+import { validateUpstreamHttpEndpoint } from '@eluvixos/router-core/ssrf-guard';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';
