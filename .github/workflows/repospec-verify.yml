@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          path: repo
 
       - name: Checkout axonwall/repospec CLI (SHA-256 repo)
         uses: actions/checkout@v7
@@ -40,7 +42,9 @@ jobs:
           pnpm run build
 
       - name: Verify spec lock and symlink integrity
-        run: node .repospec-cli/packages/repospec/dist/cli.js verify
+        working-directory: repo
+        run: node "$GITHUB_WORKSPACE/.repospec-cli/packages/repospec/dist/cli.js" verify
 
       - name: Lint spec readiness (strict)
-        run: node .repospec-cli/packages/repospec/dist/cli.js lint SPEC.md --strict
+        working-directory: repo
+        run: node "$GITHUB_WORKSPACE/.repospec-cli/packages/repospec/dist/cli.js" lint SPEC.md --strict
