@@ -219,7 +219,7 @@
     "build": "tsc",
     "test": "vitest run"
   },
-  "dependencies": {
+  "optionalDependencies": {
     "better-sqlite3": "^13.2.0",
     "ldapts": "^9.3.11"
   },

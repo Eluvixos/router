@@ -1,0 +1,33 @@
+name: Publish @eluvix/router-core
+
+on:
+  push:
+    tags: ["router-core-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: pnpm
+          registry-url: https://npm.pkg.github.com
+          scope: "@eluvix"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @eluvix/router-core build
+      - run: pnpm --filter @eluvix/router-core test
+      - name: Publish @eluvix/router-core to GitHub Packages
+        if: startsWith(github.ref, 'refs/tags/router-core-v')
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm --filter @eluvix/router-core publish --no-git-checks
