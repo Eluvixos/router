@@ -16,7 +16,7 @@ import { NextRequest } from 'next/server';
  */
 describe('/api/v1/memory per-user scoping', () => {
   let route: typeof import('../../app/api/v1/memory/route');
-  let core: typeof import('@eluvix/router-core');
+  let core: typeof import('@eluvixos/router-core');
   let encodeJwt: typeof import('next-auth/jwt').encode;
 
   let aliceKey: string;
@@ -56,7 +56,7 @@ describe('/api/v1/memory per-user scoping', () => {
     delete process.env.ADMIN_PASSWORD;
     delete process.env.LEGACY_ADMIN_PASSWORD;
 
-    core = await import('@eluvix/router-core');
+    core = await import('@eluvixos/router-core');
     route = await import('../../app/api/v1/memory/route');
     encodeJwt = (await import('next-auth/jwt')).encode;
 

@@ -9,7 +9,7 @@ import type {
   VllmRecipeHardwareProfile,
   VllmRecipeMetadata,
   VllmRecipeStrategySpec,
-} from '@eluvix/router-core/vllm-recipes';
+} from '@eluvixos/router-core/vllm-recipes';
 import {
   VLLM_OFFLOAD_PRESETS,
   buildVllmOffloadServeArgs,
@@ -22,7 +22,7 @@ import {
   type VllmOffloadPresetId,
   type VllmSecondaryTier,
   type VllmWeightOffloadMode,
-} from '@eluvix/router-core/vllm-offload';
+} from '@eluvixos/router-core/vllm-offload';
 
 function mergeOffloadUiState(raw?: VllmOffloadConfig | null): VllmOffloadConfig {
   return {

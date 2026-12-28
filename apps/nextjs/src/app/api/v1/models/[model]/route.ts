@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getCachedAntigravityModels } from '@eluvix/router-core';
+import { getCachedAntigravityModels } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { namedKeyAuthorized } from '@/lib/caller-identity';
 

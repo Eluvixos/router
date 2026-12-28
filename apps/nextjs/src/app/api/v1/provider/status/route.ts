@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { safeApiError } from '@/lib/api-error';
 import { getProviderAgent } from '@/lib/router';
-import { getRedactedProviderSettings, getProviderJobLogs } from '@eluvix/router-core';
+import { getRedactedProviderSettings, getProviderJobLogs } from '@eluvixos/router-core';
 
 export const dynamic = 'force-dynamic';
 

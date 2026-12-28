@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Node, Edge } from '@xyflow/react';
-import { createNamedApiKey, saveChatMessage } from '@eluvix/router-core';
+import { createNamedApiKey, saveChatMessage } from '@eluvixos/router-core';
 import { compileGraph } from '@/lib/orchestration/compiler';
 import { decompileConfigToGraph } from '@/lib/orchestration/decompiler';
 import { autoLayoutGraph } from '@/lib/orchestration/auto-layout';

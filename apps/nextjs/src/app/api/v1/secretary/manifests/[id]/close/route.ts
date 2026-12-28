@@ -1,6 +1,6 @@
 import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
-import { closeScopeManifest, ManifestError } from '@eluvix/router-core';
+import { closeScopeManifest, ManifestError } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

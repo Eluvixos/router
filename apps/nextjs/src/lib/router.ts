@@ -19,9 +19,9 @@ import {
   runSecretaryMaintenanceTick,
   SECRETARY_SCOPE_IDS,
   startBriefingScheduler,
-} from '@eluvix/router-core';
-import { ANTIGRAVITY_CLI_BINARIES, getDeniedCliDirs } from '@eluvix/router-core/cli-exec';
-import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
+} from '@eluvixos/router-core';
+import { ANTIGRAVITY_CLI_BINARIES, getDeniedCliDirs } from '@eluvixos/router-core/cli-exec';
+import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvixos/router-core/eluvix-peer';
 import { DEFAULT_CONFIG } from './default-config';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1012,7 +1012,7 @@ export function saveConfig(newConfig: RouterConfig): RouterConfig {
   return activeConfig;
 }
 
-import { EluvixProviderAgent, getProviderSettings } from '@eluvix/router-core';
+import { EluvixProviderAgent, getProviderSettings } from '@eluvixos/router-core';
 
 export function getProviderAgent(): EluvixProviderAgent {
   if (!activeProviderAgent) {

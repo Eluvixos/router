@@ -10,7 +10,7 @@ import {
   searchMemoryItems,
   captureEpisodicBestEffort,
   getSecretaryMemoryCore
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getConfig, getRouter } from '@/lib/router';
 import { resolveCallerIdentity, type CallerIdentityResult } from '@/lib/caller-identity';
 

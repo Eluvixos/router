@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   classifyPaperclipTask,
   recordPaperclipIssueClassification,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { assertPaperclipCompanyScope, requirePaperclipCaller } from '@/lib/paperclip-route-helpers';
 
 export const dynamic = 'force-dynamic';

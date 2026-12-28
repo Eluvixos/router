@@ -9,7 +9,7 @@ import {
   getDb,
   getSecretaryMemoryCore,
   runSecretaryMaintenanceTick,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { approvalService, calendarService, delegationService, parseJsonBody } from '@/lib/persona-routes';
 import { getRouter } from '@/lib/router';

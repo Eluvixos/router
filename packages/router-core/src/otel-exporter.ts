@@ -3,7 +3,7 @@
  * with OpenTelemetry `gen_ai.*` and `eluvix.*` semantic conventions.
  *
  * IMPORTANT: Keep ZERO `node:*` imports in this module so browser/client bundles
- * can safely import types and payload builders from `@eluvix/router-core/otel-exporter`.
+ * can safely import types and payload builders from `@eluvixos/router-core/otel-exporter`.
  */
 
 import { applyPrivacyGuard } from './guard.js';
@@ -201,7 +201,7 @@ export function buildOtlpTracePayload(
           scopeSpans: [
             {
               scope: {
-                name: '@eluvix/router-core',
+                name: '@eluvixos/router-core',
                 version: '1.2.0',
               },
               spans,
@@ -357,7 +357,7 @@ export class OtlpTraceExporter {
           scopeSpans: [
             {
               ...(batch[0]?.resourceSpans?.[0]?.scopeSpans?.[0] || {
-                scope: { name: '@eluvix/router-core', version: '1.2.0' },
+                scope: { name: '@eluvixos/router-core', version: '1.2.0' },
               }),
               spans: mergedSpans,
             },

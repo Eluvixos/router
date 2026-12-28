@@ -14,7 +14,7 @@ import {
   type PaperclipKeyPolicy,
   type PaperclipRequestContext,
   type RequestScope,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import {
   resolveCallerIdentity,
   extractApiTokenFromHeaders,

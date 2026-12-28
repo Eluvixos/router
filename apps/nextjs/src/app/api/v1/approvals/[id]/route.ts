@@ -1,6 +1,6 @@
 import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
-import { hasDomainWriteScopes } from '@eluvix/router-core';
+import { hasDomainWriteScopes } from '@eluvixos/router-core';
 import { approvalService, requirePersonaCaller, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {

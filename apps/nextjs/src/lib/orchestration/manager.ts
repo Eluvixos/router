@@ -19,7 +19,7 @@ import {
   normalizeVllmOffloadConfig,
   type VllmRecipeConfig,
   type VllmOffloadConfig,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getConfigPath, redactConfigForApi, saveConfig, validateConfig } from '@/lib/router';
 import {
   DOCKER_SERVICE_CATALOG,

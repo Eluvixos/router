@@ -10,7 +10,7 @@ import {
   type ApiKeyScope,
   type DelegationConfig,
   type DelegationStore,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { dbStoreOrDegraded } from '@/lib/persona-routes';
 import { resolveCallerIdentity } from '@/lib/caller-identity';

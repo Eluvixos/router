@@ -1,5 +1,5 @@
 /**
- * Browser-safe Block-Boundary KV Prefix-Cache Radix Tree (`@eluvix/router-core/prefix-radix`).
+ * Browser-safe Block-Boundary KV Prefix-Cache Radix Tree (`@eluvixos/router-core/prefix-radix`).
  *
  * Models PagedAttention / RadixAttention fixed-size token blocks (~64 tokens / 256 chars)
  * so partial-prefix hits still steer requests to the warmest GPU replica instead of falling

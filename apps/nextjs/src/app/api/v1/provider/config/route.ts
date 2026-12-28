@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getProviderAgent } from '@/lib/router';
-import { getProviderSettings } from '@eluvix/router-core';
+import { getProviderSettings } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { safeApiError } from '@/lib/api-error';
 

@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import NodeHealthIndicator from '../NodeHealthIndicator';
 import { Handle, Position, useReactFlow } from '@xyflow/react';
-import type { EluvixPeerAuthMode, EluvixPeerConfig } from '@eluvix/router-core/eluvix-peer';
+import type { EluvixPeerAuthMode, EluvixPeerConfig } from '@eluvixos/router-core/eluvix-peer';
 
 interface DiscoveredModel {
   id: string;

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import {
   createDbManifestStore,
   listSecretaryAuditForOwner,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import {
   consoleErrorResponse,
   requireSecretaryConsoleCaller,

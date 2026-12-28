@@ -16,7 +16,7 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@eluvix/router-core':
+      '@eluvixos/router-core':
         specifier: workspace:*
         version: link:../../packages/router-core
     devDependencies:
@@ -99,7 +99,7 @@ importers:
 
   apps/nextjs:
     dependencies:
-      '@eluvix/router-core':
+      '@eluvixos/router-core':
         specifier: workspace:*
         version: link:../../packages/router-core
       '@xyflow/react':
@@ -163,7 +163,7 @@ importers:
 
   packages/opencode-eluvix:
     dependencies:
-      '@eluvix/router-core':
+      '@eluvixos/router-core':
         specifier: workspace:*
         version: link:../router-core
     devDependencies:

@@ -17,7 +17,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@eluvix/router-core": "workspace:*"
+    "@eluvixos/router-core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

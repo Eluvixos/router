@@ -10,7 +10,7 @@ import {
   COMFYUI_MCP_TOOLS,
 } from '../index.js';
 
-describe('ComfyUI 4-Pillar Integration (@eluvix/router-core)', () => {
+describe('ComfyUI 4-Pillar Integration (@eluvixos/router-core)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });

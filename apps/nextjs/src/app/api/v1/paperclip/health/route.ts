@@ -1,6 +1,6 @@
 import dns from 'node:dns/promises';
 import { NextResponse } from 'next/server';
-import { isBlockedSsrfHost, validateUpstreamHttpEndpoint } from '@eluvix/router-core/ssrf-guard';
+import { isBlockedSsrfHost, validateUpstreamHttpEndpoint } from '@eluvixos/router-core/ssrf-guard';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { getConfig } from '@/lib/router';
 

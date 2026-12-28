@@ -10,7 +10,7 @@ import {
   type MemoryChannel,
   type ScopeManifest,
   type SecretaryMemoryCore,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { getConfig } from '@/lib/router';
 

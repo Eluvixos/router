@@ -1,4 +1,4 @@
-import type { RouterConfig } from '@eluvix/router-core';
+import type { RouterConfig } from '@eluvixos/router-core';
 
 /**
  * The single source of truth for Eluvix's shipped default router config.

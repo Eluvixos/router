@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { safeApiError } from '@/lib/api-error';
-import { inspectRamalamaCli } from '@eluvix/router-core';
+import { inspectRamalamaCli } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

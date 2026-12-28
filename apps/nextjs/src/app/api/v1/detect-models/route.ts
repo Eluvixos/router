@@ -4,7 +4,7 @@ import {
   inspectRamalamaCli,
   probeEndpointTlsFingerprint,
   UpstreamConfig,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 // L-13: SSRF/metadata guard lives in router-core (ssrf-guard), not in a
 // hand-rolled local copy. validateUpstreamHttpEndpoint is DNS-aware and
 // fails closed on DNS error; it blocks 100.100.100.200, fd00:ec2::254,
@@ -12,10 +12,10 @@ import {
 // a hostname resolves to — the local check only blocked 169.254/16 and a
 // few hostnames. detectUpstreamModelDetails also re-checks via
 // assertEndpointNotMetadata (discovery.ts) before fetching.
-import { validateUpstreamHttpEndpoint } from '@eluvix/router-core/ssrf-guard';
+import { validateUpstreamHttpEndpoint } from '@eluvixos/router-core/ssrf-guard';
 import { getRouter, getConfig, saveConfig, redactConfigForApi } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
-import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvix/router-core/eluvix-peer';
+import { eluvixPeerEndpointProblem, normalizeSha256Fingerprint } from '@eluvixos/router-core/eluvix-peer';
 
 // Audit M5: per-caller rate limit for detect/probe (in-process).
 const detectHits = new Map<string, number[]>();
@@ -34,7 +34,7 @@ function detectRateLimited(key: string): boolean {
 
 // Follow-up note: main's local isMetadataHost/isMetadataEndpoint guard was
 // removed here — the endpoint check in POST uses the canonical DNS-aware
-// validateUpstreamHttpEndpoint from @eluvix/router-core/ssrf-guard (L-13),
+// validateUpstreamHttpEndpoint from @eluvixos/router-core/ssrf-guard (L-13),
 // which covers the same metadata/NAT64/link-local cases, and
 // detectUpstreamModelDetails re-checks via assertEndpointNotMetadata.
 import { safeApiError } from '@/lib/api-error';

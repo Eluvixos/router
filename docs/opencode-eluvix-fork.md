@@ -1,6 +1,6 @@
 # Eluvix-Forked OpenCode (`@eluvix/opencode-harness`) & TrueForge Deep Integration
 
-This document covers the architecture, configuration, HTTP protocol extensions, security guardrails, and deployment modes for the **Eluvix-Forked OpenCode** runtime (`@eluvix/opencode-harness` / `eluvix-opencode`) and **TrueForge** deep integration inside `@eluvix/router-core`.
+This document covers the architecture, configuration, HTTP protocol extensions, security guardrails, and deployment modes for the **Eluvix-Forked OpenCode** runtime (`@eluvix/opencode-harness` / `eluvix-opencode`) and **TrueForge** deep integration inside `@eluvixos/router-core`.
 
 ---
 
@@ -24,10 +24,10 @@ Stock upstream `opencode serve` has several architectural limitations when place
 You can run the Eluvix OpenCode fork in three ways depending on your infrastructure:
 
 ### Mode A: Embedded In-Process (`opencode-eluvix://` or `embedded: true`)
-Runs directly inside `@eluvix/router-core` (`executeEmbeddedOpenCodeTurn`) with **zero HTTP hop overhead**. Automatically treated as a **local upstream** (`isLocalUpstream(u) === true`) under `egressPolicy: 'local-only'`.
+Runs directly inside `@eluvixos/router-core` (`executeEmbeddedOpenCodeTurn`) with **zero HTTP hop overhead**. Automatically treated as a **local upstream** (`isLocalUpstream(u) === true`) under `egressPolicy: 'local-only'`.
 
 ```ts
-import { Eluvix, type UpstreamConfig } from '@eluvix/router-core';
+import { Eluvix, type UpstreamConfig } from '@eluvixos/router-core';
 
 const openCodeEmbedded: UpstreamConfig = {
   id: 'opencode-embedded',
@@ -75,7 +75,7 @@ const router = new Eluvix({
 ---
 
 ### Mode B: Remote / Containerized Fork Server (`http://127.0.0.1:4096`)
-Runs the standalone Eluvix-Forked OpenCode HTTP server (`createEluvixOpenCodeServer` or the Docker container `eluvix-opencode` on port `4096`) and connects `@eluvix/router-core` to it via `forwardOpencodeHarness`.
+Runs the standalone Eluvix-Forked OpenCode HTTP server (`createEluvixOpenCodeServer` or the Docker container `eluvix-opencode` on port `4096`) and connects `@eluvixos/router-core` to it via `forwardOpencodeHarness`.
 
 #### 1. Start the Server via Docker Compose
 ```bash
@@ -84,7 +84,7 @@ docker compose -f docker/compose/harnesses.yml --profile harnesses up -d opencod
 Or run it programmatically in Node.js / TypeScript:
 ```ts
 import { createEluvixOpenCodeServer } from '@eluvix/opencode-harness';
-// (Also exported directly from '@eluvix/router-core')
+// (Also exported directly from '@eluvixos/router-core')
 
 const server = createEluvixOpenCodeServer({
   port: 4096,

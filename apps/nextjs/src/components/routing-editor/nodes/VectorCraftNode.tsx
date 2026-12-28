@@ -7,7 +7,7 @@ import {
   ARTCRAFT_APP_IDS,
   buildArtCraftCliArgs,
   type ArtCraftAppId
-} from '@eluvix/router-core/artcraft-mcp';
+} from '@eluvixos/router-core/artcraft-mcp';
 
 export default function VectorCraftNode({ id, data }: { id: string; data: any }) {
   const { updateNodeData } = useReactFlow();

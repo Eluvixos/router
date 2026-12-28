@@ -1,6 +1,6 @@
 import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
-import { hasSecretaryFeatureScopes } from '@eluvix/router-core';
+import { hasSecretaryFeatureScopes } from '@eluvixos/router-core';
 import { calendarService, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /** Secretary reminders: GET list / POST create. Key needs reminders + persona:secretary (admin/session pass). */

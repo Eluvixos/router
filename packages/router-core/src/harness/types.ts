@@ -383,7 +383,7 @@ export interface HarnessConfig {
   sandboxEndpoint?: string;
   sandboxType?: 'docker-local' | 'daytona' | 'e2b';
   /**
-   * Run TrueForge or Eluvix-forked OpenCode directly in-process inside @eluvix/router-core
+   * Run TrueForge or Eluvix-forked OpenCode directly in-process inside @eluvixos/router-core
    * with zero HTTP hop overhead. Also inferred when endpoint uses `trueforge://`,
    * `inprocess://`, or `opencode-eluvix://`.
    */

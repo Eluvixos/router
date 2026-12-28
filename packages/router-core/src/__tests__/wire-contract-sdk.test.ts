@@ -55,7 +55,7 @@ describe('Phase 0 — Modular Decomposition, RouterDeps Seam & Official SDK Wire
     fs.rmSync(tmpDataDir, { recursive: true, force: true });
   });
 
-  it('preserves the full public export surface of @eluvix/router-core and supports RouterDeps injection', () => {
+  it('preserves the full public export surface of @eluvixos/router-core and supports RouterDeps injection', () => {
     const exportedKeys = Object.keys(routerCore);
     expect(exportedKeys).toEqual(
       expect.arrayContaining([

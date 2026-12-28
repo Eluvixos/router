@@ -17,7 +17,7 @@ import path from 'node:path';
  * and the prefixes join isProtectedMutationPath.
  */
 describe('hunt3 slice C regressions: C-M1 inference-route scoping', () => {
-  let core: typeof import('@eluvix/router-core');
+  let core: typeof import('@eluvixos/router-core');
   let embeddingsRoute: typeof import('../../app/api/v1/embeddings/route');
   let speechRoute: typeof import('../../app/api/v1/audio/speech/route');
   let transcriptionsRoute: typeof import('../../app/api/v1/audio/transcriptions/route');
@@ -50,7 +50,7 @@ describe('hunt3 slice C regressions: C-M1 inference-route scoping', () => {
   beforeAll(async () => {
     process.env.ADMIN_PASSWORD = ADMIN_PW;
     delete process.env.LEGACY_ADMIN_PASSWORD;
-    core = await import('@eluvix/router-core');
+    core = await import('@eluvixos/router-core');
     embeddingsRoute = await import('../../app/api/v1/embeddings/route');
     speechRoute = await import('../../app/api/v1/audio/speech/route');
     transcriptionsRoute = await import('../../app/api/v1/audio/transcriptions/route');
@@ -319,7 +319,7 @@ describe('hunt3 slice C regressions: C-M4 bifrost mode, C-M5 observability redac
 });
 
 describe('hunt3 slice C regressions: C-M6 health probe, C-M8 eval override, C-L1 metrics, C-L2 observability, C-L3 docker gate, C-L5 auth status, C-L6 layouts', () => {
-  let core: typeof import('@eluvix/router-core');
+  let core: typeof import('@eluvixos/router-core');
   let libRouter: typeof import('@/lib/router');
 
   function req(url: string, init: { key?: string; bearer?: string; body?: any; method?: string } = {}) {
@@ -337,7 +337,7 @@ describe('hunt3 slice C regressions: C-M6 health probe, C-M8 eval override, C-L1
   beforeAll(async () => {
     process.env.ADMIN_PASSWORD = 'hunt3-slice-c-admin-pw';
     delete process.env.LEGACY_ADMIN_PASSWORD;
-    core = await import('@eluvix/router-core');
+    core = await import('@eluvixos/router-core');
     libRouter = await import('@/lib/router');
     // Seed a config with the Paperclip base URL the health tests probe.
     libRouter.saveConfig({
@@ -641,13 +641,13 @@ describe('hunt3 slice C regressions: C-M6 health probe, C-M8 eval override, C-L1
 });
 
 describe('hunt3 slice C regressions: C-L4 saveConfig failure, C-L15 deep merge', () => {
-  let core: typeof import('@eluvix/router-core');
+  let core: typeof import('@eluvixos/router-core');
   let libRouter: typeof import('@/lib/router');
 
   beforeAll(async () => {
     process.env.ADMIN_PASSWORD = 'hunt3-slice-c-admin-pw';
     delete process.env.LEGACY_ADMIN_PASSWORD;
-    core = await import('@eluvix/router-core');
+    core = await import('@eluvixos/router-core');
     libRouter = await import('@/lib/router');
   }, 60000);
 

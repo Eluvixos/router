@@ -3,7 +3,7 @@ import { safeApiError } from '@/lib/api-error';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { getOrCreateAuthConfig, getAppPaths, getCachedAntigravityModels } from '@eluvix/router-core';
+import { getOrCreateAuthConfig, getAppPaths, getCachedAntigravityModels } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

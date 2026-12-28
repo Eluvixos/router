@@ -12,7 +12,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
  * network (chat/completions operator pass-through, observability ping).
  */
 describe('hunt2 slice C regressions', () => {
-  let core: typeof import('@eluvix/router-core');
+  let core: typeof import('@eluvixos/router-core');
   let chatRoute: typeof import('../../app/api/v1/chat/route');
   let completionsRoute: typeof import('../../app/api/v1/chat/completions/route');
   let providerConfigRoute: typeof import('../../app/api/v1/provider/config/route');
@@ -49,7 +49,7 @@ describe('hunt2 slice C regressions', () => {
   beforeAll(async () => {
     process.env.ADMIN_PASSWORD = ADMIN_PW;
     delete process.env.LEGACY_ADMIN_PASSWORD;
-    core = await import('@eluvix/router-core');
+    core = await import('@eluvixos/router-core');
     chatRoute = await import('../../app/api/v1/chat/route');
     completionsRoute = await import('../../app/api/v1/chat/completions/route');
     providerConfigRoute = await import('../../app/api/v1/provider/config/route');

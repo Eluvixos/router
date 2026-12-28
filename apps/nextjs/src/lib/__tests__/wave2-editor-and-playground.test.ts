@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import type { Node, Edge } from '@xyflow/react';
-import { getChatHistory } from '@eluvix/router-core';
+import { getChatHistory } from '@eluvixos/router-core';
 import { saveConfig } from '@/lib/router';
 import { autoLayoutGraph } from '@/lib/orchestration/auto-layout';
 import { decompileConfigToGraph } from '@/lib/orchestration/decompiler';

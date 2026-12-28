@@ -14,7 +14,7 @@ import {
   Eluvix
 } from '../index.js';
 
-describe('VectorCraft MCP Integration (@eluvix/router-core)', () => {
+describe('VectorCraft MCP Integration (@eluvixos/router-core)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });

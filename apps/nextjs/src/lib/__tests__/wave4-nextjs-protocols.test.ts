@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { createNamedApiKey } from '@eluvix/router-core';
+import { createNamedApiKey } from '@eluvixos/router-core';
 import { middleware } from '@/middleware';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { saveConfig } from '@/lib/router';

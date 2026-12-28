@@ -6,14 +6,14 @@ import {
   calculateEcmpHashPolarization,
   generateFrrBgpUnnumberedConfig,
   generateHostFabricTuningScript
-} from '@eluvix/router-core/clos-fabric';
-import { generateModelOptNvfp4Script } from '@eluvix/router-core/microscaling';
+} from '@eluvixos/router-core/clos-fabric';
+import { generateModelOptNvfp4Script } from '@eluvixos/router-core/microscaling';
 import {
   FLASH_ATTENTION_BENCHMARK_TABLE,
   planWarpSpecializedRegisterBudget,
   analyzePingPongScheduleOverlap,
   analyzeBlackwellTmemArchitecture
-} from '@eluvix/router-core/flash-attention-kernels';
+} from '@eluvixos/router-core/flash-attention-kernels';
 
 interface GpuInfo {
   vendor: string;

@@ -10,7 +10,7 @@
 | **Visual Editor Node** | `secretaryPersonaNode` in the **Eluvix Visual Node Routing Editor** (`/editor`) | Configure briefing times, IANA timezone, TTS voice, scheduler webhook, approval write posture, and CalDAV/`.ics` sync with live diagnostics. |
 | **Configurator Key Presets** | `/configurator` | One-click scoped `elx_` API key presets for **WatchTalk Secretary**, **Coder Agent**, and **Designer Agent**. |
 | **REST API** | `/api/v1/{briefing,briefing/speak,report,delegate,calendar,calendar/sync,reminders,approvals,keys}` | Full OpenAI-style & REST automation surface (also mirrored on Desktop daemon `/v1/*`). |
-| **MCP Tools & Resource** | `@eluvix/router-core/mcp-server` | Exposes 5 `eluvix_secretary_*` tools and the `eluvix://briefing/latest` read-only resource. |
+| **MCP Tools & Resource** | `@eluvixos/router-core/mcp-server` | Exposes 5 `eluvix_secretary_*` tools and the `eluvix://briefing/latest` read-only resource. |
 
 ---
 
@@ -68,13 +68,13 @@ curl -sS -X POST "https://127.0.0.1:3588/api/v1/briefing/speak" \
 
 ### Idempotent Briefing Scheduler
 
-`@eluvix/router-core/briefing-scheduler` persists delivered slots in SQLite (`briefing_deliveries`) keyed by `(userId, YYYY-MM-DDTHH:MM@timezone)` so each scheduled briefing fires **at most once** even across restarts. Signed `briefing.ready` webhooks refuse unsigned non-loopback delivery. Since Phase 1c the scheduler daemon starts with the Next.js server (see below); `ELUVIX_BRIEFING_SCHEDULER=off` disables it.
+`@eluvixos/router-core/briefing-scheduler` persists delivered slots in SQLite (`briefing_deliveries`) keyed by `(userId, YYYY-MM-DDTHH:MM@timezone)` so each scheduled briefing fires **at most once** even across restarts. Signed `briefing.ready` webhooks refuse unsigned non-loopback delivery. Since Phase 1c the scheduler daemon starts with the Next.js server (see below); `ELUVIX_BRIEFING_SCHEDULER=off` disables it.
 
 ---
 
 ## Automatic In-Chat Tool Loop
 
-When a chat completion request selects the `secretary` persona (`x-eluvix-persona: secretary` or `"persona": "secretary"`), Eluvix automatically injects a scope-intersected subset of the built-in Secretary tools (`@eluvix/router-core/secretary-tools`) and runs up to a bounded 2-hop tool loop. Pass header `x-eluvix-secretary-tools: off` to disable automatic injection for a single request.
+When a chat completion request selects the `secretary` persona (`x-eluvix-persona: secretary` or `"persona": "secretary"`), Eluvix automatically injects a scope-intersected subset of the built-in Secretary tools (`@eluvixos/router-core/secretary-tools`) and runs up to a bounded 2-hop tool loop. Pass header `x-eluvix-secretary-tools: off` to disable automatic injection for a single request.
 
 | Tool Name | Required Scope | Capability |
 | :--- | :--- | :--- |
@@ -176,7 +176,7 @@ Built-in diagnostics catch misconfigurations automatically with one-click fixes:
 
 ## MCP Tools & Resource
 
-Eluvix exposes 4 Secretary tools and 1 resource over MCP (`@eluvix/router-core/mcp-server`):
+Eluvix exposes 4 Secretary tools and 1 resource over MCP (`@eluvixos/router-core/mcp-server`):
 
 - `eluvix_secretary_briefing`: Composes the 4-section briefing (defaults to `peek: true`).
 - `eluvix_secretary_calendar`: `list`, `create`, and `sync` for local calendar, `.ics`, and CalDAV.
@@ -269,7 +269,7 @@ MCP gains one propose-only tool, `eluvix_secretary_memory` (propose candidate/ru
 
 **Scheduled briefings now run.** The briefing scheduler starts with the Next.js server (`src/instrumentation.ts` `register()`, Node runtime, singleton-guarded; disable with `ELUVIX_BRIEFING_SCHEDULER=off`). Each tick re-reads config: delivery happens only when `briefings.enabled`, `briefings.schedulerEnabled`, a `webhookUrl`, and `times` are set. Scheduled briefings compose through the same path as `GET /api/v1/briefing` (briefing manifest, manifest-gated sections, projects report sections as provenance packets, assembler audit) under projects-first scopes — never health/family/finance — and the signed webhook is slot-deduped via `briefing_deliveries`. When the debrief backlog is at or above `secretary.memory.debriefSurfaceThreshold`, the briefing carries an idle-moment footer with the backlog count and a schedule offer; it never surfaces mid-task.
 
-**Projects scope provider** (`@eluvix/router-core/secretary/projects`): Paperclip, GitHub, and Multica-delegation read context enters secretary chat as provenance packets (briefings reuse the progress report's single connector run; its sections are the packets — no double fetch) whose source names match the manifest templates (`paperclip`, `github`, `delegation`). Ungranted sources are denied by the assembler before any fetch and audit-logged. Egress reuses the domain connectors: SSRF-validated base URLs, pinned-DNS fetch, SecretRef credentials sent only as an `Authorization` header to the configured origin, never printed in packets or errors.
+**Projects scope provider** (`@eluvixos/router-core/secretary/projects`): Paperclip, GitHub, and Multica-delegation read context enters secretary chat as provenance packets (briefings reuse the progress report's single connector run; its sections are the packets — no double fetch) whose source names match the manifest templates (`paperclip`, `github`, `delegation`). Ungranted sources are denied by the assembler before any fetch and audit-logged. Egress reuses the domain connectors: SSRF-validated base URLs, pinned-DNS fetch, SecretRef credentials sent only as an `Authorization` header to the configured origin, never printed in packets or errors.
 
 **Console APIs** (owner-scoped, credential-derived identity, in-handler `elx_` verification; optional `x-eluvix-manifest` header must be owner-valid):
 

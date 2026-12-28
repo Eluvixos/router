@@ -29,7 +29,7 @@ type ConsoleTab = (typeof CONSOLE_TABS)[number][0];
 import {
   SECRETARY_SCOPE_IDS,
   type SecretaryAutonomyMode,
-} from '@eluvix/router-core/secretary-types';
+} from '@eluvixos/router-core/secretary-types';
 
 interface BriefingSection {
   id: string;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { RouterConfig, UpstreamConfig } from '@eluvix/router-core';
+import type { RouterConfig, UpstreamConfig } from '@eluvixos/router-core';
 import { diffRouterConfigs } from '../config-diff';
 
 const LEMONADE: UpstreamConfig = {

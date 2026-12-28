@@ -5,7 +5,7 @@ import {
   listContainedIdentities,
   probeZtAgentSidecar,
   redactZtAgentConfigForApi,
-} from '@eluvix/router-core/ztagent';
+} from '@eluvixos/router-core/ztagent';
 import { getConfig } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

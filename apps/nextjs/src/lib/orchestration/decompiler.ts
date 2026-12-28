@@ -1,6 +1,6 @@
 import { Node, Edge } from '@xyflow/react';
-import type { RouterConfig, UpstreamConfig } from '@eluvix/router-core';
-import { redactZtAgentConfigForApi } from '@eluvix/router-core/ztagent-types';
+import type { RouterConfig, UpstreamConfig } from '@eluvixos/router-core';
+import { redactZtAgentConfigForApi } from '@eluvixos/router-core/ztagent-types';
 import { autoLayoutGraph } from './auto-layout';
 
 function upstreamToNodeType(u: UpstreamConfig): string {

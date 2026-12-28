@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getLdapStatus } from '@eluvix/router-core';
+import { getLdapStatus } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { safeApiError } from '@/lib/api-error';
 

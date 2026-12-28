@@ -32,7 +32,7 @@ To run the desktop application in development mode:
 
 ```bash
 # Ensure router-core and nextjs packages are built
-pnpm --filter @eluvix/router-core build
+pnpm --filter @eluvixos/router-core build
 
 # Compile the desktop app (this only builds — it does not launch anything)
 pnpm desktop:build
@@ -70,7 +70,7 @@ CI only builds the macOS leg on version tags and release dispatches (GitHub's ho
 **Prerequisites**
 
 - macOS on Apple Silicon or Intel
-- Xcode Command Line Tools (`xcode-select --install`) — `electron-builder` rebuilds native dependencies (better-sqlite3, via `@eluvix/router-core`) for Electron
+- Xcode Command Line Tools (`xcode-select --install`) — `electron-builder` rebuilds native dependencies (better-sqlite3, via `@eluvixos/router-core`) for Electron
 - Node.js 22.24.0 (pinned in `.nvmrc`; `engines` requires `>=22`)
 - pnpm 11.24.0 (pinned in `packageManager`) — `corepack enable` picks it up automatically
 
@@ -82,7 +82,7 @@ cd eluvix
 pnpm install --frozen-lockfile
 
 # Build the shared routing engine first — the desktop app consumes its dist/
-pnpm --filter @eluvix/router-core build
+pnpm --filter @eluvixos/router-core build
 
 # Compile + package the desktop app (unsigned; see below)
 CSC_IDENTITY_AUTO_DISCOVERY=false pnpm --filter @eluvix/desktop run dist:mac

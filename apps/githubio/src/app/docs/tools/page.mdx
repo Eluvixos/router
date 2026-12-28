@@ -36,7 +36,7 @@ Eluvix natively supports the **Model Context Protocol (MCP)**—acting both as a
 ### 1. Eluvix Native Sovereign MCP Server (`POST /api/v1/mcp` & `eluvix-mcp` stdio)
 External AI IDEs and agents can connect to Eluvix over two transports (negotiating `2025-06-18`, `2025-03-26`, or `2024-11-05` during `initialize` and returning server `instructions`):
 - **Streamable-HTTP JSON-RPC 2.0**: `POST http://127.0.0.1:3588/api/v1/mcp` (authenticated via `Authorization: Bearer` or `x-api-key` with an `mcp`-scoped `elx_` key; `GET` returns discovery JSON, while `GET` with `Accept: text/event-stream` and `DELETE` return `405 Allow: POST`). Remote HTTP callers always have local file I/O disabled (`allowLocalFileIo: false`).
-- **Stdio CLI Binary**: `agy-node` or `node <checkout>/packages/router-core/dist/mcp-stdio.js --user <userId>` (or `eluvix-mcp --user <userId>` after `npm link` in `packages/router-core`; do not use `npx eluvix-mcp`, because `@eluvix/router-core` is not published to npm). Supports concurrent requests, `notifications/cancelled`, `EPIPE`-safe shutdown, `mtimeMs` config hot-reload caching, `ELUVIX_HOPS` recursion inheritance, and optional live gateway bridging via `--remote http://127.0.0.1:3588/api/v1/mcp --fallback-local`.
+- **Stdio CLI Binary**: `agy-node` or `node <checkout>/packages/router-core/dist/mcp-stdio.js --user <userId>` (or `eluvix-mcp --user <userId>` after `npm link` in `packages/router-core`; do not use `npx eluvix-mcp`, because `@eluvixos/router-core` is not published to npm). Supports concurrent requests, `notifications/cancelled`, `EPIPE`-safe shutdown, `mtimeMs` config hot-reload caching, `ELUVIX_HOPS` recursion inheritance, and optional live gateway bridging via `--remote http://127.0.0.1:3588/api/v1/mcp --fallback-local`.
 
 | Sovereign MCP Tool | Capability |
 | :--- | :--- |
@@ -65,7 +65,7 @@ Eluvix also serves 6 read-only MCP resources (`eluvix://topology/upstreams` with
 Eluvix ships an installable plugin bundle in `plugins/eluvix/` (`plugin.json`, `mcp_config.json`, portable `scripts/eluvix-mcp-launcher.mjs`, and the progressive-disclosure `skills/eluvix/SKILL.md` + `references/` playbooks):
 
 ```bash
-pnpm --filter @eluvix/router-core build
+pnpm --filter @eluvixos/router-core build
 node scripts/install-antigravity-plugin.mjs
 ```
 
@@ -92,7 +92,7 @@ The visual editor provides dedicated MCP Tool nodes:
 
 ## ArtCraft Suite 14-App MCP Node (`vectorcraftNode` / `artcraftNode`)
 
-Eluvix includes a first-class **ArtCraft Suite MCP Node** (`@eluvix/router-core/artcraft-mcp` and `@eluvix/router-core/vectorcraft-mcp`) that integrates all **14 open-source creative, productivity, CAD, and reverse-engineering applications** from the [ArtCraft Suite](https://getartcraft.com/apps) (`https://github.com/storytold/*`) over newline-delimited JSON-RPC 2.0 `stdio` (protocol `2025-06-18`). Operators can select a single ArtCraft studio application or enable **Multi-App Bundle Mode** to attach any combination of the 14 MCP servers to an Agent Gateway, ACP harness, or LLM route at once:
+Eluvix includes a first-class **ArtCraft Suite MCP Node** (`@eluvixos/router-core/artcraft-mcp` and `@eluvixos/router-core/vectorcraft-mcp`) that integrates all **14 open-source creative, productivity, CAD, and reverse-engineering applications** from the [ArtCraft Suite](https://getartcraft.com/apps) (`https://github.com/storytold/*`) over newline-delimited JSON-RPC 2.0 `stdio` (protocol `2025-06-18`). Operators can select a single ArtCraft studio application or enable **Multi-App Bundle Mode** to attach any combination of the 14 MCP servers to an Agent Gateway, ACP harness, or LLM route at once:
 
 | Application | CLI Binary | Remote Desktop Flag & Default Port | Primary Domain & Native Export Formats |
 | :--- | :--- | :--- | :--- |
@@ -125,7 +125,7 @@ Eluvix includes a first-class **ArtCraft Suite MCP Node** (`@eluvix/router-core/
 - **FigCraft Presets**: `mobile_screen`, `design_system`, `landing_page`, `prototype_flow`, `fix_comments`, `watch_comments`.
 
 ### Context Enrichment & Domain Guardrails
-When `vectorcraftNode` or `artcraftNode` is active on a route, `@eluvix/router-core` injects `<eluvix-vectorcraft-mcp>` / `<eluvix-artcraft-mcp>` system instructions and emits `x-eluvix-artcraft-apps`, `x-eluvix-artcraft-mode`, `x-eluvix-artcraft-protocol`, and `x-eluvix-artcraft-detected` response headers:
+When `vectorcraftNode` or `artcraftNode` is active on a route, `@eluvixos/router-core` injects `<eluvix-vectorcraft-mcp>` / `<eluvix-artcraft-mcp>` system instructions and emits `x-eluvix-artcraft-apps`, `x-eluvix-artcraft-mode`, `x-eluvix-artcraft-protocol`, and `x-eluvix-artcraft-detected` response headers:
 - **VectorCraft Coordinate & Opacity Rules**: Document points (`612 x 792` US Letter default, origin `(0, 0)` top-left, `y` downward) and `opacityPct` (`0..100%`) on all drawing/mutation calls (`draw_shape`, `draw_path`, `object.setProps`, `transparency.set`), with `command_batch` step result interpolation (`"step0.id"` / `"last.id"`).
 - **CADCraft Mathematical Geometry Verifiers**: Agents verify drafted geometry using `execute {"command": "shapes"}` (exact perimeter, area, centroid, self-intersections) and `execute {"command": "loops"}` before calling `render`.
 - **Craft Anything Clean-Room Rebuilds**: Agents inspect binaries and Electron/web bundles via 284 tools across `core`, `web`, `javascript`, `runtime` (GDB/Rizin), `frida`, `application`, `database`, and `build`, paging through large decompilation evidence via `core_evidence_browse`.
@@ -148,7 +148,7 @@ Eluvix includes zero-dependency native tools served directly from `/api/v1/tools
 
 ## Secretary Mode 2.0 MCP Tools & Resource
 
-Eluvix exposes 5 Secretary tools and 1 read-only resource over MCP (`@eluvix/router-core/mcp-server`):
+Eluvix exposes 5 Secretary tools and 1 read-only resource over MCP (`@eluvixos/router-core/mcp-server`):
 - `eluvix_secretary_briefing`: Composes the executive briefing (`progress`, `delegated-work`, `calendar`, `approvals`). Defaults to `peek: true` (non-destructive).
 - `eluvix_secretary_calendar`: Supports `list`, `create`, `sync` (read-only `.ics` feeds and bidirectional CalDAV), `conflicts`, and `free_slots` (timezone-aware workday openings).
 - `eluvix_secretary_reminders`: Supports `list`, `create` (optional recurrence: `daily`, `weekdays`, `weekly`, `monthly`), `complete`, and `snooze`.

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { type RequestScope } from '@eluvix/router-core';
+import { type RequestScope } from '@eluvixos/router-core';
 import { getRouter, getProviderAgent } from '@/lib/router';
 import { resolveSessionIdentity } from '@/lib/caller-identity';
 import {

@@ -6,7 +6,7 @@ import {
   DEFAULT_SECRETARY_NODE_CONFIG,
   SECRETARY_SCOPE_IDS,
   type SecretaryAutonomyMode,
-} from '@eluvix/router-core/secretary-types';
+} from '@eluvixos/router-core/secretary-types';
 
 export default function SecretaryPersonaNode({ id, data }: { id: string; data: any }) {
   const { updateNodeData } = useReactFlow();

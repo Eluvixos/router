@@ -5,4 +5,4 @@ export {
   type OpenCodeForkSession,
   type EluvixOpenCodeServerOptions,
   type EluvixOpenCodeServerInstance,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';

@@ -124,8 +124,8 @@ provider endpoint to that explicitly; it does not default to it.
 
 ## Verification (this VM)
 
-- `TMPDIR=$HOME/tmp pnpm --filter @eluvix/router-core build` — pass (`tsc`, clean).
-- `TMPDIR=$HOME/tmp pnpm --filter @eluvix/router-core test` — **880 passed, 1 skipped, 75 test files, 0 failures** (includes the 17 new MemPalace tests).
+- `TMPDIR=$HOME/tmp pnpm --filter @eluvixos/router-core build` — pass (`tsc`, clean).
+- `TMPDIR=$HOME/tmp pnpm --filter @eluvixos/router-core test` — **880 passed, 1 skipped, 75 test files, 0 failures** (includes the 17 new MemPalace tests).
 - `TMPDIR=$HOME/tmp pnpm --filter nextjs test` — **326 passed, 37 test files, 0 failures**.
 - No `nextjs build` / desktop / githubio build was run (out of scope for a provider prototype; the touched Next.js files are covered by the unit suite above).
 

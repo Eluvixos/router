@@ -21,7 +21,7 @@ function builtin(id: string): Persona {
   return persona;
 }
 
-describe('@eluvix/router-core persona registry', () => {
+describe('@eluvixos/router-core persona registry', () => {
   describe('builtin personas', () => {
     it('ships coder, designer, and secretary', () => {
       expect(BUILTIN_PERSONAS.map((p) => p.id).sort()).toEqual([

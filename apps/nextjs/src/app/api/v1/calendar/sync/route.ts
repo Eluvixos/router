@@ -6,7 +6,7 @@ import {
   hasSecretaryFeatureScopes,
   syncCalDavCalendar,
   syncIcsFeed,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { calendarService, parseJsonBody, requirePersonaCaller } from '@/lib/persona-routes';
 import { getRouter } from '@/lib/router';
 

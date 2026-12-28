@@ -1,6 +1,6 @@
 import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
-import { hasDomainWriteScopes, pendingApprovalsNeedsUser } from '@eluvix/router-core';
+import { hasDomainWriteScopes, pendingApprovalsNeedsUser } from '@eluvixos/router-core';
 import { approvalService, checkSecretaryZtAgentGate, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /** Approvals: POST create pending (payload-hashed), GET list. Key needs domain-write + persona:secretary. */

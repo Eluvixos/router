@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getBatchJob, cancelBatchJob } from '@eluvix/router-core';
+import { getBatchJob, cancelBatchJob } from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

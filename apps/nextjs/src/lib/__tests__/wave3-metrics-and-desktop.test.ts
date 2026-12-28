@@ -9,7 +9,7 @@ import {
   createNamedApiKey,
   logRequest,
   DESKTOP_TOKEN_HEADER,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { saveConfig } from '@/lib/router';
 import { isBlockedHost } from '@/lib/api-helpers';
 import { compileGraph } from '@/lib/orchestration/compiler';

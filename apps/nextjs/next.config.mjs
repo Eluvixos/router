@@ -14,7 +14,7 @@ for (const raw of [process.env.NEXTAUTH_URL, process.env.BIND_HOST, process.env.
 const nextConfig = {
   output: "standalone",
   allowedDevOrigins,
-  serverExternalPackages: ['@eluvix/router-core', 'better-sqlite3'],
+  serverExternalPackages: ['@eluvixos/router-core', 'better-sqlite3'],
   async rewrites() {
     return [
       {

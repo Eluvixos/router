@@ -4,7 +4,7 @@ import {
   getOrCreateAuthConfig,
   type ApiKeyScope,
   type PaperclipKeyPolicy,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 
 /**
  * The memory store identity of the app's human operator. Eluvix is a

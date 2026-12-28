@@ -4,7 +4,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { validateUpstreamHttpEndpoint } from '@eluvix/router-core';
+import { validateUpstreamHttpEndpoint } from '@eluvixos/router-core';
 
 /**
  * Rewrite legacy `:3588` executive route paths to standalone `:3590` Brain paths:

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Node, Edge } from '@xyflow/react';
-import { VLLM_OFFLOAD_PRESETS } from '@eluvix/router-core/vllm-offload';
+import { VLLM_OFFLOAD_PRESETS } from '@eluvixos/router-core/vllm-offload';
 import { compileGraph } from '../orchestration/compiler';
 import { decompileConfigToGraph } from '../orchestration/decompiler';
 import { analyzeGraphDiagnostics, applyDiagnosticFix } from '../orchestration/diagnostics';

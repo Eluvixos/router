@@ -159,4 +159,4 @@ Use `list_resources` / `read_resource` instead of spending LLM tokens to inspect
 
 ### Dynamic Resource Template (`resources/templates/list`)
 - `eluvix://route-explain/{prompt}` — Pass a URL-encoded prompt to `read_resource` (e.g., `read_resource({ ServerName: "eluvix_eluvix", Uri: "eluvix://route-explain/Write%20a%20Rust%20parser" })`) for an immediate `$0.00` Switchyard `explainRoute` trace.
-- Bidirectional server-to-client `sampling/createMessage` payloads are also supported via `@eluvix/router-core`'s `buildMcpSamplingRequest`.
+- Bidirectional server-to-client `sampling/createMessage` payloads are also supported via `@eluvixos/router-core`'s `buildMcpSamplingRequest`.

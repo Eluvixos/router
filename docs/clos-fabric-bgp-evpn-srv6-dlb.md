@@ -1,6 +1,6 @@
 # Rail-Optimized 400G/800G Clos Fabrics: BGP EVPN, SRv6 `uSID` & Switch DLB + `OOO-DDP`
 
-This document details the architecture, combinatorics, and configuration of **Rail-Optimized Leaf-Spine Clos Fabrics**, **RFC 8950 BGP Unnumbered + EVPN**, **128-Bit SRv6 Micro-SID (`uSID`, RFC 8986)** deterministic Spine pinning, and **Switch Dynamic Load Balancing (DLB)** with **ConnectX-7/8 Out-of-Order Direct Data Placement (`OOO-DDP`)** in `@eluvix/router-core` (`packages/router-core/src/clos-fabric-routing.ts`).
+This document details the architecture, combinatorics, and configuration of **Rail-Optimized Leaf-Spine Clos Fabrics**, **RFC 8950 BGP Unnumbered + EVPN**, **128-Bit SRv6 Micro-SID (`uSID`, RFC 8986)** deterministic Spine pinning, and **Switch Dynamic Load Balancing (DLB)** with **ConnectX-7/8 Out-of-Order Direct Data Placement (`OOO-DDP`)** in `@eluvixos/router-core` (`packages/router-core/src/clos-fabric-routing.ts`).
 
 ---
 

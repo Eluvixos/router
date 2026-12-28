@@ -84,7 +84,7 @@ import {
   type EvalRunMode,
   type EvalSuite,
   type EvalSuiteResult,
-} from '@eluvix/router-core/eval-types';
+} from '@eluvixos/router-core/eval-types';
 import { LayoutMetadata, KNOWN_NODE_TYPES, validateLayoutNodeData } from '@/lib/layouts/types';
 
 const DEFAULT_NODE_DATA: Record<string, any> = {

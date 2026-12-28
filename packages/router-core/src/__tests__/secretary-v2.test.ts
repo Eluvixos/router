@@ -42,7 +42,7 @@ function jsonRes(data: unknown, status = 200, headers: Record<string, string> = 
   });
 }
 
-describe('Secretary Mode 2.0 (@eluvix/router-core)', () => {
+describe('Secretary Mode 2.0 (@eluvixos/router-core)', () => {
   let tmpDir: string;
   let prevCfg: string | undefined;
   let prevData: string | undefined;

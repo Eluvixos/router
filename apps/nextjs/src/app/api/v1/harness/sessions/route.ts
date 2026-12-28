@@ -6,7 +6,7 @@ import {
   getHarnessSession,
   listHarnessSessions,
   upsertHarnessSession,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

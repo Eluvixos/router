@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Node, Edge } from '@xyflow/react';
-import type { RouterConfig } from '@eluvix/router-core';
+import type { RouterConfig } from '@eluvixos/router-core';
 import { compileGraph } from '../orchestration/compiler';
 import { decompileConfigToGraph } from '../orchestration/decompiler';
 import { analyzeGraphDiagnostics, applyDiagnosticFix } from '../orchestration/diagnostics';

@@ -22,7 +22,7 @@ import {
   type RouterConfig,
 } from '../index.js';
 
-describe('ZTAgent Zero-Trust Security Integration (`@eluvix/router-core/ztagent`)', () => {
+describe('ZTAgent Zero-Trust Security Integration (`@eluvixos/router-core/ztagent`)', () => {
   let prevXdgConfig: string | undefined;
   let prevXdgData: string | undefined;
   let tempDir: string;

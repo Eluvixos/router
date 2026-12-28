@@ -25,7 +25,7 @@ import {
   type VllmRecipeConfig,
 } from '../vllm-recipes.js';
 
-describe('@eluvix/router-core/vllm-offload', () => {
+describe('@eluvixos/router-core/vllm-offload', () => {
   it('exposes all 5 presets and normalizes active vs inactive configs cleanly', () => {
     expect(Object.keys(VLLM_OFFLOAD_PRESETS)).toEqual([
       'tiered-kv-nvme',

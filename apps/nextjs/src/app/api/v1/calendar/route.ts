@@ -6,7 +6,7 @@ import {
   hasDomainWriteScopes,
   hasSecretaryFeatureScopes,
   pushEventToCalDav,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { calendarService, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 import { getRouter } from '@/lib/router';
 export const dynamic = 'force-dynamic';

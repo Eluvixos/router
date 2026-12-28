@@ -4,17 +4,17 @@ import {
   sanitizeSafeIdentifier,
   sanitizeIpv6SegmentList,
   sanitizePositiveInt
-} from '@eluvix/router-core/shell-utils';
+} from '@eluvixos/router-core/shell-utils';
 import {
   generateCrsVerificationScript,
   type CrsOverlayConfig
-} from '@eluvix/router-core/neuro-symbolic-crs';
+} from '@eluvixos/router-core/neuro-symbolic-crs';
 import {
   generateVectorCraftSetupScript,
   toHarnessMcpServerConfig,
   resolveVectorCraftAutoApproveTools,
   type VectorCraftMcpConfig
-} from '@eluvix/router-core/vectorcraft-mcp';
+} from '@eluvixos/router-core/vectorcraft-mcp';
 import {
   ARTCRAFT_APPS_CATALOG,
   generateArtCraftSetupScript,
@@ -23,16 +23,16 @@ import {
   buildArtCraftCliArgs,
   type ArtCraftAppId,
   type ArtCraftMcpConfig
-} from '@eluvix/router-core/artcraft-mcp';
+} from '@eluvixos/router-core/artcraft-mcp';
 import {
   generateFlashAttentionKernelLaunchScript,
   type AttentionKernelConfig
-} from '@eluvix/router-core/flash-attention-kernels';
+} from '@eluvixos/router-core/flash-attention-kernels';
 import {
   generateComfyUISetupScript,
   toComfyMcpServerConfig,
   type ComfyUIConfig
-} from '@eluvix/router-core/comfyui';
+} from '@eluvixos/router-core/comfyui';
 import {
   generateAudioVoiceSetupScript,
   STT_BACKEND_PRESETS,
@@ -40,19 +40,19 @@ import {
   type AudioVoiceConfig,
   type SttBackendPreset,
   type TtsBackendPreset
-} from '@eluvix/router-core/audio';
-import type { SpeculativeCascadeConfig } from '@eluvix/router-core/cascade';
-import { generateLlamaCppLaunchScript, type LlamaCppConfig } from '@eluvix/router-core/llamacpp';
+} from '@eluvixos/router-core/audio';
+import type { SpeculativeCascadeConfig } from '@eluvixos/router-core/cascade';
+import { generateLlamaCppLaunchScript, type LlamaCppConfig } from '@eluvixos/router-core/llamacpp';
 import {
   normalizeZtAgentConfig,
   redactZtAgentConfigForApi,
-} from '@eluvix/router-core/ztagent-types';
-import type { EluvixPeerConfig } from '@eluvix/router-core/eluvix-peer';
+} from '@eluvixos/router-core/ztagent-types';
+import type { EluvixPeerConfig } from '@eluvixos/router-core/eluvix-peer';
 import {
   generateVllmRecipeComposeOverrideYaml,
   generateVllmRecipeLaunchScript,
   type VllmRecipeConfig,
-} from '@eluvix/router-core/vllm-recipes';
+} from '@eluvixos/router-core/vllm-recipes';
 import {
   buildVllmOffloadServeArgs,
   generateLmCacheConfigYaml,
@@ -61,7 +61,7 @@ import {
   isLmCacheActive,
   normalizeVllmOffloadConfig,
   type VllmOffloadConfig,
-} from '@eluvix/router-core/vllm-offload';
+} from '@eluvixos/router-core/vllm-offload';
 import {
   analyzeGraphDiagnostics,
   type GraphDiagnosticsReport

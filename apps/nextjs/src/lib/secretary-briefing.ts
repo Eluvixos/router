@@ -7,7 +7,7 @@ import {
   mintScopeManifest,
   type Briefing,
   type ScopeManifest,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import {
   approvalService,
   calendarService,

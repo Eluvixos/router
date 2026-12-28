@@ -6,7 +6,7 @@ import path from 'node:path';
 let tmpDir: string;
 const savedEnv: Record<string, string | undefined> = {};
 
-let core: typeof import('@eluvix/router-core');
+let core: typeof import('@eluvixos/router-core');
 let inspectRoute: typeof import('../../app/api/v1/vllm/inspect-checkpoint/route');
 let metricsRoute: typeof import('../../app/api/v1/metrics/route');
 let compiler: typeof import('../orchestration/compiler');
@@ -37,7 +37,7 @@ beforeAll(async () => {
   process.env.HOME = tmpDir;
   process.env.ADMIN_PASSWORD = 'v13-test-admin-password-!23';
 
-  core = await import('@eluvix/router-core');
+  core = await import('@eluvixos/router-core');
   inspectRoute = await import('../../app/api/v1/vllm/inspect-checkpoint/route');
   metricsRoute = await import('../../app/api/v1/metrics/route');
   compiler = await import('../orchestration/compiler');

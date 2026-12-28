@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { resolveUpstreamSecret, validateUpstreamHttpEndpoint } from '@eluvix/router-core';
+import { resolveUpstreamSecret, validateUpstreamHttpEndpoint } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

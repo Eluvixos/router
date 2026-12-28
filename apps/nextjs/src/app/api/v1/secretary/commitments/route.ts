@@ -1,6 +1,6 @@
 import { maybeProxyToEluvixBrain } from '@/lib/eluvix-brain-proxy';
 import { NextResponse } from 'next/server';
-import { buildCommitmentsBoard, type Delegation } from '@eluvix/router-core';
+import { buildCommitmentsBoard, type Delegation } from '@eluvixos/router-core';
 import {
   approvalService,
   calendarService,

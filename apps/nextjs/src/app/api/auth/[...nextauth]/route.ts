@@ -1,6 +1,6 @@
 import NextAuth from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
-import { authenticateEluvixCredentials, getOrCreateAuthConfig } from "@eluvix/router-core";
+import { authenticateEluvixCredentials, getOrCreateAuthConfig } from "@eluvixos/router-core";
 import {
   getLoginThrottleKey,
   loginLockoutRemainingMs,

@@ -7,7 +7,7 @@ import {
   clearApiKeysCache,
   recordAuditEvent,
   getDb,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { GET as getAudit } from '@/app/api/v1/audit/route';
 import { GET as getFiles, POST as postFiles } from '@/app/api/v1/files/route';
 import { GET as getFileContent } from '@/app/api/v1/files/[id]/content/route';

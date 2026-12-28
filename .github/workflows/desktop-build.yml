@@ -91,7 +91,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build shared packages
-        run: pnpm --filter @eluvix/router-core build
+        run: pnpm --filter @eluvixos/router-core build
 
       - name: Build Desktop app
         run: pnpm --filter @eluvix/desktop build

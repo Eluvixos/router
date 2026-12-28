@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   type RequestScope,
   type TranscriptionResponseFormat,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter, getProviderAgent } from '@/lib/router';
 import { resolveSessionUserId } from '@/lib/caller-identity';
 import { resolveNamedScopedApiKey } from '@/lib/paperclip-route-helpers';

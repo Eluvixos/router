@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { hasMockupScopes } from '@eluvix/router-core';
+import { hasMockupScopes } from '@eluvixos/router-core';
 import { mockupService, requirePersonaCaller, parseJsonBody, personaErrorResponse } from '@/lib/persona-routes';
 export const dynamic = 'force-dynamic';
 /** Designer mockups: POST create (validated spec -> escaped HTML), GET list. Key needs mockup + persona:designer. */

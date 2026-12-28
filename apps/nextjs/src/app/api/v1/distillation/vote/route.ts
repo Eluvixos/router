@@ -4,7 +4,7 @@ import {
   captureDistillationPair,
   recordBanditArmOutcome,
   estimatePromptComplexity,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { getConfig } from '@/lib/router';
 

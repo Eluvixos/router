@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import {
   getAutonomyDefaults,
   setAutonomyDefaults,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { parseJsonBody } from '@/lib/persona-routes';
 import {
   autonomyResponseBody,

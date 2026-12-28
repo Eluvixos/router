@@ -4,7 +4,7 @@
  * The lexical checks in this module (`isBlockedSsrfHost`,
  * `validateUpstreamHttpEndpointLexical`, `isBlockedMetadataOrInvalidHost`)
  * have zero static `node:*` imports, so they can be safely bundled in both
- * server runtimes (`@eluvix/router-core`, `apps/nextjs`, `apps/desktop`)
+ * server runtimes (`@eluvixos/router-core`, `apps/nextjs`, `apps/desktop`)
  * and client graph compilers/inspectors. The DNS-aware validator
  * (`validateUpstreamHttpEndpoint`) resolves the hostname with
  * `node:dns/promises` via a dynamic import, so the module keeps no static

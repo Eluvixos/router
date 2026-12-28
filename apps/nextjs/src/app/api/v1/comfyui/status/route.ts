@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import dns from 'node:dns/promises';
-import { probeComfyUISystemStatus } from '@eluvix/router-core/comfyui';
+import { probeComfyUISystemStatus } from '@eluvixos/router-core/comfyui';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 
 export const dynamic = 'force-dynamic';

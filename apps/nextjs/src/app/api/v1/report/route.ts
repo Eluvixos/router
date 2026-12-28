@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { resolvePersona, PersonaError } from '@eluvix/router-core';
+import { resolvePersona, PersonaError } from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 

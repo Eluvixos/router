@@ -4,7 +4,7 @@ import {
   isDedicatedAudioUpstreamType,
   resolvePersonaTtsVoice,
   type AudioResponseFormat,
-} from '@eluvix/router-core';
+} from '@eluvixos/router-core';
 import { getRouter } from '@/lib/router';
 import { resolveCallerIdentity } from '@/lib/caller-identity';
 import { composeSecretaryBriefing } from '@/lib/secretary-briefing';

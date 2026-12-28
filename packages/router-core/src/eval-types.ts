@@ -1,7 +1,7 @@
 /**
  * Browser-safe Golden Eval Suite types & starter presets.
  * IMPORTANT: Contains ZERO `node:*` imports so client UI components (`EvalGateDrawer.tsx`)
- * can import `@eluvix/router-core/eval-types` cleanly across Next.js client/server boundaries.
+ * can import `@eluvixos/router-core/eval-types` cleanly across Next.js client/server boundaries.
  */
 
 export type EvalRunMode = 'dry-run' | 'live';

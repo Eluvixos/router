@@ -10,7 +10,7 @@ import {
   type SttBackendPreset,
   type TtsBackendPreset,
   type AudioResponseFormat,
-} from '@eluvix/router-core/audio';
+} from '@eluvixos/router-core/audio';
 
 export default function AudioVoiceNode({ id, data }: { id: string; data: any }) {
   const { updateNodeData } = useReactFlow();
