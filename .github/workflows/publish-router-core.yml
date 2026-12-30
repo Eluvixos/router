@@ -19,7 +19,7 @@ jobs:
           version: 11.24.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22.24.0"
+          node-version: "24"
           cache: pnpm
           registry-url: https://npm.pkg.github.com
           scope: "@eluvixos"

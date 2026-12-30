@@ -30,7 +30,7 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=24.0.0"
   },
   "peerDependencies": {
     "@paperclipai/plugin-sdk": ">=1.0.0"

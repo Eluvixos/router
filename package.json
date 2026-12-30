@@ -11,7 +11,7 @@
     "desktop:pack": "pnpm --filter @eluvix/desktop pack"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "packageManager": "pnpm@11.24.0"
 }
