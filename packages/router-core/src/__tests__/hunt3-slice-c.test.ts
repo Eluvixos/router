@@ -43,7 +43,10 @@ describe('hunt3 slice C router-core regressions', () => {
   });
 
   afterEach(() => {
-    process.env = { ...originalEnv };
+    for (const k of Object.keys(process.env)) {
+      if (!(k in originalEnv)) delete process.env[k];
+    }
+    Object.assign(process.env, originalEnv);
     try {
       fs.rmSync(testDir, { recursive: true, force: true });
     } catch {

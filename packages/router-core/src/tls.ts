@@ -18,7 +18,7 @@ export interface TlsCertificates {
  */
 export function isMkcertAvailable(): boolean {
   try {
-    const result = spawnSync('mkcert', ['-version'], { stdio: 'ignore' });
+    const result = spawnSync('mkcert', ['-version'], { stdio: 'ignore', env: process.env });
     return result.status === 0;
   } catch {
     return false;
@@ -219,7 +219,7 @@ export function getOrCreateLocalCert(
     // should pre-provision certs in the config/tls directory instead.
     // If mkcert is absent, getOrCreateLocalCert returns null and the
     // caller falls back to plain HTTP on loopback (loudly warned there).
-    const install = spawnSync('mkcert', ['-install'], { stdio: 'ignore' });
+    const install = spawnSync('mkcert', ['-install'], { stdio: 'ignore', env: process.env });
     if (install.status !== 0) {
       console.warn('[TLS] mkcert -install did not complete cleanly; continuing with generation.');
     }
@@ -228,7 +228,7 @@ export function getOrCreateLocalCert(
     const mkcertRes = spawnSync(
       'mkcert',
       ['-cert-file', certPath, '-key-file', keyPath, ...domains],
-      { stdio: 'inherit' }
+      { stdio: 'inherit', env: process.env }
     );
     if (mkcertRes.status !== 0) {
       console.error('[TLS] mkcert failed with exit status', mkcertRes.status);

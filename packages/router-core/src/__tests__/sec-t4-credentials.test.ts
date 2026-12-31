@@ -45,7 +45,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.env = { ...originalEnv };
+  for (const k of Object.keys(process.env)) {
+      if (!(k in originalEnv)) delete process.env[k];
+    }
+    Object.assign(process.env, originalEnv);
   if (originalPath) process.env.PATH = originalPath;
   vi.unstubAllGlobals();
   try {
