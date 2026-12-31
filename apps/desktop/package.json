@@ -1,6 +1,6 @@
 {
   "name": "@eluvix/desktop",
-  "version": "1.0.23",
+  "version": "1.0.29",
   "desktopName": "com.eluvix.desktop",
   "type": "module",
   "description": "Eluvix Desktop - Local token router and OpenAI-compatible proxy with Billama integration",
