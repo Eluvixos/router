@@ -4,6 +4,11 @@ Track every architectural milestone, hardware optimization, security hardening t
 
 ---
 
+## v1.0.29 — LastKV 1L KV-Cache Routing, Node 24 LTS Test Proxy Fix & Signed Tri-BOM Provenance *(December 31, 2026)*
+
+- **LastKV 1L KV-Cache Routing & Digest Pinning**: Added piecewise 1L KV-cache memory admission modeling, CUDA vLLM V1 worker overlay recipes pinned by SHA-256 digest, and chunk-aligned `x-eluvix-kv-hint` prefix routing.
+- **Node 24.24.0 LTS Test & Release Hardening**: Preserved Node 24 `process.env` C++ proxy integrity across `router-core` test suites, passed explicit child environments in `tls.ts`, synchronized workspace and desktop manifests to `1.0.29`, and published commit-signed Sigstore Tri-BOM provenance.
+
 ## v1.0.24 — Grace Hopper Hardware Co-Design, Remote Eluvix GPU Federation, Billama Sync, ETTC Routing, Radix Prefix Affinity, llama.cpp & MCP `2025-06-18` *(December 2026)*
 
 - **Antigravity SDK Harness (`harness.kind: "antigravity-sdk"`)**: Eluvix hosts a Google Antigravity SDK agent (`google-antigravity==0.1.24`, operator-installed, never bundled) via a shipped Python runner — `litert` (on-device `.litertlm`, GPU/NPU), `openai` (unauthenticated local servers), and `gemini` (cloud, key via stdin spec only) modes; mode-decided locality under `local-only` egress, deny-by-default tool policies with read-only builtins, per-session `conversation_id` resume, optional identity-scoped Eluvix MCP tools, Visual Node Routing Editor wiring with compiler/decompiler/diagnostics, and an explicit refusal of nested dispatch back into the Eluvix gateway (the SDK cannot send auth headers).
