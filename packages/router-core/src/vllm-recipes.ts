@@ -26,6 +26,38 @@ import {
 } from './vllm-offload.js';
 
 export const VLLM_RECIPES_BASE_URL = 'https://recipes.vllm.ai';
+export const LASTKV_1L_FEATURE_KEY = 'lastkv_1l';
+export const LASTKV_DEFAULT_CUDA_IMAGE = 'ghcr.io/eluvixos/vllm-lastkv:v0.11.0-lastkv1';
+
+export function resolveLastKvOverlayForVendor(
+  vendor: 'nvidia' | 'amd' | 'cpu',
+  enabled?: boolean
+): {
+  active: boolean;
+  dockerImageOverride?: string;
+  extraArgs: string[];
+  adjustment?: VllmRecipeAdjustment;
+} {
+  if (!enabled) return { active: false, extraArgs: [] };
+  if (vendor !== 'nvidia') {
+    return {
+      active: false,
+      extraArgs: [],
+      adjustment: {
+        param: 'features.lastkv_1l',
+        requested: 'enabled',
+        used: 'disabled',
+        reason:
+          'LastKV 1L Triton attention kernels currently require NVIDIA CUDA; auto-fell back to standard full-KV vLLM image.',
+      },
+    };
+  }
+  return {
+    active: true,
+    dockerImageOverride: LASTKV_DEFAULT_CUDA_IMAGE,
+    extraArgs: ['--block-size', '64', '--enable-prefix-caching'],
+  };
+}
 
 export type VllmRecipeHub = 'huggingface' | 'modelscope';
 

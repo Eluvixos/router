@@ -5,13 +5,17 @@
 
 export interface ModelKvProfile {
   name: string;
-  architecture: 'GQA' | 'MLA' | 'MHA';
+  architecture: 'GQA' | 'MLA' | 'MHA' | 'LASTKV_1L';
   layers: number;
   kvHeads?: number;
   headDim?: number;
   // MLA-specific parameters (DeepSeek-V3 / R1)
   latentDim?: number;      // d_c (e.g. 512)
   ropeKeyDim?: number;     // d_R (e.g. 64)
+  // LastKV (Zefan-Cai/LastKV) 1L donor retention parameters
+  donorLayers?: number;           // e.g. 1 retained global KV donor layer (sliding_1c)
+  fullAttentionLayers?: number;   // e.g. 10 full-attention layers in baseline hybrid/GQA
+  fullKvWindowTokens?: number;    // e.g. 2048 trailing local full-KV window
   hiddenDim: number;
 }
 
@@ -55,6 +59,17 @@ export const MODEL_KV_PROFILES: Record<string, ModelKvProfile> = {
     kvHeads: 8,
     headDim: 128,
     hiddenDim: 16384
+  },
+  'lastkv-qwen4-preview': {
+    name: 'LastKV-Qwen4-Preview (10L->1L)',
+    architecture: 'LASTKV_1L',
+    layers: 40,
+    kvHeads: 4,
+    headDim: 128,
+    donorLayers: 1,
+    fullAttentionLayers: 10,
+    fullKvWindowTokens: 2048,
+    hiddenDim: 5120
   }
 };
 
@@ -63,7 +78,7 @@ export type KvCacheDtype = 'fp8_e4m3' | 'fp8' | 'bf16' | 'fp16' | 'nvfp4' | 'mxf
 export interface KvFootprintEstimate {
   modelKey: string;
   modelName: string;
-  architecture: 'GQA' | 'MLA' | 'MHA';
+  architecture: 'GQA' | 'MLA' | 'MHA' | 'LASTKV_1L';
   dtype: KvCacheDtype;
   bytesPerElement: number;
   bytesPerToken: number;
@@ -73,12 +88,15 @@ export interface KvFootprintEstimate {
   totalMiB: number;
   totalMB: number;
   mlaCompressionRatio?: number;
+  lastKvCompressionRatio?: number;
 }
 
 export interface EstimateKvCacheOptions {
   modelArch?: string;
   kvPrecision?: KvCacheDtype;
   tokens?: number;
+  lastKvEnabled?: boolean;
+  fullKvWindowTokens?: number;
 }
 
 /**
@@ -98,11 +116,15 @@ export function estimateKvCacheFootprint(
   let modelIdentifier = 'llama-3.3-70b';
   let promptTokens = 2048;
   let dtype = dtypeArg;
+  let lastKvOptIn = false;
+  let customFullWindow: number | undefined;
 
   if (typeof modelIdentifierOrOptions === 'object' && modelIdentifierOrOptions !== null) {
     modelIdentifier = modelIdentifierOrOptions.modelArch || 'llama-3.3-70b';
     promptTokens = modelIdentifierOrOptions.tokens ?? 2048;
     dtype = modelIdentifierOrOptions.kvPrecision || dtypeArg;
+    lastKvOptIn = Boolean(modelIdentifierOrOptions.lastKvEnabled);
+    customFullWindow = modelIdentifierOrOptions.fullKvWindowTokens;
   } else if (typeof modelIdentifierOrOptions === 'string') {
     modelIdentifier = modelIdentifierOrOptions;
     promptTokens = promptTokensArg ?? 2048;
@@ -111,7 +133,9 @@ export function estimateKvCacheFootprint(
   const normalized = (modelIdentifier || '').toLowerCase();
   let profile = MODEL_KV_PROFILES['llama-3.3-70b'];
 
-  if (normalized.includes('deepseek') || normalized.includes('r1') || normalized.includes('mla')) {
+  if (normalized.includes('lastkv')) {
+    profile = MODEL_KV_PROFILES['lastkv-qwen4-preview'];
+  } else if (normalized.includes('deepseek') || normalized.includes('r1') || normalized.includes('mla')) {
     profile = MODEL_KV_PROFILES['deepseek-v3'];
   } else {
     // Size-aware selection: the old if-chain fell through to the qwen
@@ -152,16 +176,34 @@ export function estimateKvCacheFootprint(
     ? 0.53125 // 4.25 bits/element (32 x E2M1 + 1 x E8M0 scale)
     : 1;
 
+  const useLastKv = profile.architecture === 'LASTKV_1L' || lastKvOptIn;
   let bytesPerToken = 0;
-  if (profile.architecture === 'MLA') {
+  let totalBytes = 0;
+  let lastKvCompressionRatio: number | undefined;
+
+  if (profile.architecture === 'MLA' && !lastKvOptIn) {
     const totalLatentElements = (profile.latentDim || 512) + (profile.ropeKeyDim || 64);
     bytesPerToken = profile.layers * totalLatentElements * bytesPerElement;
+    totalBytes = promptTokens * bytesPerToken;
+  } else if (useLastKv) {
+    const fullLayers = profile.fullAttentionLayers || profile.layers;
+    const donorLayers = Math.max(1, profile.donorLayers || 1);
+    const windowTokens = Math.max(0, customFullWindow ?? profile.fullKvWindowTokens ?? 2048);
+    const perLayerTokenBytes = 2 * (profile.kvHeads || 4) * (profile.headDim || 128) * bytesPerElement;
+    const fullTokenBytes = fullLayers * perLayerTokenBytes;
+    const donorTokenBytes = donorLayers * perLayerTokenBytes;
+    const hotTokens = Math.min(promptTokens, windowTokens);
+    const coldDonorTokens = Math.max(0, promptTokens - hotTokens);
+    totalBytes = (hotTokens * fullTokenBytes) + (coldDonorTokens * donorTokenBytes);
+    bytesPerToken = promptTokens > 0 ? totalBytes / promptTokens : donorTokenBytes;
+    const uncompBytes = Math.max(1, promptTokens * fullTokenBytes);
+    lastKvCompressionRatio = Number((uncompBytes / Math.max(1, totalBytes)).toFixed(2));
   } else {
     bytesPerToken = 2 * profile.layers * (profile.kvHeads || 8) * (profile.headDim || 128) * bytesPerElement;
+    totalBytes = promptTokens * bytesPerToken;
   }
 
   const kibPerToken = bytesPerToken / 1024;
-  const totalBytes = promptTokens * bytesPerToken;
   const totalMiB = totalBytes / (1024 * 1024);
   const totalMB = totalBytes / 1000000;
 
@@ -174,16 +216,17 @@ export function estimateKvCacheFootprint(
   return {
     modelKey: profile.name,
     modelName: profile.name,
-    architecture: profile.architecture,
+    architecture: useLastKv ? 'LASTKV_1L' : profile.architecture,
     dtype,
     bytesPerElement,
-    bytesPerToken,
+    bytesPerToken: Number(bytesPerToken.toFixed(2)),
     kibPerToken: Number(kibPerToken.toFixed(2)),
     promptTokens,
-    totalBytes,
+    totalBytes: Math.round(totalBytes),
     totalMiB: Number(totalMiB.toFixed(2)),
     totalMB: Number(totalMB.toFixed(2)),
-    mlaCompressionRatio
+    mlaCompressionRatio,
+    ...(lastKvCompressionRatio !== undefined ? { lastKvCompressionRatio } : {})
   };
 }
 

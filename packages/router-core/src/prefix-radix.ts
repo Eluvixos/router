@@ -26,6 +26,15 @@ const DEFAULT_MAX_BLOCKS = 256;
 const DEFAULT_MAX_NODES = 4096;
 const DEFAULT_TTL_MS = 300_000;
 
+/**
+ * LastKV (`Zefan-Cai/LastKV`) processes global KV donor cache in 1,024-token
+ * chunks (`16 x 64-token` PagedAttention blocks = `4,096` chars) while keeping
+ * the trailing `<= 2,048` tokens (`32` blocks) in Full-KV local window attention.
+ */
+export const LASTKV_DONOR_CHUNK_BLOCKS = 16;
+export const LASTKV_DONOR_CHUNK_TOKENS = 1024;
+export const LASTKV_DONOR_CHUNK_CHARS = DEFAULT_BLOCK_CHARS * LASTKV_DONOR_CHUNK_BLOCKS; // 4096
+
 function fnv1a64Hex(input: string, seedHi = 0x811c9dc5, seedLo = 0x84222325): string {
   let h1 = seedHi >>> 0;
   let h2 = seedLo >>> 0;
@@ -94,6 +103,24 @@ export function chunkMessagesToBlockHashes(
     prev = nextHash;
   }
   return hashes;
+}
+
+/**
+ * Trims a block-hash array down to complete 1,024-token (`16`-block) LastKV donor
+ * chunk boundaries while excluding the trailing Full-KV local window (`32` blocks)
+ * so vLLM V1's zero-byte APC adapter achieves deterministic cross-turn donor hits.
+ */
+export function alignBlockHashesToLastKvDonorChunks(
+  blockHashes: string[],
+  trailingFullKvBlocks: number = 32
+): string[] {
+  if (!Array.isArray(blockHashes) || blockHashes.length <= trailingFullKvBlocks) {
+    return [];
+  }
+  const coldCandidateLen = blockHashes.length - Math.max(0, trailingFullKvBlocks);
+  const alignedLen =
+    Math.floor(coldCandidateLen / LASTKV_DONOR_CHUNK_BLOCKS) * LASTKV_DONOR_CHUNK_BLOCKS;
+  return alignedLen > 0 ? blockHashes.slice(0, alignedLen) : [];
 }
 
 export class PrefixRadixTree {
