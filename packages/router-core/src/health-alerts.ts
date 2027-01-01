@@ -160,7 +160,8 @@ export async function dispatchHealthAlertIfTransition(
   }
 
   let ntfySent = false;
-  const ntfyUrl = (env.NTFY_URL || '').trim().replace(/\/+$/, '');
+  let ntfyUrl = (env.NTFY_URL || '').trim();
+  while (ntfyUrl.endsWith('/')) ntfyUrl = ntfyUrl.slice(0, -1);
   const ntfyTopic = (env.ELUVIX_ALERT_NTFY_TOPIC || '').trim();
   if (ntfyUrl && /^[A-Za-z0-9._-]{1,64}$/.test(ntfyTopic)) {
     try {
