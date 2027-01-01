@@ -70,12 +70,12 @@ describe('dispatchHealthAlertIfTransition', () => {
       })
     ).toMatchObject({ transition: true, sent: true });
     expect(dispatchWebhooks).toHaveBeenCalledTimes(2);
-    expect(dispatchWebhooks.mock.calls[0][0]).toMatchObject({ event: 'health.degraded' });
-    expect(dispatchWebhooks.mock.calls[1][0]).toMatchObject({ event: 'health.recovered' });
+    expect(dispatchWebhooks.mock.calls[0]?.[0]).toMatchObject({ event: 'health.degraded' });
+    expect(dispatchWebhooks.mock.calls[1]?.[0]).toMatchObject({ event: 'health.recovered' });
   });
 
   it('no destination configured is an honest no-op', async () => {
-    const dispatchWebhooks = vi.fn(async () => ({ delivered: 0, failed: 0 }));
+    const dispatchWebhooks = vi.fn(async (_event: { event: string }) => ({ delivered: 0, failed: 0 }));
     const result = await dispatchHealthAlertIfTransition(degradedEval, {
       env: {},
       dispatchWebhooks: dispatchWebhooks as never,
@@ -86,7 +86,7 @@ describe('dispatchHealthAlertIfTransition', () => {
   });
 
   it('publishes to ntfy only when URL and topic are both set', async () => {
-    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
+    const fetchImpl = vi.fn(async (_url: string, _init: { body: string }) => new Response('{}', { status: 200 }));
     const result = await dispatchHealthAlertIfTransition(degradedEval, {
       env: { NTFY_URL: 'http://ntfy.monitoring.svc.cluster.local', ELUVIX_ALERT_NTFY_TOPIC: 'eluvix' },
       dispatchWebhooks: (async () => ({ delivered: 0, failed: 0 })) as never,
@@ -94,7 +94,7 @@ describe('dispatchHealthAlertIfTransition', () => {
     });
     expect(result.ntfySent).toBe(true);
     expect(result.sent).toBe(true);
-    const body = JSON.parse(fetchImpl.mock.calls[0][1].body as string);
+    const body = JSON.parse(fetchImpl.mock.calls[0]?.[1].body ?? '{}' as string);
     expect(body.topic).toBe('eluvix');
   });
 });

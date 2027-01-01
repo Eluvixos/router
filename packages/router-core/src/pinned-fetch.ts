@@ -415,7 +415,7 @@ async function sendPinnedSingleRequest(
           ...(connectFamily ? { family: connectFamily } : {}),
           ...(net.isIP(hostname) === 0 ? { servername: opts?.servername || hostname } : {}),
         };
-        return cb ? tls.connect(socketOpts, cb) : tls.connect(socketOpts);
+        return cb ? tls.connect(socketOpts, cb as () => void) : tls.connect(socketOpts);
       }) as typeof agent.createConnection;
       pinnedAgent = agent;
     } else {
@@ -428,7 +428,7 @@ async function sendPinnedSingleRequest(
                 port,
                 ...(connectFamily ? { family: connectFamily } : {}),
               },
-              cb
+              cb as () => void
             )
           : net.connect({
               host: connectHost,
