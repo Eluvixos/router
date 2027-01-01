@@ -9,6 +9,8 @@ import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 export type AlertWebhookEventType =
   | 'budget.threshold'
   | 'circuit.opened'
+  | 'health.degraded'
+  | 'health.recovered'
   | 'audit.tamper_detected'
   | 'guard.blocked'
   | 'batch.completed'

@@ -389,17 +389,53 @@ async function sendPinnedSingleRequest(
     // — the verified socket is then abandoned (leaked open) and the request,
     // credentials included, rides a second connection that was never
     // pin-verified. An explicit agent instance is honored as-is.
-    let pinnedAgent: https.Agent | undefined;
+    // Always an explicit one-off agent with keepAlive off. Relying on
+    // the global agent (keepAlive on by default since Node 19) let a
+    // pooled socket from an earlier validation serve a later request
+    // to the same host:port without createConnection ever running —
+    // stale-IP pinning across differing SSRF/TLS policies.
+    let pinnedAgent: http.Agent | https.Agent;
     if (preVerifiedTlsSocket) {
       const verifiedSocket = preVerifiedTlsSocket;
       preVerifiedTlsSocket = null;
-      pinnedAgent = new https.Agent({ keepAlive: false });
-      pinnedAgent.createConnection = ((_opts: tls.ConnectionOptions, cb?: (err: Error | null, socket: tls.TLSSocket) => void) => {
+      const agent = new https.Agent({ keepAlive: false });
+      agent.createConnection = ((_opts: tls.ConnectionOptions, cb?: (err: Error | null, socket: tls.TLSSocket) => void) => {
         if (typeof cb === 'function') {
           queueMicrotask(() => cb(null, verifiedSocket));
         }
         return verifiedSocket;
-      }) as typeof pinnedAgent.createConnection;
+      }) as typeof agent.createConnection;
+      pinnedAgent = agent;
+    } else if (isHttps) {
+      const agent = new https.Agent({ keepAlive: false });
+      agent.createConnection = ((opts: tls.ConnectionOptions, cb?: (err: Error | null, socket: tls.TLSSocket) => void) => {
+        const socketOpts: tls.ConnectionOptions = {
+          host: connectHost,
+          port,
+          ...(connectFamily ? { family: connectFamily } : {}),
+          ...(net.isIP(hostname) === 0 ? { servername: opts?.servername || hostname } : {}),
+        };
+        return cb ? tls.connect(socketOpts, cb as () => void) : tls.connect(socketOpts);
+      }) as typeof agent.createConnection;
+      pinnedAgent = agent;
+    } else {
+      const agent = new http.Agent({ keepAlive: false });
+      agent.createConnection = ((_opts: net.NetConnectOpts, cb?: (err: Error | null, socket: net.Socket) => void) =>
+        cb
+          ? net.connect(
+              {
+                host: connectHost,
+                port,
+                ...(connectFamily ? { family: connectFamily } : {}),
+              },
+              cb as () => void
+            )
+          : net.connect({
+              host: connectHost,
+              port,
+              ...(connectFamily ? { family: connectFamily } : {}),
+            })) as typeof agent.createConnection;
+      pinnedAgent = agent;
     }
 
     const requestOptions: http.RequestOptions = {
@@ -409,26 +445,10 @@ async function sendPinnedSingleRequest(
       path: `${targetUrl.pathname}${targetUrl.search}`,
       method: (init.method || 'GET').toUpperCase(),
       headers: toNodeHeaders(reqHeaders),
-      // No connection pooling across requests with distinct per-peer TLS
-      // policies: the one-off agent above owns exactly the verified socket.
-      ...(pinnedAgent ? { agent: pinnedAgent } : {}),
-      // Connect directly to the already-validated IP literal so Node never
-      // performs a second DNS lookup. (Honored when no explicit agent is
-      // set; with a pinned agent this is never consulted.)
-      createConnection: (opts: any, cb?: any) => {
-        const socketOpts: any = {
-          host: connectHost,
-          port,
-          ...(connectFamily ? { family: connectFamily } : {}),
-        };
-        if (isHttps) {
-          if (net.isIP(hostname) === 0) {
-            socketOpts.servername = opts?.servername || hostname;
-          }
-          return tls.connect(socketOpts, cb);
-        }
-        return net.connect(socketOpts, cb);
-      },
+      // One-off agent above connects directly to the validated IP
+      // literal; Node never performs a second DNS lookup and no pooled
+      // socket can bypass the pin.
+      agent: pinnedAgent,
     };
 
     const transport = isHttps ? https : http;
@@ -499,7 +519,13 @@ async function resolveAndPinEndpointIp(
   urlStr: string,
   allowLoopbackAndLan: boolean,
   doLookup: (hostname: string, opts: { all: true }) => Promise<Array<{ address: string; family?: number }>>
-): Promise<{ parsed: URL; host: string; pinnedIp: string; pinnedFamily: number }> {
+): Promise<{
+  parsed: URL;
+  host: string;
+  pinnedIp: string;
+  pinnedFamily: number;
+  records: Array<{ address: string; family: number }>;
+}> {
   let parsed: URL;
   try {
     parsed = new URL(urlStr);
@@ -521,6 +547,7 @@ async function resolveAndPinEndpointIp(
       host,
       pinnedIp: host,
       pinnedFamily: net.isIP(host) === 6 ? 6 : 4,
+      records: [{ address: host, family: net.isIP(host) === 6 ? 6 : 4 }],
     };
   }
 
@@ -544,9 +571,17 @@ async function resolveAndPinEndpointIp(
       );
     }
   }
-  const pinnedIp = records[0].address;
-  const pinnedFamily = records[0].family || (net.isIP(pinnedIp) === 6 ? 6 : 4);
-  return { parsed, host, pinnedIp, pinnedFamily };
+  const normalized = records.map((r) => ({
+    address: r.address,
+    family: r.family || (net.isIP(r.address) === 6 ? 6 : 4),
+  }));
+  return {
+    parsed,
+    host,
+    pinnedIp: normalized[0].address,
+    pinnedFamily: normalized[0].family,
+    records: normalized,
+  };
 }
 
 /**
@@ -699,19 +734,44 @@ export async function fetchWithPinnedDnsAndRedirects(
   const doLookup = lookupImpl || ((host: string, opts: { all: true }) => dns.lookup(host, opts));
 
   for (;;) {
-    const { parsed: parsedCurrent, pinnedIp, pinnedFamily } = await resolveAndPinEndpointIp(
+    const { parsed: parsedCurrent, records } = await resolveAndPinEndpointIp(
       currentUrl,
       allowLoopbackAndLan,
       doLookup
     );
 
-    const res = await sendPinnedSingleRequest(
-      parsedCurrent,
-      pinnedIp,
-      pinnedFamily,
-      currentInit,
-      tlsOptions
-    );
+    // Every record was SSRF-validated above. For idempotent GET/HEAD,
+    // a connect failure on one validated address may fall through to
+    // the next validated address (never a fresh DNS lookup). Other
+    // methods fail on the first address: the request may have landed.
+    const methodUpper = (currentInit.method || 'GET').toUpperCase();
+    const mayFallback = methodUpper === 'GET' || methodUpper === 'HEAD';
+    let res: Response | undefined;
+    let lastConnectError: unknown;
+    for (const record of records) {
+      try {
+        res = await sendPinnedSingleRequest(
+          parsedCurrent,
+          record.address,
+          record.family,
+          currentInit,
+          tlsOptions
+        );
+        break;
+      } catch (err) {
+        lastConnectError = err;
+        const code = (err as { code?: string })?.code || '';
+        const connectFailure = [
+          'ECONNREFUSED',
+          'ETIMEDOUT',
+          'EHOSTUNREACH',
+          'ENETUNREACH',
+          'ECONNRESET',
+        ].includes(code);
+        if (!mayFallback || !connectFailure) throw err;
+      }
+    }
+    if (!res) throw lastConnectError;
     if (!REDIRECT_STATUSES.has(res.status)) {
       return res;
     }
@@ -737,6 +797,7 @@ export async function fetchWithPinnedDnsAndRedirects(
       nextHeaders.delete('authorization');
       nextHeaders.delete('x-api-key');
       nextHeaders.delete('x-eluvix-desktop-token');
+      nextHeaders.delete('x-eluvix-user-assertion');
       nextHeaders.delete('cookie');
       throw new SsrfBlockedError(
         `Refused cross-origin redirect from ${parsedCurrent.origin} to ${nextUrl.origin}: ` +

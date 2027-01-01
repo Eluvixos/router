@@ -8,7 +8,7 @@
 
 import { applyPrivacyGuard } from './guard.js';
 import { validateUpstreamHttpEndpoint } from './ssrf-guard.js';
-import { fetchWithSafeRedirects } from './fetch-redirects.js';
+import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 
 export interface ObservabilityExporterConfig {
   enabled?: boolean;
@@ -368,11 +368,15 @@ export class OtlpTraceExporter {
 
     // Hunt-3 L-A2: the Langfuse Authorization header must not ride a
     // cross-origin redirect. An explicitly injected fetchImpl (tests) is
-    // honored as-is; the default global fetch goes through the safe
-    // redirect policy instead.
+    // honored as-is; the default path is DNS-pinned, closing the
+    // validate-then-fetch rebinding window the SSRF check above left.
     const safeFetch =
       fetchImpl === globalThis.fetch
-        ? (input: string, init?: RequestInit) => fetchWithSafeRedirects(input, init)
+        ? (input: string, init?: RequestInit) =>
+            fetchWithPinnedDnsAndRedirects(input, {
+              ...(init || {}),
+              allowLoopbackAndLan: true,
+            })
         : fetchImpl;
     const requeue = () => {
       const maxQueue = Math.max(1, this.config.maxQueueSize ?? 512);

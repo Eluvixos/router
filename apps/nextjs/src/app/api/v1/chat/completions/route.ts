@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
-import { type RequestScope } from '@eluvixos/router-core';
+import {
+  FEDERATION_ASSERTION_HEADER,
+  federationAssertionsRequired,
+  federationAudienceFromEnv,
+  verifyFederationAssertion,
+  type RequestScope,
+} from '@eluvixos/router-core';
 import { getRouter, getProviderAgent } from '@/lib/router';
 import { resolveSessionIdentity } from '@/lib/caller-identity';
 import {
@@ -133,6 +139,52 @@ export async function POST(req: Request) {
       scopes: keyScopes || (sessionIdentity ? ['*'] : undefined)
     };
     const hops = Math.max(0, parseInt(req.headers.get('x-eluvix-hops') || '0', 10) || 0);
+    // Audit H5: verify a signed per-user federation assertion when the
+    // peer sent one (keyed by the presented elx_ credential). Invalid
+    // assertions fail closed; valid ones scope memory/cache to the
+    // namespaced fed:<issuer>:<sub> identity. Require-mode rejects
+    // unattributed peer traffic outright.
+    const assertionHeader = req.headers.get(FEDERATION_ASSERTION_HEADER);
+    const isPeerTraffic = hops > 0 || Boolean(req.headers.get('x-eluvix-peer-chain')?.trim());
+    if (assertionHeader) {
+      const verdict =
+        rawToken && rawToken.startsWith('elx_')
+          ? verifyFederationAssertion({
+              headerValue: assertionHeader,
+              peerCredential: rawToken,
+              expectedAudience: federationAudienceFromEnv(),
+              credentialScopes: keyScopes,
+            })
+          : { ok: false as const, reason: 'assertion without peer credential' };
+      if (!verdict.ok) {
+        return NextResponse.json(
+          {
+            error: {
+              message: `Invalid federation user assertion: ${verdict.reason}`,
+              type: 'invalid_request_error',
+              param: null,
+              code: 'invalid_federation_assertion',
+            },
+          },
+          { status: 401 }
+        );
+      }
+      scope.userId = verdict.federatedUserId;
+      scope.scopes = verdict.payload.scopes;
+      scope.federatedAssertionVerified = true;
+    } else if (isPeerTraffic && federationAssertionsRequired()) {
+      return NextResponse.json(
+        {
+          error: {
+            message: 'Federated peer traffic requires a signed x-eluvix-user-assertion.',
+            type: 'invalid_request_error',
+            param: null,
+            code: 'federation_assertion_required',
+          },
+        },
+        { status: 401 }
+      );
+    }
     const headerPromptRef = req.headers.get('x-eluvix-prompt');
     if (headerPromptRef && headerPromptRef.trim()) {
       body.metadata = {

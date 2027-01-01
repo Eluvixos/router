@@ -24,6 +24,7 @@ import {
   eluvixPeerEndpointProblem,
   normalizeEluvixPeerEndpoint,
 } from './eluvix-peer.js';
+import { attachFederationAssertion } from './federation-assertion.js';
 import type { RouterConfig, UpstreamConfig } from './index.js';
 
 export interface RerankRequest {
@@ -305,6 +306,17 @@ export async function executeRerankRequest(
     if (upstream.type === 'eluvix') {
       headers['x-eluvix-hops'] = String(hops + 1) /* audit M2: hops must increment */;
       headers['x-eluvix-peer-chain'] = peerLoopCheck.nextHeader;
+      // Audit H5: signed per-user assertion for the peer.
+      attachFederationAssertion(headers, {
+        peerCredential: upstream.apiKey
+          ? await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: secretFetch })
+          : undefined,
+        issuerInstanceId: options?.instanceId || config.instanceId || 'eluvix-local',
+        audience: upstream.eluvixPeer?.assertionAudience,
+        userId: options?.userId,
+        hops: hops + 1,
+        enabled: upstream.eluvixPeer?.sendUserAssertions !== false,
+      });
     }
 
     const startTime = Date.now();
