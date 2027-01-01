@@ -4,6 +4,11 @@ Track every architectural milestone, hardware optimization, security hardening t
 
 ---
 
+## v1.0.30 — Federation H5 Signed Assertions, DNS-Pinning Hardening & Atomic Immutable Release Provenance *(January 1, 2027)*
+
+- **Federation H5 Signed Per-User Assertions & DNS-Pinning TOCTOU Hardening**: Added `x-eluvix-user-assertion` v1 HMAC-SHA256 peer assertion minting/verification, socket-pinned federation upstream validation, and expanded router observability metrics.
+- **Atomic Immutable Release Packaging (17/17 Assets)**: Staged commit-signed Sigstore Tri-BOM provenance onto draft releases before Minisign-verified Linux, macOS, and Windows desktop bundle publication so Immutable Releases seal all 17 artifacts atomically.
+
 ## v1.0.29 — LastKV 1L KV-Cache Routing, Node 24 LTS Test Proxy Fix & Signed Tri-BOM Provenance *(December 31, 2026)*
 
 - **LastKV 1L KV-Cache Routing & Digest Pinning**: Added piecewise 1L KV-cache memory admission modeling, CUDA vLLM V1 worker overlay recipes pinned by SHA-256 digest, and chunk-aligned `x-eluvix-kv-hint` prefix routing.
