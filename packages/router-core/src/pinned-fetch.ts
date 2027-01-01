@@ -415,20 +415,26 @@ async function sendPinnedSingleRequest(
           ...(connectFamily ? { family: connectFamily } : {}),
           ...(net.isIP(hostname) === 0 ? { servername: opts?.servername || hostname } : {}),
         };
-        return tls.connect(socketOpts, cb);
+        return cb ? tls.connect(socketOpts, cb) : tls.connect(socketOpts);
       }) as typeof agent.createConnection;
       pinnedAgent = agent;
     } else {
       const agent = new http.Agent({ keepAlive: false });
       agent.createConnection = ((_opts: net.NetConnectOpts, cb?: (err: Error | null, socket: net.Socket) => void) =>
-        net.connect(
-          {
-            host: connectHost,
-            port,
-            ...(connectFamily ? { family: connectFamily } : {}),
-          },
-          cb
-        )) as typeof agent.createConnection;
+        cb
+          ? net.connect(
+              {
+                host: connectHost,
+                port,
+                ...(connectFamily ? { family: connectFamily } : {}),
+              },
+              cb
+            )
+          : net.connect({
+              host: connectHost,
+              port,
+              ...(connectFamily ? { family: connectFamily } : {}),
+            })) as typeof agent.createConnection;
       pinnedAgent = agent;
     }
 
