@@ -66,6 +66,21 @@ export interface EluvixPeerConfig {
    * Enabled multi-modal forwarding capabilities across the peer link.
    */
   forwardModalities?: EluvixPeerModalities;
+  /**
+   * Audience named in signed per-user federation assertions sent to
+   * this peer (audit H5). Must match the peer's
+   * ELUVIX_FEDERATION_AUDIENCE. Defaults to 'eluvix-peer'; set a
+   * per-peer value so an assertion minted for one peer cannot be
+   * replayed to another that shares the same credential.
+   */
+  assertionAudience?: string;
+  /**
+   * Send signed per-user assertions (x-eluvix-user-assertion) with
+   * federated requests. Defaults to true when a non-default user is
+   * authenticated locally; set false only for peers that reject
+   * unknown headers.
+   */
+  sendUserAssertions?: boolean;
 }
 
 export const MAX_ELUVIX_PEER_CHAIN_HOPS = 3;

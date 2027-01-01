@@ -28,6 +28,14 @@ export interface RequestScope {
    */
   personaId?: string;
   /**
+   * True only when server-side auth verified a signed federation
+   * assertion (audit H5) and scope.userId is the namespaced
+   * `fed:<issuer>:<sub>` identity. Never set from body/metadata.
+   * Verified federated users get their own memory partition;
+   * unattributed peer traffic still gets none.
+   */
+  federatedAssertionVerified?: boolean;
+  /**
    * Credential scopes (persona:<id> / domain:<name> / *) proved by the
    * caller's key, for persona + memory-domain enforcement in the router.
    */

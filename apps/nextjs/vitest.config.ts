@@ -38,6 +38,7 @@ export default defineConfig({
       '@eluvixos/router-core/prefix-radix': path.resolve(__dirname, '../../packages/router-core/src/prefix-radix.ts'),
       '@eluvixos/router-core/llamacpp': path.resolve(__dirname, '../../packages/router-core/src/llamacpp.ts'),
       '@eluvixos/router-core/eluvix-peer': path.resolve(__dirname, '../../packages/router-core/src/eluvix-peer.ts'),
+      '@eluvixos/router-core/federation-assertion': path.resolve(__dirname, '../../packages/router-core/src/federation-assertion.ts'),
       '@eluvixos/router-core/ztagent-types': path.resolve(__dirname, '../../packages/router-core/src/ztagent-types.ts'),
       '@eluvixos/router-core/ztagent': path.resolve(__dirname, '../../packages/router-core/src/ztagent.ts'),
       '@eluvixos/router-core/cli-exec': path.resolve(__dirname, '../../packages/router-core/src/cli-exec.ts'),

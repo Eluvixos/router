@@ -433,6 +433,7 @@ export * from './batches.js';
 export * from './rerank.js';
 export * from './prompt-registry.js';
 export * from './webhooks.js';
+export * from './health-alerts.js';
 export * from './personas.js';
 export * from './connectors.js';
 export * from './domain-connectors.js';
@@ -561,6 +562,7 @@ export * from './ettc.js';
 export * from './prefix-radix.js';
 export * from './llamacpp.js';
 export * from './eluvix-peer.js';
+export * from './federation-assertion.js';
 import type { LlamaCppConfig } from './llamacpp.js';
 import {
   type EluvixPeerConfig,
@@ -569,6 +571,10 @@ import {
   eluvixPeerEndpointProblem,
   normalizeEluvixPeerEndpoint,
 } from './eluvix-peer.js';
+import {
+  FEDERATION_ASSERTION_HEADER,
+  mintFederationAssertion,
+} from './federation-assertion.js';
 import { getAppPaths } from './paths.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 import { fetchWithSafeRedirects, readCappedJson, readCappedText } from './fetch-policy.js';
@@ -2300,6 +2306,7 @@ export class Eluvix {
       // Persona id/scopes come only from the wrapper's validated
       // resolution + proved credential, never request body/metadata.
       personaId: options?.scope?.personaId,
+      federatedAssertionVerified: options?.scope?.federatedAssertionVerified === true,
       scopes: options?.scope?.scopes,
       credentialId: options?.scope?.credentialId,
       role: options?.scope?.role,
@@ -2329,11 +2336,14 @@ export class Eluvix {
         ? { ...pcMemoryScope, userId: personaMemoryPartition(pcMemoryScope.userId, scope.personaId) }
         : pcMemoryScope;
     // Audit H5: federated inbound traffic arrives under a single peer
-    // credential, so every remote user collapses to that key's identity
-    // (often 'default'). Until signed per-request user assertions exist,
-    // peer traffic must not recall or write back shared memory, and must
-    // not replay semantic-cache entries from local users.
+    // credential. With a verified signed per-user assertion the caller
+    // is the namespaced fed:<issuer>:<sub> identity and may use its own
+    // memory partition. Unattributed peer traffic still collapses to
+    // the key's identity, so it must not recall/write shared memory.
+    // Semantic cache stays bypassed for all federated traffic.
     const isFederatedInbound = hops > 0 || Boolean(options?.peerChain?.trim());
+    const isUnattributedFederatedInbound =
+      isFederatedInbound && options?.scope?.federatedAssertionVerified !== true;
 
     let effectiveRequest: ResolvedChatRequest = {
       ...request,
@@ -2634,7 +2644,7 @@ export class Eluvix {
     );
     if (
       !options?.skipMemory &&
-      !isFederatedInbound &&
+      !isUnattributedFederatedInbound &&
       (memoryRecallEnabled || projectsAssembly) &&
       lastUserQuery.trim().length > 0 &&
       effectiveRequest.messages
@@ -3530,7 +3540,7 @@ export class Eluvix {
       Boolean(this.config.memory?.enabled) &&
       this.config.memory?.writeBack !== false &&
       !options?.skipMemory &&
-      !isFederatedInbound &&
+      !isUnattributedFederatedInbound &&
       !options?.skipMemoryWriteBack &&
       lastUserQuery.trim().length > 0;
     // Episodic capture is total under a secretary manifest (Phase 1b),
@@ -6895,8 +6905,10 @@ export class Eluvix {
       'Content-Type': 'application/json'
     };
     
+    let resolvedPeerCredential: string | undefined;
     if (upstream.apiKey) {
       const resolvedApiKey = await resolveUpstreamSecret(upstream.apiKey, { fetchImpl: this.deps?.fetch });
+      if (upstream.type === 'eluvix') resolvedPeerCredential = resolvedApiKey;
       if (resolvedApiKey) {
         if (upstream.type === 'eluvix') {
           Object.assign(headers, buildEluvixPeerAuthHeaders(resolvedApiKey, upstream.eluvixPeer?.authMode));
@@ -6912,6 +6924,20 @@ export class Eluvix {
     if (upstream.type === 'eluvix') {
       headers['x-eluvix-hops'] = String(hops + 1); // audit M2: increment
       headers['x-eluvix-peer-chain'] = nextPeerChain || this.instanceId;
+      // Audit H5: assert the locally authenticated user to the peer,
+      // signed with a key derived from the peer credential. Anonymous
+      // ('default') callers mint nothing — absence is the signal.
+      if (upstream.eluvixPeer?.sendUserAssertions !== false && resolvedPeerCredential) {
+        const assertion = mintFederationAssertion({
+              peerCredential: resolvedPeerCredential,
+              issuerInstanceId: this.instanceId,
+              audience: upstream.eluvixPeer?.assertionAudience,
+              userId: scope?.userId || '',
+              scopes: scope?.scopes,
+              hops: hops + 1,
+            });
+        if (assertion) headers[FEDERATION_ASSERTION_HEADER] = assertion;
+      }
     }
     if (
       (upstream.type === 'anthropic' || upstream.endpoint.includes('anthropic.com')) &&

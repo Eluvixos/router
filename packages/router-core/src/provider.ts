@@ -10,7 +10,6 @@ import {
   validateProviderServerUrl,
   ProviderDbSettings
 } from './db.js';
-import { fetchWithSafeRedirects } from './fetch-redirects.js';
 import { fetchWithPinnedDnsAndRedirects } from './pinned-fetch.js';
 
 // Audit H7/M3/M5: Billama heartbeat responses are remote input. Commands are
@@ -681,11 +680,12 @@ export async function probeLocalEngineModels(
   // and the probe's fetch itself fails closed on an unresolvable host
   // anyway. The lexical check still blocks metadata hosts, 0.0.0.0,
   // link-local / multicast, and embedded credentials by spelling, and
-  // the probe uses fetchWithSafeRedirects (same-origin redirects only)
+  // the probe uses the pinned fetch (same-origin redirects only)
   // instead of a raw fetch with default cross-origin redirect following.
-  // Residual: a hostname that resolves to a blocked address at connect
-  // time is not caught here — the same documented TOCTOU as the other
-  // lexical-only call sites; IP-literal engines are fully decided.
+  // The probe fetch is DNS-pinned (fetchWithPinnedDnsAndRedirects), so
+  // a hostname flipping to a blocked address between validation and
+  // connect is refused; unresolvable names fail closed, as the plain
+  // fetch would have anyway.
   const endpointCheck = validateUpstreamHttpEndpointLexical(engineUrl, {
     allowLoopbackAndLan: true,
   });
@@ -706,7 +706,10 @@ export async function probeLocalEngineModels(
 
   for (const url of candidateUrls) {
     try {
-      const res = await fetchWithSafeRedirects(url, { signal: AbortSignal.timeout(2500) });
+      const res = await fetchWithPinnedDnsAndRedirects(url, {
+        signal: AbortSignal.timeout(2500),
+        allowLoopbackAndLan: true,
+      });
       if (!res.ok) continue;
       const data = await res.json();
       engineResponded = true;
@@ -1251,12 +1254,18 @@ export class EluvixProviderAgent extends EventEmitter {
           return;
         }
         try {
-          const res = await fetchWithSafeRedirects(`${this.config.engineUrl.replace(/\/+$/, '')}/api/create`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: targetModel, modelfile: configPayload }),
-            signal: AbortSignal.timeout(30000),
-          });
+          // DNS-pinned: lexical validation at config time does not stop
+          // a later DNS flip to a blocked address (TOCTOU).
+          const res = await fetchWithPinnedDnsAndRedirects(
+            `${this.config.engineUrl.replace(/\/+$/, '')}/api/create`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: targetModel, modelfile: configPayload }),
+              signal: AbortSignal.timeout(30000),
+              allowLoopbackAndLan: true,
+            }
+          );
           if (!res.ok) {
             console.warn(`[Eluvix Provider] Modelfile apply failed: engine returned ${res.status}`);
           }
@@ -1294,7 +1303,9 @@ export class EluvixProviderAgent extends EventEmitter {
     const url = `${this.config.engineUrl.replace(/\/+$/, '')}/v1/chat/completions`;
 
     try {
-      const res = await fetch(url, {
+      // DNS-pinned + bounded: was a plain fetch to a config-supplied
+      // engineUrl with no timeout (TOCTOU + hang).
+      const res = await fetchWithPinnedDnsAndRedirects(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1303,6 +1314,8 @@ export class EluvixProviderAgent extends EventEmitter {
           max_tokens: job.maxTokens,
           stream: false,
         }),
+        signal: AbortSignal.timeout(120000),
+        allowLoopbackAndLan: true,
       });
 
       if (!res.ok) {

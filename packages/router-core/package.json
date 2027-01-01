@@ -162,6 +162,11 @@
       "import": "./dist/eluvix-peer.js",
       "default": "./dist/eluvix-peer.js"
     },
+    "./federation-assertion": {
+      "types": "./dist/federation-assertion.d.ts",
+      "import": "./dist/federation-assertion.js",
+      "default": "./dist/federation-assertion.js"
+    },
     "./ztagent-types": {
       "types": "./dist/ztagent-types.d.ts",
       "import": "./dist/ztagent-types.js",

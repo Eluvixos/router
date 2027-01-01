@@ -2,6 +2,10 @@ import { getToken } from 'next-auth/jwt';
 import {
   resolveBearerToken,
   getOrCreateAuthConfig,
+  FEDERATION_ASSERTION_HEADER,
+  federationAssertionsRequired,
+  federationAudienceFromEnv,
+  verifyFederationAssertion,
   type ApiKeyScope,
   type PaperclipKeyPolicy,
 } from '@eluvixos/router-core';
@@ -27,6 +31,8 @@ export type CallerIdentityResult =
       paperclip?: PaperclipKeyPolicy;
       scopes?: ApiKeyScope[];
       persona?: string;
+      /** Verified signed federation assertion identity (audit H5). */
+      federatedAssertionVerified?: boolean;
     }
   | {
       ok: false;
@@ -151,17 +157,47 @@ export async function resolveCallerIdentity(
       const resolved = resolveBearerToken(token, undefined, 'eluvix', {
         requiredScope: options?.requiredScope,
       });
-      return resolved.valid
-        ? {
-            ok: true,
-            userId: resolved.userId,
-            role: resolved.role || 'operator',
-            via: 'api-key',
-            ...(resolved.paperclip ? { paperclip: resolved.paperclip } : {}),
-            ...(resolved.scopes ? { scopes: resolved.scopes } : {}),
-            ...(resolved.persona ? { persona: resolved.persona } : {}),
-          }
-        : { ok: false, reason: resolved.reason || 'invalid-key' };
+      if (!resolved.valid) {
+        return { ok: false, reason: resolved.reason || 'invalid-key' };
+      }
+      // Audit H5: a peer may assert its authenticated user with a
+      // signed assertion keyed by this very credential. A present but
+      // invalid assertion fails closed; a valid one scopes the caller
+      // to fed:<issuer>:<sub> with scopes intersected to the key's.
+      const assertionHeader = req.headers.get(FEDERATION_ASSERTION_HEADER);
+      const isPeerTraffic =
+        Boolean(req.headers.get('x-eluvix-peer-chain')?.trim()) ||
+        Number.parseInt(req.headers.get('x-eluvix-hops') || '0', 10) > 0;
+      if (assertionHeader) {
+        const verdict = verifyFederationAssertion({
+          headerValue: assertionHeader,
+          peerCredential: token,
+          expectedAudience: federationAudienceFromEnv(),
+          credentialScopes: resolved.scopes,
+        });
+        if (!verdict.ok) return { ok: false, reason: 'invalid-key' };
+        return {
+          ok: true,
+          userId: verdict.federatedUserId,
+          role: resolved.role || 'operator',
+          via: 'api-key',
+          ...(resolved.paperclip ? { paperclip: resolved.paperclip } : {}),
+          scopes: verdict.payload.scopes as ApiKeyScope[],
+          federatedAssertionVerified: true,
+        };
+      }
+      if (isPeerTraffic && federationAssertionsRequired()) {
+        return { ok: false, reason: 'invalid-key' };
+      }
+      return {
+        ok: true,
+        userId: resolved.userId,
+        role: resolved.role || 'operator',
+        via: 'api-key',
+        ...(resolved.paperclip ? { paperclip: resolved.paperclip } : {}),
+        ...(resolved.scopes ? { scopes: resolved.scopes } : {}),
+        ...(resolved.persona ? { persona: resolved.persona } : {}),
+      };
     }
     if (token.length > 0) {
       const resolved = resolveBearerToken(token);
