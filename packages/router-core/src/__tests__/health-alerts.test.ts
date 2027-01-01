@@ -47,7 +47,7 @@ describe('dispatchHealthAlertIfTransition', () => {
   beforeEach(() => resetHealthAlertStateForTests());
 
   it('baseline ok sends nothing; degradation and recovery each send once', async () => {
-    const dispatchWebhooks = vi.fn(async () => ({ delivered: 1, failed: 0 }));
+    const dispatchWebhooks = vi.fn(async (_event: { event: string }) => ({ delivered: 1, failed: 0 }));
     const opts = { env: {}, dispatchWebhooks: dispatchWebhooks as never };
 
     expect(await dispatchHealthAlertIfTransition(okEval, opts)).toMatchObject({
