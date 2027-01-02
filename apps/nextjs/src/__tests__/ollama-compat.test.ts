@@ -133,6 +133,38 @@ describe('ollama-compat translator', () => {
     expect(last.message.tool_calls).toEqual([{ function: { name: 'fn', arguments: { a: 1 } } }]);
   });
 
+  it('does not deadlock when initial SSE chunks emit no NDJSON lines (role-only / keepalive / tool_calls)', async () => {
+    const enc = new TextEncoder();
+    const chunks = [
+      ': keep-alive\n\n',
+      'data: {"model":"m","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n',
+      'data: {"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"fn","arguments":"{\\"x\\":1}"}}]}}]}\n\n',
+      'data: {"model":"m","choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        let i = 0;
+        const pushNext = () => {
+          if (i >= chunks.length) {
+            c.close();
+            return;
+          }
+          c.enqueue(enc.encode(chunks[i++]));
+          setTimeout(pushNext, 5);
+        };
+        setTimeout(pushNext, 5);
+      },
+    });
+    const events = await readAllNdjson(sseToOllamaNdjsonStream(body, 'chat', process.hrtime.bigint()));
+    expect(events).toHaveLength(2);
+    expect(events[0].done).toBe(false);
+    expect(events[0].message.content).toBe('pong');
+    expect(events[1].done).toBe(true);
+    expect(events[1].done_reason).toBe('stop');
+    expect(events[1].message.tool_calls).toEqual([{ function: { name: 'fn', arguments: { x: 1 } } }]);
+  });
+
   it('maps models and embeddings payloads', () => {
     const tags = openAIModelsToOllamaTags({ data: [{ id: 'auto', created: 1700000000 }] });
     expect(tags.models[0].name).toBe('auto');

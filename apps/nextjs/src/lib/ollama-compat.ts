@@ -306,9 +306,11 @@ export function sseToOllamaNdjsonStream(
   let promptTokens = 0;
   let completionTokens = 0;
   let finalized = false;
+  let emittedInPull = false;
   const toolCallAcc = new Map<number, { name: string; arguments: string }>();
 
   const emitLine = (controller: ReadableStreamDefaultController<Uint8Array>, obj: Record<string, unknown>) => {
+    emittedInPull = true;
     controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
   };
 
@@ -414,26 +416,29 @@ export function sseToOllamaNdjsonStream(
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        const { value, done } = await reader.read();
-        if (done) {
-          if (buffer.trim()) {
-            for (const line of buffer.split('\n')) {
-              if (line.startsWith('data:')) {
-                processEventData(controller, line.slice(5));
+        emittedInPull = false;
+        while (!emittedInPull) {
+          const { value, done } = await reader.read();
+          if (done) {
+            if (buffer.trim()) {
+              for (const line of buffer.split('\n')) {
+                if (line.startsWith('data:')) {
+                  processEventData(controller, line.slice(5));
+                }
               }
             }
+            emitFinal(controller);
+            controller.close();
+            return;
           }
-          emitFinal(controller);
-          controller.close();
-          return;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          const clean = line.endsWith('\r') ? line.slice(0, -1) : line;
-          if (clean.startsWith('data:')) {
-            processEventData(controller, clean.slice(5));
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            const clean = line.endsWith('\r') ? line.slice(0, -1) : line;
+            if (clean.startsWith('data:')) {
+              processEventData(controller, clean.slice(5));
+            }
           }
         }
       } catch (err) {
