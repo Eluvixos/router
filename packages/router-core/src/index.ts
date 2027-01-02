@@ -5208,7 +5208,8 @@ export class Eluvix {
             });
             console.warn(`Upstream ${upstream.name} failed with status ${response.status}${retryCount > 1 ? ` (attempt ${attempt}/${retryCount})` : ''}`);
             try {
-              await readCappedText(response);
+              const errBody = await readCappedText(response);
+              if (errBody) console.warn(`  -> upstream error body: ${errBody.slice(0, 600)}`);
             } catch {}
             if (response.status === 429 && activeChain?.retryOn429 !== false) {
               break; // Immediately advance to next upstream in fallback chain on 429
@@ -6779,7 +6780,7 @@ export class Eluvix {
   ): Promise<Response> {
     // Translate 'auto' to a concrete model that this upstream supports
     let effectiveModel = request.model;
-    if (request.model === 'auto') {
+    if (request.model === 'auto' || request.model === 'eluvix/auto' || resolveVirtualTierAlias(request.model) !== undefined) {
       const defaultFallbackModel = upstream.type === 'eluvix' ? 'auto' : 'default';
       const hasTools = Array.isArray(request.tools) && request.tools.length > 0;
       if (hasTools) {
@@ -6968,7 +6969,8 @@ export class Eluvix {
     );
     const normalizedPayloadRaw = normalizeReasoningControlsForUpstream(
       structuredTranslation.payload,
-      upstream.type
+      upstream.type,
+      upstream.models
     );
     const {
       metadata: _outMetadata,

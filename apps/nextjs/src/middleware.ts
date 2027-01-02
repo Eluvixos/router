@@ -102,10 +102,26 @@ async function secureTokenCompare(provided: string, expected: string): Promise<b
  * the chat handlers themselves (the Edge middleware cannot read keys.json,
  * so key verification is deferred to the Node route handlers).
  */
+export function isOllamaCompatPath(pathname: string): boolean {
+  return (
+    pathname === '/api/chat' ||
+    pathname === '/api/generate' ||
+    pathname === '/api/tags' ||
+    pathname === '/api/show' ||
+    pathname === '/api/ps' ||
+    pathname === '/api/embed' ||
+    pathname === '/api/embeddings'
+  );
+}
+
 export function isProtectedMutationPath(pathname: string): boolean {
   return (
     pathname.startsWith('/api/secrets') ||
     pathname.startsWith('/api/orchestrator') ||
+    pathname === '/api/chat' ||
+    pathname === '/api/generate' ||
+    pathname === '/api/embed' ||
+    pathname === '/api/embeddings' ||
     pathname.startsWith('/api/v1/chat') ||
     pathname.startsWith('/api/v1/messages') ||
     pathname.startsWith('/api/v1/responses') ||
@@ -170,12 +186,13 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  // 2. Protect API routes (/api/v1/*, /v1/*, /api/secrets/*, and /api/orchestrator/*)
+  // 2. Protect API routes (/api/v1/*, /v1/*, /api/secrets/*, /api/orchestrator/*, and Ollama compat /api/*)
   if (
     pathname.startsWith('/api/v1/') ||
     pathname.startsWith('/v1/') ||
     pathname.startsWith('/api/secrets/') ||
-    pathname.startsWith('/api/orchestrator/')
+    pathname.startsWith('/api/orchestrator/') ||
+    isOllamaCompatPath(pathname)
   ) {
     // M-7: global API rate limiting, before any auth work.
     // Do not use X-Forwarded-For here: it is client-controlled (see M-5
@@ -230,7 +247,8 @@ export async function middleware(req: NextRequest) {
       // Named API keys (elx_<32 letters>) are verified against keys.json inside Node route handlers
       if (
         /^elx_[A-Za-z]{24,64}$/.test(token) &&
-        (normalizedApiPath.startsWith('/api/v1/chat') ||
+        (isOllamaCompatPath(normalizedApiPath) ||
+          normalizedApiPath.startsWith('/api/v1/chat') ||
           normalizedApiPath.startsWith('/api/v1/messages') ||
           normalizedApiPath.startsWith('/api/v1/responses') ||
           normalizedApiPath.startsWith('/api/v1/embeddings') ||
@@ -376,6 +394,13 @@ export const config = {
     '/harness/:path*',
     '/api/v1/:path*',
     '/v1/:path*',
+    '/api/chat',
+    '/api/generate',
+    '/api/tags',
+    '/api/show',
+    '/api/ps',
+    '/api/embed',
+    '/api/embeddings',
     '/api/secrets/:path*',
     '/api/orchestrator/:path*'
   ]

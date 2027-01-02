@@ -115,14 +115,61 @@ export function estimateUpstreamEttcMs(
   };
 }
 
+const DEEPSEEK_V4_MODEL_RE = /deepseek[-_./]?v4/i;
+
+/**
+ * Returns true when the outbound request targets a DeepSeek V4 model,
+ * either directly by model name or indirectly via `auto` / `default`
+ * when the selected upstream advertises a DeepSeek V4 model.
+ */
+export function isDeepSeekV4Family(
+  model?: string | null,
+  upstreamModels?: readonly string[]
+): boolean {
+  const m = typeof model === 'string' ? model.trim() : '';
+  if (DEEPSEEK_V4_MODEL_RE.test(m)) {
+    return true;
+  }
+  if (!m || m === 'auto' || m === 'default' || m === 'eluvix/auto') {
+    return Array.isArray(upstreamModels) && upstreamModels.some((entry) => DEEPSEEK_V4_MODEL_RE.test(String(entry)));
+  }
+  return false;
+}
+
+/**
+ * Maps generic OpenAI `reasoning_effort` values to the strict set accepted by
+ * DeepSeek V4.1 on vLLM/SGLang (`low`, `high`, `xhigh`, `max`, or integer 1..100).
+ * Returns `undefined` for unrecognized values so the caller deletes the field.
+ */
+export function mapDeepSeekV4ReasoningEffort(raw: unknown): 'low' | 'high' | 'xhigh' | 'max' | number | undefined {
+  if (typeof raw === 'number') {
+    if (Number.isInteger(raw) && raw >= 1 && raw <= 100) return raw;
+    return undefined;
+  }
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  if (trimmed === 'minimal' || trimmed === 'low') return 'low';
+  if (trimmed === 'medium' || trimmed === 'high') return 'high';
+  if (trimmed === 'xhigh') return 'xhigh';
+  if (trimmed === 'max') return 'max';
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    if (Number.isInteger(n) && n >= 1 && n <= 100) return n;
+  }
+  return undefined;
+}
+
 /**
  * Normalizes reasoning/thinking controls (`reasoning_effort` / `thinking`) for local
  * engines (`vllm`, `sglang`, `ollama`, `llamacpp`, `lemonade`, `litert`, `ramalama`) so disabling
- * thinking propagates cleanly to `chat_template_kwargs.enable_thinking = false`.
+ * thinking propagates cleanly to `chat_template_kwargs.enable_thinking = false`, and
+ * DeepSeek V4 `reasoning_effort` values are mapped to vLLM-accepted values.
  */
 export function normalizeReasoningControlsForUpstream<T extends Record<string, any>>(
   request: T,
-  upstreamType: string
+  upstreamType: string,
+  upstreamModels?: string[]
 ): T {
   if (!request || typeof request !== 'object') return request;
   const effortRaw = typeof request.reasoning_effort === 'string' ? request.reasoning_effort.trim().toLowerCase() : '';
@@ -132,18 +179,47 @@ export function normalizeReasoningControlsForUpstream<T extends Record<string, a
     (effortRaw && effortRaw !== 'none') || thinkingObj?.type === 'enabled';
 
   if (upstreamType === 'vllm' || upstreamType === 'sglang') {
-    if (!wantsDisabled && !wantsEnabled) return request;
+    const isDeepSeekV4 = isDeepSeekV4Family(request.model, upstreamModels);
+    const hasTopEffort = request.reasoning_effort !== undefined;
     const prevKwargs =
       request.chat_template_kwargs && typeof request.chat_template_kwargs === 'object'
-        ? request.chat_template_kwargs
+        ? { ...request.chat_template_kwargs }
         : {};
-    return {
-      ...request,
-      chat_template_kwargs: {
-        ...prevKwargs,
-        enable_thinking: !wantsDisabled,
-      },
-    };
+    const hasKwargEffort = prevKwargs.reasoning_effort !== undefined;
+
+    if (!wantsDisabled && !wantsEnabled && !(isDeepSeekV4 && (hasTopEffort || hasKwargEffort))) {
+      return request;
+    }
+
+    const next: Record<string, any> = { ...request };
+
+    if (wantsDisabled || wantsEnabled) {
+      prevKwargs.enable_thinking = !wantsDisabled;
+    }
+
+    if (isDeepSeekV4 && !wantsDisabled) {
+      if (hasTopEffort) {
+        const mapped = mapDeepSeekV4ReasoningEffort(next.reasoning_effort);
+        if (mapped === undefined) {
+          delete next.reasoning_effort;
+        } else {
+          next.reasoning_effort = mapped;
+        }
+      }
+      if (hasKwargEffort) {
+        const mapped = mapDeepSeekV4ReasoningEffort(prevKwargs.reasoning_effort);
+        if (mapped === undefined) {
+          delete prevKwargs.reasoning_effort;
+        } else {
+          prevKwargs.reasoning_effort = mapped;
+        }
+      }
+    }
+
+    if (Object.keys(prevKwargs).length > 0 || request.chat_template_kwargs !== undefined) {
+      next.chat_template_kwargs = prevKwargs;
+    }
+    return next as T;
   }
 
   if (
